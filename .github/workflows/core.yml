@@ -51,7 +51,7 @@ jobs:
           path: |
             ~/.npm/_logs
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 1
 
   flutter:
     name: Flutter checks
@@ -91,4 +91,4 @@ jobs:
           path: |
             apps/jarvis_ui/build
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 1
