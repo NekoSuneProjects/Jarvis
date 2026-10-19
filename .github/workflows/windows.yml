@@ -313,7 +313,7 @@ jobs:
           name: NekoSune-Jarvis-Windows-Portable
           path: NekoSune-Jarvis-Windows-${{ github.run_number }}.zip
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
 
       - name: Upload Windows Setup
         if: github.event_name != 'workflow_dispatch' || inputs.build_installer
@@ -322,7 +322,7 @@ jobs:
           name: NekoSune-Jarvis-Windows-Setup
           path: installer/NekoSune-Jarvis-Setup.exe
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
 
       - name: Validate manual release settings
         if: github.event_name == 'workflow_dispatch' && inputs.publish_release
