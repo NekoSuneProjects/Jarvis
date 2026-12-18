@@ -1,10 +1,10 @@
 import { z } from "zod";
-import { config } from "../config.js";
+import type { Credentials } from "../security/credentials.js";
 import { DiscordIntegration } from "../integrations/discord.js";
 import { defineTool, type JarvisPlugin } from "./plugin-registry.js";
 
-export function createDiscordPlugin():JarvisPlugin{
-  const discord=new DiscordIntegration(config.discordBotToken);
+export function createDiscordPlugin(credentials:Credentials):JarvisPlugin{
+  const discord=new DiscordIntegration(credentials.source("DISCORD_BOT_TOKEN"));
   return {
     id:"discord",
     name:"Discord",

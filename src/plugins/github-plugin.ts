@@ -1,10 +1,10 @@
 import { z } from "zod";
-import { config } from "../config.js";
+import type { Credentials } from "../security/credentials.js";
 import { GithubIntegration } from "../integrations/github.js";
 import { defineTool, type JarvisPlugin } from "./plugin-registry.js";
 
-export function createGithubPlugin():JarvisPlugin{
-  const github=new GithubIntegration(config.githubToken);
+export function createGithubPlugin(credentials:Credentials):JarvisPlugin{
+  const github=new GithubIntegration(credentials.source("GITHUB_TOKEN"));
   const repo=z.object({owner:z.string().min(1),repo:z.string().min(1)});
   return {
     id:"github",

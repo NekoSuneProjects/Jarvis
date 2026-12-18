@@ -89,6 +89,29 @@ class JarvisClient {
     return _json(response);
   }
 
+  Future<List<dynamic>> accounts() async {
+    final response = await http.get(_uri('/api/v1/oauth'), headers: _headers);
+    return (_json(response)['providers'] as List<dynamic>? ?? []);
+  }
+
+  /// Opens the sign-in page in the browser of the computer running the Core.
+  Future<Map<String, dynamic>> connectAccount(String id) async {
+    final response = await http.post(
+      _uri('/api/v1/oauth/$id/start'),
+      headers: _jsonHeaders,
+      body: jsonEncode({'open': true}),
+    );
+    return _json(response);
+  }
+
+  Future<void> disconnectAccount(String id) async {
+    final response = await http.delete(
+      _uri('/api/v1/oauth/$id'),
+      headers: _headers,
+    );
+    _json(response);
+  }
+
   Future<JarvisReply> chat(String message) async {
     final response = await http.post(
       _uri('/api/v1/chat'),

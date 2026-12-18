@@ -12,14 +12,14 @@ function basicHeaders(device:NamedHttpDevice):Record<string,string>{
 }
 
 export class HueIntegration {
-  constructor(private readonly baseUrl:string,private readonly username:string){}
+  constructor(private readonly baseUrl:string,private readonly username:()=>string){}
 
-  get configured(){return Boolean(this.baseUrl&&this.username);}
+  get configured(){return Boolean(this.baseUrl&&this.username());}
 
   private async request(path:string,init:RequestInit={}){
     if(!this.configured) throw new Error("Hue bridge is not configured");
     const response=await fetch(
-      `${this.baseUrl.replace(/\/$/,"")}/api/${encodeURIComponent(this.username)}${path}`,
+      `${this.baseUrl.replace(/\/$/,"")}/api/${encodeURIComponent(this.username())}${path}`,
       {
         ...init,
         headers:{"content-type":"application/json",...(init.headers??{})},

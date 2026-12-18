@@ -108,7 +108,7 @@ Implemented in the repository so far:
 - [x] Add encrypted secrets storage
 - [ ] Add connection status UI
 - [ ] Add reconnect support
-- [ ] Add refresh-token support
+- [x] Add refresh-token support
 - [x] Add integration health checks
 - [x] Add rate-limit handling foundation
 - [x] Add retry handling
@@ -120,7 +120,8 @@ Implemented in the repository so far:
 - [ ] Add plugin dependency system
 - [ ] Add plugin update system
 - [ ] Add integration test framework
-- [ ] Use the encrypted secret vault for integration credentials (they still read `.env`)
+- [x] Use the encrypted secret vault for integration credentials (`.env` is the fallback)
+- [ ] Move SSH, Shelly and Tasmota passwords into the vault
 - [x] Add parameter schemas to every AI tool
 - [x] Offer the AI only relevant, configured tools per message
 - [ ] Run approval requests for routine actions
@@ -282,7 +283,7 @@ Implemented in the repository so far:
 
 ## Gmail
 
-- [ ] Add Google OAuth
+- [x] Add Google OAuth
 - [x] Add Gmail connection
 - [x] Read inbox foundation
 - [x] Search email
@@ -348,7 +349,7 @@ Implemented in the repository so far:
 
 # Spotify
 
-- [ ] Add Spotify OAuth
+- [x] Add Spotify OAuth
 - [x] Read current playback
 - [x] Play
 - [x] Pause

@@ -1599,6 +1599,39 @@ flutter run \
   --dart-define=JARVIS_API_TOKEN=replace-with-a-long-random-token
 ```
 
+## Connecting Google and Spotify
+
+Jarvis signs in through your browser and refreshes access by itself. Tokens are kept in the encrypted vault. You need your own app registration for each service. The steps below assume the default port, 3000.
+
+**Spotify**
+
+1. Create an app at <https://developer.spotify.com/dashboard> with the Web API enabled.
+2. Add the redirect URI `http://127.0.0.1:3000/oauth/callback/spotify`.
+3. Set `SPOTIFY_CLIENT_ID`.
+
+**Google**
+
+1. In <https://console.cloud.google.com>, enable the Gmail, Calendar and Drive APIs.
+2. Set up the OAuth consent screen and add yourself as a test user.
+3. Create an OAuth client of type **Desktop app**.
+4. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+
+While the Google app's publishing status is "Testing", Google expires the sign-in after 7 days and you have to connect again.
+
+Then press **Connect** in the app. The sign-in page opens on the computer running the Core, because the redirect goes to `127.0.0.1`.
+
+## Storing tokens in the vault
+
+Tokens can be kept encrypted instead of in `.env`. A vault value takes priority over the `.env` value with the same name:
+
+```bash
+curl -X POST http://127.0.0.1:3000/api/v1/secrets \
+  -H "content-type: application/json" \
+  -d '{"name":"GITHUB_TOKEN","value":"..."}'
+```
+
+Add `-H "Authorization: Bearer <JARVIS_API_TOKEN>"` if an API token is set. Supported names: `GITHUB_TOKEN`, `DISCORD_BOT_TOKEN`, `JELLYFIN_API_KEY`, `PLEX_TOKEN`, `KODI_PASSWORD`, `HUE_USERNAME`, `SPOTIFY_CLIENT_ID`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `HOME_ASSISTANT_TOKEN` and `MQTT_PASSWORD`. The last two need a restart to take effect.
+
 ## Desktop automation requirements
 
 Mouse/keyboard automation uses `@nut-tree-fork/nut-js`.

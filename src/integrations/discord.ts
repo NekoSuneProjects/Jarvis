@@ -1,14 +1,14 @@
 export class DiscordIntegration {
-  constructor(private readonly botToken:string) {}
+  constructor(private readonly botToken:()=>string) {}
 
-  get configured(){return Boolean(this.botToken);}
+  get configured(){return Boolean(this.botToken());}
 
   private async request(path:string,init:RequestInit={}){
-    if(!this.botToken) throw new Error("Discord bot token is not configured");
+    if(!this.botToken()) throw new Error("Discord bot token is not configured");
     const response=await fetch(`https://discord.com/api/v10${path}`,{
       ...init,
       headers:{
-        authorization:`Bot ${this.botToken}`,
+        authorization:`Bot ${this.botToken()}`,
         "content-type":"application/json",
         "user-agent":"NekoSuneJarvis/0.1",
         ...(init.headers ?? {})

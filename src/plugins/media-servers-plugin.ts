@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { config } from "../config.js";
+import type { Credentials } from "../security/credentials.js";
 import { JellyfinIntegration } from "../integrations/jellyfin.js";
 import { PlexIntegration } from "../integrations/plex.js";
 import { KodiIntegration } from "../integrations/kodi.js";
@@ -7,13 +8,13 @@ import { RadioIntegration } from "../integrations/radio.js";
 import { LocalMusicIntegration } from "../integrations/local-music.js";
 import { defineTool, type JarvisPlugin } from "./plugin-registry.js";
 
-export function createMediaServersPlugin():JarvisPlugin{
-  const jellyfin=new JellyfinIntegration(config.jellyfin.url,config.jellyfin.apiKey);
-  const plex=new PlexIntegration(config.plex.url,config.plex.token);
+export function createMediaServersPlugin(credentials:Credentials):JarvisPlugin{
+  const jellyfin=new JellyfinIntegration(config.jellyfin.url,credentials.source("JELLYFIN_API_KEY"));
+  const plex=new PlexIntegration(config.plex.url,credentials.source("PLEX_TOKEN"));
   const kodi=new KodiIntegration(
     config.kodi.url,
     config.kodi.username,
-    config.kodi.password
+    credentials.source("KODI_PASSWORD")
   );
   const radio=new RadioIntegration();
   const local=new LocalMusicIntegration(config.localMusicDir);

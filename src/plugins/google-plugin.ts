@@ -1,13 +1,13 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
-import { config } from "../config.js";
 import { GoogleIntegration } from "../integrations/google.js";
 import { workspacePath } from "../utils/workspace-path.js";
+import type { TokenSource } from "../security/oauth.js";
 import { defineTool, type JarvisPlugin } from "./plugin-registry.js";
 
-export function createGooglePlugin():JarvisPlugin{
-  const google=new GoogleIntegration(config.googleAccessToken);
+export function createGooglePlugin(auth:TokenSource):JarvisPlugin{
+  const google=new GoogleIntegration(auth);
   return {
     id:"google",
     name:"Google",

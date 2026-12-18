@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { config } from "../config.js";
+import type { Credentials } from "../security/credentials.js";
 import {
   HueIntegration,
   ShellyIntegration,
@@ -17,8 +18,8 @@ function parseDevices(value:string):Record<string,NamedHttpDevice>{
   }
 }
 
-export function createLanSmartHomePlugin():JarvisPlugin{
-  const hue=new HueIntegration(config.hue.url,config.hue.username);
+export function createLanSmartHomePlugin(credentials:Credentials):JarvisPlugin{
+  const hue=new HueIntegration(config.hue.url,credentials.source("HUE_USERNAME"));
   const shelly=new ShellyIntegration(parseDevices(config.shellyDevicesJson));
   const tasmota=new TasmotaIntegration(parseDevices(config.tasmotaDevicesJson));
 

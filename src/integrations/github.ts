@@ -1,14 +1,14 @@
 export class GithubIntegration {
-  constructor(private readonly token:string) {}
+  constructor(private readonly token:()=>string) {}
 
-  get configured(){return Boolean(this.token);}
+  get configured(){return Boolean(this.token());}
 
   private async request(path:string,init:RequestInit={}){
-    if(!this.token) throw new Error("GitHub token is not configured");
+    if(!this.token()) throw new Error("GitHub token is not configured");
     const response=await fetch(`https://api.github.com${path}`,{
       ...init,
       headers:{
-        authorization:`Bearer ${this.token}`,
+        authorization:`Bearer ${this.token()}`,
         accept:"application/vnd.github+json",
         "x-github-api-version":"2022-11-28",
         "content-type":"application/json",

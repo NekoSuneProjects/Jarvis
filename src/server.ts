@@ -57,8 +57,11 @@ import { EdgeTtsProvider } from "./voice/edge-tts.js";
 import { PluginRegistry } from "./plugins/plugin-registry.js";
 import { systemPlugin } from "./plugins/system-plugin.js";
 import { JarvisDatabase } from "./storage/database.js";
+import { Credentials } from "./security/credentials.js";
+import { OAuthManager, isOAuthProvider } from "./security/oauth.js";
 import { SecretVault } from "./security/secret-vault.js";
 import { ToolRouter } from "./tools/tool-router.js";
+import { openUrl } from "./utils/launch.js";
 import { workspacePath } from "./utils/workspace-path.js";
 
 export async function createServer(ai: AiProvider) {
@@ -69,6 +72,8 @@ export async function createServer(ai: AiProvider) {
   const store = new AssistantStore(database);
   const secrets = new SecretVault(database, config.dataDir, config.secretKey);
   const events = new EventBus();
+  const credentials = new Credentials(secrets);
+  const oauth = new OAuthManager(secrets, credentials, events, config.port);
   const devices = new DeviceRegistry(database);
   const discovery = new DiscoveryService();
   const scheduler = new Scheduler(store, events);
@@ -85,18 +90,18 @@ export async function createServer(ai: AiProvider) {
   const browserPlugin = createBrowserPlugin(browser);
   const devicesPlugin = createDevicesPlugin(devices);
   const discoveryPlugin = createDiscoveryPlugin(discovery);
-  const discordPlugin = createDiscordPlugin();
-  const githubPlugin = createGithubPlugin();
-  const googlePlugin = createGooglePlugin();
+  const discordPlugin = createDiscordPlugin(credentials);
+  const githubPlugin = createGithubPlugin(credentials);
+  const googlePlugin = createGooglePlugin(oauth.source("google"));
   const memoryPlugin = createMemoryPlugin(store);
-  const mediaServersPlugin = createMediaServersPlugin();
-  const lanSmartHomePlugin = createLanSmartHomePlugin();
+  const mediaServersPlugin = createMediaServersPlugin(credentials);
+  const lanSmartHomePlugin = createLanSmartHomePlugin(credentials);
   const notificationsPlugin = createNotificationsPlugin(store, events);
   const nativeNotificationPlugin = createNativeNotificationPlugin(store, events);
   const searchPlugin = createSearchPlugin();
   const weatherPlugin = createWeatherPlugin();
   const youtubePlugin = createYoutubePlugin();
-  const spotifyPlugin = createSpotifyPlugin();
+  const spotifyPlugin = createSpotifyPlugin(oauth.source("spotify"));
   const sshPlugin = createSshPlugin();
   const builtInPlugins = [
     systemPlugin,
@@ -143,6 +148,9 @@ export async function createServer(ai: AiProvider) {
     if (!config.apiToken) return;
     if (request.url === "/health") return;
 
+    // The provider redirects a browser here; the one-time state value protects it.
+    if (request.url.startsWith("/oauth/callback/")) return;
+
     // Remote agents have their own per-device bearer tokens.
     if (request.url.startsWith("/api/v1/agents/")) return;
 
@@ -165,14 +173,14 @@ export async function createServer(ai: AiProvider) {
 
   const homeAssistant = new HomeAssistantIntegration({
     baseUrl: config.homeAssistant.url,
-    token: config.homeAssistant.token
+    token: credentials.get("HOME_ASSISTANT_TOKEN")
   });
 
   const mqtt = new MqttIntegration(
     {
       url: config.mqtt.url,
       username: config.mqtt.username,
-      password: config.mqtt.password
+      password: credentials.get("MQTT_PASSWORD")
     },
     events
   );
@@ -233,19 +241,27 @@ export async function createServer(ai: AiProvider) {
     permissions: permissions.list()
   }));
 
+  // Calling these endpoints is itself the user's approval, so "ask" passes and "deny" blocks.
   app.get("/api/v1/secrets", async () => {
-    permissions.assertAllowed("secrets.manage");
-    return { secrets: secrets.list() };
+    permissions.assertAllowed("secrets.manage", true);
+    return {
+      secrets: (secrets.list() as Array<{ name: string }>).filter(
+        (item) => !item.name.startsWith("oauth.")
+      )
+    };
   });
 
   app.post<{ Body: { name: string; value: string } }>(
     "/api/v1/secrets",
     async (request, reply) => {
       try {
-        permissions.assertAllowed("secrets.manage");
+        permissions.assertAllowed("secrets.manage", true);
         const name = request.body.name.trim();
         if (!name) {
           return reply.code(400).send({ error: "Secret name is required" });
+        }
+        if (name.startsWith("oauth.")) {
+          return reply.code(400).send({ error: "oauth.* names are reserved for sign-in tokens" });
         }
         const entry = secrets.set(name, request.body.value);
         store.audit("api", "secret.set", { name });
@@ -265,7 +281,7 @@ export async function createServer(ai: AiProvider) {
     "/api/v1/secrets/:name",
     async (request, reply) => {
       try {
-        permissions.assertAllowed("secrets.manage");
+        permissions.assertAllowed("secrets.manage", true);
         const ok = secrets.delete(request.params.name);
         if (ok) {
           store.audit("api", "secret.delete", { name: request.params.name });
@@ -281,6 +297,63 @@ export async function createServer(ai: AiProvider) {
       }
     }
   );
+
+  app.get("/api/v1/oauth", async () => ({ providers: oauth.status() }));
+
+  app.post<{ Params: { provider: string }; Body: { open?: boolean } | null }>(
+    "/api/v1/oauth/:provider/start",
+    async (request, reply) => {
+      const { provider } = request.params;
+      if (!isOAuthProvider(provider)) {
+        return reply.code(404).send({ ok: false, error: "Unknown sign-in provider" });
+      }
+      let url: string;
+      try {
+        url = oauth.start(provider);
+      } catch (error) {
+        return reply.code(400).send({
+          ok: false,
+          error: error instanceof Error ? error.message : "Sign-in failed"
+        });
+      }
+      // The redirect goes to 127.0.0.1, so the browser has to be on this computer.
+      const opened = request.body?.open === true
+        ? await openUrl(url).then(() => true, () => false)
+        : false;
+      return { ok: true, url, opened };
+    }
+  );
+
+  app.delete<{ Params: { provider: string } }>(
+    "/api/v1/oauth/:provider",
+    async (request, reply) => {
+      const { provider } = request.params;
+      if (!isOAuthProvider(provider)) {
+        return reply.code(404).send({ ok: false, error: "Unknown sign-in provider" });
+      }
+      store.audit("api", "oauth.disconnect", { provider });
+      return { ok: await oauth.disconnect(provider) };
+    }
+  );
+
+  app.get<{
+    Params: { provider: string };
+    Querystring: { state?: string; code?: string; error?: string };
+  }>("/oauth/callback/:provider", async (request, reply) => {
+    // Plain text, because the error can contain text from the provider.
+    reply.type("text/plain; charset=utf-8");
+    const { provider } = request.params;
+    if (!isOAuthProvider(provider)) return reply.code(404).send("Unknown sign-in provider");
+    try {
+      await oauth.finish(provider, request.query);
+      store.audit("api", "oauth.connect", { provider });
+      return "Jarvis is connected. You can close this tab.";
+    } catch (error) {
+      return reply
+        .code(400)
+        .send(`Jarvis could not connect: ${error instanceof Error ? error.message : "unknown error"}`);
+    }
+  });
 
   app.get<{ Querystring: { limit?: string; actor?: string; action?: string } }>(
     "/api/v1/audit",

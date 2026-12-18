@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -6,19 +5,9 @@ import clipboard from "clipboardy";
 import screenshot from "screenshot-desktop";
 import { z } from "zod";
 import { config } from "../config.js";
+import { launchDetached, openUrl } from "../utils/launch.js";
 import { runProcess } from "../utils/process.js";
 import { defineTool, type JarvisPlugin } from "./plugin-registry.js";
-
-function detached(command:string,args:string[]=[]){
-  const child=spawn(command,args,{detached:true,stdio:"ignore",shell:false,windowsHide:true});
-  child.unref();
-}
-
-function openUrl(url:string){
-  if(process.platform==="win32") detached("rundll32.exe",["url.dll,FileProtocolHandler",url]);
-  else if(process.platform==="darwin") detached("open",[url]);
-  else detached("xdg-open",[url]);
-}
 
 async function processList(){
   if(process.platform==="win32") return runProcess("tasklist",["/FO","CSV","/NH"],{timeoutMs:10000});
@@ -37,7 +26,7 @@ export const computerPlugin:JarvisPlugin={
       capability:"computer.open_app",
       input:z.object({url:z.string().url()}),
       async execute(value){
-        openUrl(value.url);
+        await openUrl(value.url);
         return {ok:true};
       }
     }),
@@ -47,7 +36,7 @@ export const computerPlugin:JarvisPlugin={
       capability:"computer.open_app",
       input:z.object({command:z.string().min(1),args:z.array(z.string()).default([])}),
       async execute(value){
-        detached(value.command,value.args);
+        await launchDetached(value.command,value.args);
         return {ok:true};
       }
     }),

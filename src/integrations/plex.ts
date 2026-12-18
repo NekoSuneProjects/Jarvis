@@ -1,13 +1,13 @@
 export class PlexIntegration {
-  constructor(private readonly baseUrl:string,private readonly token:string){}
+  constructor(private readonly baseUrl:string,private readonly token:()=>string){}
 
-  get configured(){return Boolean(this.baseUrl&&this.token);}
+  get configured(){return Boolean(this.baseUrl&&this.token());}
 
   private async request(path:string){
     if(!this.configured) throw new Error("Plex is not configured");
     const separator=path.includes("?")?"&":"?";
     const response=await fetch(
-      this.baseUrl.replace(/\/$/,"")+path+`${separator}X-Plex-Token=${encodeURIComponent(this.token)}`,
+      this.baseUrl.replace(/\/$/,"")+path+`${separator}X-Plex-Token=${encodeURIComponent(this.token())}`,
       {
         headers:{accept:"application/json"},
         signal:AbortSignal.timeout(15000)

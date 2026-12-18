@@ -77,14 +77,17 @@ async function heartbeat(state){
 }
 
 function openDetached(command,args=[]){
-  const child=spawn(command,args,{detached:true,stdio:"ignore",shell:false,windowsHide:true});
-  child.unref();
+  return new Promise((resolve,reject)=>{
+    const child=spawn(command,args,{detached:true,stdio:"ignore",shell:false,windowsHide:true});
+    child.on("error",reject);
+    child.once("spawn",()=>{child.unref();resolve();});
+  });
 }
 
 function openUrl(url){
-  if(process.platform==="win32") openDetached("rundll32.exe",["url.dll,FileProtocolHandler",url]);
-  else if(process.platform==="darwin") openDetached("open",[url]);
-  else openDetached("xdg-open",[url]);
+  if(process.platform==="win32") return openDetached("rundll32.exe",["url.dll,FileProtocolHandler",url]);
+  if(process.platform==="darwin") return openDetached("open",[url]);
+  return openDetached("xdg-open",[url]);
 }
 
 async function executeCommand(job){
@@ -101,13 +104,13 @@ async function executeCommand(job){
       const command=String(job.args?.command ?? "");
       if(!command) throw new Error("app.open requires args.command");
       const args=Array.isArray(job.args?.args)?job.args.args.map(String):[];
-      openDetached(command,args);
+      await openDetached(command,args);
       return {ok:true};
     }
     case "url.open":{
       const url=String(job.args?.url ?? "");
       if(!/^https?:\/\//i.test(url)) throw new Error("url.open requires an http(s) URL");
-      openUrl(url);
+      await openUrl(url);
       return {ok:true};
     }
     default:

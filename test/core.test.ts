@@ -12,6 +12,10 @@ process.env.JARVIS_FILES_ROOT = path.join(temp, "workspace");
 process.env.JARVIS_API_TOKEN = "";
 process.env.MQTT_URL = "";
 process.env.SPOTIFY_ACCESS_TOKEN = "";
+process.env.SPOTIFY_CLIENT_ID = "spotify-client";
+process.env.GOOGLE_CLIENT_ID = "";
+process.env.GITHUB_TOKEN = "";
+process.env.JARVIS_PORT = "3000";
 process.env.AI_MAX_TOOLS = "24";
 process.env.HOME_ASSISTANT_URL = "";
 
@@ -211,6 +215,99 @@ test("tool names are sent without dots and mapped back", async () => {
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+async function withFetch(
+  handler: (url: string, init: RequestInit) => Response | Promise<Response>,
+  body: () => Promise<void>
+) {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => handler(String(url), init ?? {});
+  try {
+    await body();
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+test("sign-in stores tokens, refreshes them and handles expiry", async () => {
+  const callback = (query: string) =>
+    app.inject({ url: `/oauth/callback/spotify?${query}` });
+  const spotify = async () =>
+    (await app.inject({ url: "/api/v1/oauth" })).json().providers.find((p: any) => p.id === "spotify");
+
+  assert.equal((await post("/api/v1/oauth/google/start", {})).status, 400);
+
+  const url = new URL((await post("/api/v1/oauth/spotify/start", {})).body.url);
+  assert.equal(url.searchParams.get("client_id"), "spotify-client");
+  assert.equal(url.searchParams.get("code_challenge_method"), "S256");
+  assert.equal(url.searchParams.get("redirect_uri"), "http://127.0.0.1:3000/oauth/callback/spotify");
+  const state = url.searchParams.get("state");
+
+  const grants: URLSearchParams[] = [];
+  const used: string[] = [];
+  let expired = false;
+  await withFetch(async (target, init) => {
+    if (target.endsWith("/api/token")) {
+      const form = init.body as URLSearchParams;
+      grants.push(form);
+      // Slow enough that parallel calls overlap.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      if (expired) return Response.json({ error: "invalid_grant" }, { status: 400 });
+      // Expires at once, so every API call has to refresh.
+      return Response.json(
+        form.get("grant_type") === "refresh_token"
+          ? { access_token: "fresh", expires_in: 0 }
+          : { access_token: "first", refresh_token: "keep-me", expires_in: 0 }
+      );
+    }
+    used.push((init.headers as Record<string, string>).authorization);
+    return Response.json({ ok: true });
+  }, async () => {
+    assert.equal((await callback("state=wrong&code=abc")).statusCode, 400);
+    assert.equal((await spotify()).connected, false);
+    assert.equal((await callback(`state=${state}&code=abc`)).statusCode, 200);
+    assert.equal((await callback(`state=${state}&code=abc`)).statusCode, 400);
+    assert.equal((await spotify()).connected, true);
+    assert.ok(grants[0].get("code_verifier"));
+
+    // Parallel calls share a refresh, and the refresh token survives not being re-issued.
+    await Promise.all([run("spotify.current", {}), run("spotify.devices", {})]);
+    assert.equal(grants.length, 2);
+    await run("spotify.current", {});
+    assert.equal(grants[2].get("refresh_token"), "keep-me");
+    assert.deepEqual(used, ["Bearer fresh", "Bearer fresh", "Bearer fresh"]);
+
+    expired = true;
+    assert.equal((await post("/api/v1/tools/spotify.current/execute", {})).status, 500);
+    assert.equal((await spotify()).connected, false);
+  });
+});
+
+test("integrations use vault secrets, which the API never returns", async () => {
+  assert.equal((await post("/api/v1/secrets", { name: "GITHUB_TOKEN", value: "s3cret" })).status, 200);
+  assert.equal((await post("/api/v1/secrets", { name: "oauth.google", value: "x" })).status, 400);
+  const list = await app.inject({ url: "/api/v1/secrets" });
+  assert.match(list.body, /GITHUB_TOKEN/);
+  assert.doesNotMatch(list.body, /s3cret/);
+
+  let sent = "";
+  await withFetch((_url, init) => {
+    sent = (init.headers as Record<string, string>).authorization;
+    return Response.json([]);
+  }, async () => {
+    await run("github.repos", {});
+  });
+  assert.equal(sent, "Bearer s3cret");
+});
+
+test("opening a missing program fails without crashing the server", async () => {
+  await setPermission("computer.open_app", "allow");
+  const result = await post("/api/v1/tools/computer.open_app/execute", {
+    input: { command: "jarvis-no-such-program" }
+  });
+  assert.equal(result.status, 500);
+  assert.match(result.body.message, /Could not start/);
 });
 
 test("window titles cannot run PowerShell", { skip: process.platform !== "win32" }, async () => {

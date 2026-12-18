@@ -25,6 +25,7 @@ const schema = z.object({
 
   SEARXNG_URL: z.string().default(""),
   SPOTIFY_ACCESS_TOKEN: z.string().default(""),
+  SPOTIFY_CLIENT_ID: z.string().default(""),
   JARVIS_FILES_ROOT: z.string().default("./workspace"),
 
   PIPER_BIN: z.string().default("piper"),
@@ -35,6 +36,8 @@ const schema = z.object({
   BROWSER_HEADLESS: z.string().default("false"),
 
   GOOGLE_ACCESS_TOKEN: z.string().default(""),
+  GOOGLE_CLIENT_ID: z.string().default(""),
+  GOOGLE_CLIENT_SECRET: z.string().default(""),
   DISCORD_BOT_TOKEN: z.string().default(""),
   GITHUB_TOKEN: z.string().default(""),
 
@@ -100,6 +103,7 @@ export const config = {
   },
   searxngUrl: parsed.data.SEARXNG_URL,
   spotifyAccessToken: parsed.data.SPOTIFY_ACCESS_TOKEN,
+  spotifyClientId: parsed.data.SPOTIFY_CLIENT_ID,
   filesRoot: parsed.data.JARVIS_FILES_ROOT,
   piper: {
     bin: parsed.data.PIPER_BIN,
@@ -111,6 +115,8 @@ export const config = {
     headless: parsed.data.BROWSER_HEADLESS.toLowerCase() === "true"
   },
   googleAccessToken: parsed.data.GOOGLE_ACCESS_TOKEN,
+  googleClientId: parsed.data.GOOGLE_CLIENT_ID,
+  googleClientSecret: parsed.data.GOOGLE_CLIENT_SECRET,
   discordBotToken: parsed.data.DISCORD_BOT_TOKEN,
   githubToken: parsed.data.GITHUB_TOKEN,
   pairingCode: parsed.data.JARVIS_PAIRING_CODE,

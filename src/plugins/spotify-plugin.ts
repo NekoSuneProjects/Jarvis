@@ -1,10 +1,10 @@
 import { z } from "zod";
-import { config } from "../config.js";
 import { SpotifyIntegration } from "../integrations/spotify.js";
+import type { TokenSource } from "../security/oauth.js";
 import { defineTool, type JarvisPlugin } from "./plugin-registry.js";
 
-export function createSpotifyPlugin():JarvisPlugin{
-  const spotify=new SpotifyIntegration(config.spotifyAccessToken);
+export function createSpotifyPlugin(auth:TokenSource):JarvisPlugin{
+  const spotify=new SpotifyIntegration(auth);
   return {
     id:"spotify",
     name:"Spotify",

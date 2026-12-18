@@ -4,7 +4,7 @@ export class KodiIntegration {
   constructor(
     private readonly endpoint:string,
     private readonly username:string,
-    private readonly password:string
+    private readonly password:()=>string
   ){}
 
   get configured(){return Boolean(this.endpoint);}
@@ -12,8 +12,8 @@ export class KodiIntegration {
   async call(method:string,params:unknown={}){
     if(!this.configured) throw new Error("Kodi is not configured");
     const headers:Record<string,string>={"content-type":"application/json"};
-    if(this.username||this.password){
-      headers.authorization=`Basic ${Buffer.from(`${this.username}:${this.password}`).toString("base64")}`;
+    if(this.username||this.password()){
+      headers.authorization=`Basic ${Buffer.from(`${this.username}:${this.password()}`).toString("base64")}`;
     }
 
     const response=await fetch(this.endpoint,{

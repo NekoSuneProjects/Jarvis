@@ -27,6 +27,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   List<dynamic> notifications = [];
   List<dynamic> devices = [];
   List<dynamic> approvals = [];
+  List<dynamic> accounts = [];
 
   JarvisState state = JarvisState.idle;
   StreamSubscription<dynamic>? eventSubscription;
@@ -50,6 +51,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         widget.client.notifications(),
         widget.client.devices(),
         widget.client.approvals(),
+        widget.client.accounts(),
       ]);
       if (!mounted) return;
       setState(() {
@@ -61,6 +63,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         notifications = results[5] as List<dynamic>;
         devices = results[6] as List<dynamic>;
         approvals = results[7] as List<dynamic>;
+        accounts = results[8] as List<dynamic>;
         error = null;
       });
     } catch (e) {
@@ -81,6 +84,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               type.startsWith('notification.') ||
               type.startsWith('device.') ||
               type.startsWith('approval.') ||
+              type.startsWith('oauth.') ||
               type.startsWith('routine.')) {
             _refresh();
           }
@@ -153,6 +157,31 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (!mounted) return;
     setState(() => messages.add((user: false, text: outcome)));
     await _refresh();
+  }
+
+  Future<void> _toggleAccount(dynamic account) async {
+    final id = account['id'].toString();
+    try {
+      if (account['connected'] == true) {
+        await widget.client.disconnectAccount(id);
+      } else {
+        final result = await widget.client.connectAccount(id);
+        if (!mounted) return;
+        setState(() {
+          messages.add((
+            user: false,
+            text: result['opened'] == true
+                ? 'Finish signing in to ${account['name']} in the browser on '
+                    'the computer running Jarvis.'
+                : 'Open this link on the computer running Jarvis:\n'
+                    '${result['url']}',
+          ));
+        });
+      }
+      await _refresh();
+    } catch (e) {
+      if (mounted) setState(() => error = e.toString());
+    }
   }
 
   @override
@@ -278,7 +307,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         color: const Color(0xFF57FF9A).withValues(alpha: .18),
                       ),
                     ),
-                    child: Text(message.text),
+                    child: SelectableText(message.text),
                   ),
                 );
               },
@@ -381,6 +410,29 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ? const Color(0xFF57FF9A)
                     : Colors.orangeAccent,
               ),
+            ),
+          const SizedBox(height: 12),
+          const Text('ACCOUNTS', style: TextStyle(letterSpacing: 1.5)),
+          for (final account in accounts)
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: Text(account['name'].toString()),
+              subtitle: Text(
+                account['connected'] == true
+                    ? 'connected'
+                    : account['ready'] == true
+                        ? 'not connected'
+                        : 'needs ${(account['missing'] as List<dynamic>).join(', ')}',
+              ),
+              trailing: account['connected'] == true || account['ready'] == true
+                  ? TextButton(
+                      onPressed: () => _toggleAccount(account),
+                      child: Text(
+                        account['connected'] == true ? 'Disconnect' : 'Connect',
+                      ),
+                    )
+                  : null,
             ),
         ],
       ),
