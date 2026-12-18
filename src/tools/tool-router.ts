@@ -56,7 +56,11 @@ export class ToolRouter {
     }));
   }
 
-  async execute(name: string, input: unknown): Promise<unknown> {
+  async execute(
+    name: string,
+    input: unknown,
+    options: { approved?: boolean } = {}
+  ): Promise<unknown> {
     const registered = this.tools.get(name);
 
     if (!registered) {
@@ -67,7 +71,7 @@ export class ToolRouter {
       throw new Error(`Plugin disabled: ${registered.pluginId}`);
     }
 
-    this.permissions.assertAllowed(registered.tool.capability);
+    this.permissions.assertAllowed(registered.tool.capability, options.approved);
     return registered.tool.execute(input);
   }
 }

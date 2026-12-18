@@ -43,4 +43,6 @@ python satellite.py \
   --asr-tokens models/sensevoice/tokens.txt
 ```
 
+If the Core has `JARVIS_API_TOKEN` set, set the same variable before starting the satellite.
+
 A Raspberry Pi deployment should prefer INT8 models and 1-2 CPU threads.

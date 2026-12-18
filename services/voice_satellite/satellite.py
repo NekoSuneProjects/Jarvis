@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import queue
 import sys
 import time
@@ -36,6 +37,11 @@ def existing_file(value: str) -> str:
 def args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--core-url", default="http://127.0.0.1:3000")
+    parser.add_argument(
+        "--api-token",
+        default=os.environ.get("JARVIS_API_TOKEN", ""),
+        help="Core API token. Prefer the JARVIS_API_TOKEN environment variable.",
+    )
     parser.add_argument("--device", type=int, default=None)
     parser.add_argument("--num-threads", type=int, default=2)
 
@@ -54,10 +60,11 @@ def args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def post(core_url: str, path: str, body: dict) -> dict | None:
-    url = core_url.rstrip("/") + path
+def post(cfg: argparse.Namespace, path: str, body: dict) -> dict | None:
+    url = cfg.core_url.rstrip("/") + path
+    headers = {"authorization": f"Bearer {cfg.api_token}"} if cfg.api_token else {}
     try:
-        response = requests.post(url, json=body, timeout=90)
+        response = requests.post(url, json=body, headers=headers, timeout=90)
         response.raise_for_status()
         if not response.content:
             return None
@@ -173,7 +180,7 @@ def main() -> int:
                         flush=True,
                     )
                     post(
-                        cfg.core_url,
+                        cfg,
                         "/api/v1/satellite/wake",
                         {"keyword": keyword},
                     )
@@ -185,7 +192,7 @@ def main() -> int:
                 state = "wake"
                 kws_stream = kws.create_stream()
                 post(
-                    cfg.core_url,
+                    cfg,
                     "/api/v1/satellite/state",
                     {"state": "idle"},
                 )
@@ -205,7 +212,7 @@ def main() -> int:
                 )
 
                 result = post(
-                    cfg.core_url,
+                    cfg,
                     "/api/v1/satellite/transcript",
                     {"text": text, "respond": True},
                 )

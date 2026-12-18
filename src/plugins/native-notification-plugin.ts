@@ -15,17 +15,18 @@ function xmlEscape(value:string){
 
 async function nativeNotify(title:string,body:string){
   if(process.platform==="win32"){
-    const safeTitle=xmlEscape(title);
-    const safeBody=xmlEscape(body);
+    const xml=`<toast><visual><binding template="ToastGeneric"><text>${xmlEscape(title)}</text><text>${xmlEscape(body)}</text></binding></visual></toast>`;
+    // Pass text through the environment: PowerShell also treats curly quotes as
+    // string delimiters, so text placed inside the script could run as code.
     const script=`
       [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null
       [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null
       $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
-      $xml.LoadXml('<toast><visual><binding template="ToastGeneric"><text>${safeTitle}</text><text>${safeBody}</text></binding></visual></toast>')
+      $xml.LoadXml($env:JARVIS_TOAST_XML)
       $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
       [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('NekoSune Jarvis').Show($toast)
     `;
-    const result=await runProcess("powershell.exe",["-NoProfile","-Command",script],{timeoutMs:10000});
+    const result=await runProcess("powershell.exe",["-NoProfile","-Command",script],{timeoutMs:10000,env:{JARVIS_TOAST_XML:xml}});
     if(result.code!==0) throw new Error(result.stderr || "Windows toast failed");
     return;
   }

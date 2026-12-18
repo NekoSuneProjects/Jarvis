@@ -1,8 +1,18 @@
+import type { JarvisDatabase } from "../storage/database.js";
+
 export type PermissionDecision = "allow" | "ask" | "deny";
 
 export interface PermissionRule {
   capability: string;
   decision: PermissionDecision;
+}
+
+/** Thrown when a capability is set to "ask" and nobody has approved the call yet. */
+export class ApprovalRequiredError extends Error {
+  constructor(readonly capability: string) {
+    super(`Permission requires approval: ${capability}`);
+    this.name = "ApprovalRequiredError";
+  }
 }
 
 const DEFAULT_RULES: PermissionRule[] = [
@@ -59,8 +69,15 @@ const DEFAULT_RULES: PermissionRule[] = [
 export class PermissionManager {
   private readonly rules = new Map<string, PermissionDecision>();
 
-  constructor(rules: PermissionRule[] = DEFAULT_RULES) {
-    for (const rule of rules) {
+  constructor(
+    private readonly database?: JarvisDatabase,
+    rules: PermissionRule[] = DEFAULT_RULES
+  ) {
+    const saved = (this.database?.db
+      .prepare("SELECT capability,decision FROM permission_settings")
+      .all() ?? []) as PermissionRule[];
+
+    for (const rule of [...rules, ...saved]) {
       this.rules.set(rule.capability, rule.decision);
     }
   }
@@ -71,6 +88,15 @@ export class PermissionManager {
 
   set(capability: string, decision: PermissionDecision): void {
     this.rules.set(capability, decision);
+    this.database?.db
+      .prepare(
+        `INSERT INTO permission_settings (capability,decision,updated_at)
+         VALUES (?,?,?)
+         ON CONFLICT(capability) DO UPDATE SET
+           decision=excluded.decision,
+           updated_at=excluded.updated_at`
+      )
+      .run(capability, decision, new Date().toISOString());
   }
 
   list(): PermissionRule[] {
@@ -80,14 +106,10 @@ export class PermissionManager {
     }));
   }
 
-  assertAllowed(capability: string): void {
+  /** `approved` satisfies an "ask" rule for one call. It never overrides "deny". */
+  assertAllowed(capability: string, approved = false): void {
     const decision = this.get(capability);
-    if (decision !== "allow") {
-      throw new Error(
-        decision === "deny"
-          ? `Permission denied: ${capability}`
-          : `Permission requires approval: ${capability}`
-      );
-    }
+    if (decision === "deny") throw new Error(`Permission denied: ${capability}`);
+    if (decision === "ask" && !approved) throw new ApprovalRequiredError(capability);
   }
 }

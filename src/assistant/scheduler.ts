@@ -1,6 +1,9 @@
-import { rrulestr } from "rrule";
+import rrule from "rrule";
 import type { AssistantStore } from "./store.js";
 import type { EventBus } from "../events/event-bus.js";
+
+// rrule is CommonJS, so Node cannot import its functions by name.
+const { rrulestr } = rrule;
 
 function nextOccurrence(rule:string,currentFireAt:string):string|null{
   try{

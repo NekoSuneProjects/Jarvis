@@ -15,7 +15,12 @@ import { DiscoveryService } from "./devices/discovery.js";
 import { IntegrationManager } from "./integrations/manager.js";
 import { HomeAssistantIntegration } from "./integrations/home-assistant.js";
 import { MqttIntegration } from "./integrations/mqtt.js";
-import { PermissionManager } from "./permissions/permission-manager.js";
+import {
+  APPROVAL_DECISIONS,
+  ApprovalManager,
+  type ApprovalDecision
+} from "./permissions/approval-manager.js";
+import { ApprovalRequiredError, PermissionManager } from "./permissions/permission-manager.js";
 import { createAssistantPlugin } from "./plugins/assistant-plugin.js";
 import { androidPlugin } from "./plugins/android-plugin.js";
 import { createBrowserPlugin } from "./plugins/browser-plugin.js";
@@ -67,12 +72,13 @@ export async function createServer(ai: AiProvider) {
   const devices = new DeviceRegistry(database);
   const discovery = new DiscoveryService();
   const scheduler = new Scheduler(store, events);
-  const permissions = new PermissionManager();
+  const permissions = new PermissionManager(database);
+  const approvals = new ApprovalManager();
   const plugins = new PluginRegistry(database);
   const tools = new ToolRouter(permissions, plugins);
   const integrations = new IntegrationManager();
   const routines = new RoutineEngine(store, tools, events);
-  const agent = new JarvisAgent(ai, tools, events, store);
+  const agent = new JarvisAgent(ai, tools, events, store, approvals);
 
   const browser = new BrowserAutomation();
   const assistantPlugin = createAssistantPlugin(store);
@@ -289,7 +295,10 @@ export async function createServer(ai: AiProvider) {
 
   app.patch<{ Params: { capability: string }; Body: { decision: "allow" | "ask" | "deny" } }>(
     "/api/v1/permissions/:capability",
-    async (request) => {
+    async (request, reply) => {
+      if (!["allow", "ask", "deny"].includes(request.body?.decision)) {
+        return reply.code(400).send({ ok: false, error: "decision must be allow, ask or deny" });
+      }
       permissions.set(request.params.capability, request.body.decision);
       store.audit("api", "permission.update", {
         capability: request.params.capability,
@@ -300,6 +309,71 @@ export async function createServer(ai: AiProvider) {
         decision: request.body.decision
       });
       return { ok: true };
+    }
+  );
+
+  app.get("/api/v1/approvals", async () => ({ approvals: approvals.list() }));
+
+  app.post<{ Params: { id: string }; Body: { decision: ApprovalDecision } }>(
+    "/api/v1/approvals/:id",
+    async (request, reply) => {
+      const decision = request.body?.decision;
+      if (!APPROVAL_DECISIONS.includes(decision)) {
+        return reply.code(400).send({ ok: false, error: "decision must be once, always or deny" });
+      }
+
+      const approval = approvals.take(request.params.id);
+      if (!approval) {
+        return reply.code(404).send({ ok: false, error: "Approval not found or expired" });
+      }
+
+      store.audit("api", `approval.${decision}`, approval);
+      const note = (text: string) => {
+        if (approval.conversationId) {
+          store.appendConversationMessage(approval.conversationId, "assistant", text);
+        }
+      };
+
+      if (decision === "deny") {
+        note(`[${approval.tool} was denied by the user and did not run.]`);
+        events.publish("approval.resolved", { id: approval.id, tool: approval.tool, decision });
+        return { ok: true, decision };
+      }
+
+      // "always" must not be able to lift a rule that was set to deny in the meantime.
+      if (decision === "always" && permissions.get(approval.capability) === "ask") {
+        permissions.set(approval.capability, "allow");
+        events.publish("permission.updated", {
+          capability: approval.capability,
+          decision: "allow"
+        });
+      }
+
+      try {
+        const result = await tools.execute(approval.tool, approval.input, { approved: true });
+        store.audit(approval.actor, `tool:${approval.tool}`, approval.input);
+        note(
+          `[${approval.tool} was approved and ran. Result: ${(JSON.stringify(result) ?? "none").slice(0, 4000)}]`
+        );
+        events.publish("approval.resolved", {
+          id: approval.id,
+          tool: approval.tool,
+          decision,
+          ok: true
+        });
+        return { ok: true, decision, result };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Tool execution failed";
+        note(`[${approval.tool} was approved but failed: ${message}]`);
+        events.publish("approval.resolved", {
+          id: approval.id,
+          tool: approval.tool,
+          decision,
+          ok: false,
+          error: message
+        });
+        return { ok: false, decision, error: message };
+      }
     }
   );
 
@@ -497,10 +571,18 @@ export async function createServer(ai: AiProvider) {
           return reply.code(404).send({ ok: false, error: message });
         }
 
-        if (
-          message.startsWith("Permission denied:") ||
-          message.startsWith("Permission requires approval:")
-        ) {
+        if (error instanceof ApprovalRequiredError) {
+          const approval = approvals.request({
+            tool: request.params.name,
+            capability: error.capability,
+            input: request.body?.input,
+            actor: "api"
+          });
+          events.publish("approval.requested", approval);
+          return reply.code(403).send({ ok: false, error: message, approval });
+        }
+
+        if (message.startsWith("Permission denied:")) {
           return reply.code(403).send({ ok: false, error: message });
         }
 
@@ -900,7 +982,7 @@ export async function createServer(ai: AiProvider) {
       const response = await agent.chat([
         ...history.map((item) => ({ role: item.role, content: item.content })),
         { role: "user", content: request.body.text }
-      ]);
+      ], conversationId);
 
       store.appendConversationMessage(conversationId, "assistant", response.content);
 
@@ -926,7 +1008,7 @@ export async function createServer(ai: AiProvider) {
       const supplied = request.body?.messages;
 
       if (supplied && supplied.length > 0) {
-        const response = await agent.chat(supplied);
+        const response = await agent.chat(supplied, request.body.conversationId ?? null);
         return {
           ...response,
           conversationId: request.body.conversationId ?? null
@@ -953,7 +1035,7 @@ export async function createServer(ai: AiProvider) {
           content: item.content
         } as ChatMessage)),
         { role: "user", content: request.body.message }
-      ]);
+      ], conversationId);
 
       store.appendConversationMessage(conversationId, "assistant", response.content);
 

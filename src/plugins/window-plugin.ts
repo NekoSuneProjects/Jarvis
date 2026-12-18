@@ -52,19 +52,19 @@ async function listWindows(){
   return linuxList();
 }
 
+// Titles reach PowerShell through the environment, never as script text.
 async function focus(title:string){
   if(process.platform==="win32"){
-    const escaped=title.replace(/'/g,"''");
     const script=`
       $ws = New-Object -ComObject WScript.Shell;
-      if (-not $ws.AppActivate('${escaped}')) { exit 2 }
+      if (-not $ws.AppActivate($env:JARVIS_WINDOW_TITLE)) { exit 2 }
     `;
-    const result=await runProcess("powershell.exe",["-NoProfile","-Command",script],{timeoutMs:10000});
+    const result=await runProcess("powershell.exe",["-NoProfile","-Command",script],{timeoutMs:10000,env:{JARVIS_WINDOW_TITLE:title}});
     if(result.code!==0) throw new Error("Window not found");
     return;
   }
   if(process.platform==="darwin"){
-    const script=`tell application "${title.replace(/"/g,'\\\"')}" to activate`;
+    const script=`tell application ${JSON.stringify(title)} to activate`;
     const result=await runProcess("osascript",["-e",script],{timeoutMs:10000});
     if(result.code!==0) throw new Error(result.stderr || "Window not found");
     return;
@@ -75,18 +75,17 @@ async function focus(title:string){
 
 async function closeWindow(title:string){
   if(process.platform==="win32"){
-    const escaped=title.replace(/'/g,"''");
     const script=`
-      $p = Get-Process | Where-Object { $_.MainWindowTitle -like '*${escaped}*' } | Select-Object -First 1;
+      $p = Get-Process | Where-Object { $_.MainWindowTitle -like ('*' + [WildcardPattern]::Escape($env:JARVIS_WINDOW_TITLE) + '*') } | Select-Object -First 1;
       if (-not $p) { exit 2 }
       if (-not $p.CloseMainWindow()) { exit 3 }
     `;
-    const result=await runProcess("powershell.exe",["-NoProfile","-Command",script],{timeoutMs:10000});
+    const result=await runProcess("powershell.exe",["-NoProfile","-Command",script],{timeoutMs:10000,env:{JARVIS_WINDOW_TITLE:title}});
     if(result.code!==0) throw new Error("Window not found or could not close");
     return;
   }
   if(process.platform==="darwin"){
-    const script=`tell application "${title.replace(/"/g,'\\\"')}" to quit`;
+    const script=`tell application ${JSON.stringify(title)} to quit`;
     const result=await runProcess("osascript",["-e",script],{timeoutMs:10000});
     if(result.code!==0) throw new Error(result.stderr || "Unable to close app");
     return;
@@ -97,7 +96,6 @@ async function closeWindow(title:string){
 
 async function windowState(title:string,state:"minimize"|"maximize"|"restore"){
   if(process.platform==="win32"){
-    const escaped=title.replace(/'/g,"''");
     const show=state==="minimize"?2:state==="maximize"?3:9;
     const script=`
       Add-Type @"
@@ -107,18 +105,18 @@ async function windowState(title:string,state:"minimize"|"maximize"|"restore"){
         [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
       }
 "@;
-      $p = Get-Process | Where-Object { $_.MainWindowTitle -like '*${escaped}*' } | Select-Object -First 1;
+      $p = Get-Process | Where-Object { $_.MainWindowTitle -like ('*' + [WildcardPattern]::Escape($env:JARVIS_WINDOW_TITLE) + '*') } | Select-Object -First 1;
       if (-not $p) { exit 2 }
       [Win32ShowWindow]::ShowWindowAsync($p.MainWindowHandle, ${show}) | Out-Null
     `;
-    const result=await runProcess("powershell.exe",["-NoProfile","-Command",script],{timeoutMs:10000});
+    const result=await runProcess("powershell.exe",["-NoProfile","-Command",script],{timeoutMs:10000,env:{JARVIS_WINDOW_TITLE:title}});
     if(result.code!==0) throw new Error("Window not found");
     return;
   }
 
   if(process.platform==="darwin"){
     if(state==="minimize"){
-      const script=`tell application "System Events" to tell process "${title.replace(/"/g,'\\\"')}" to set value of attribute "AXMinimized" of window 1 to true`;
+      const script=`tell application "System Events" to tell process ${JSON.stringify(title)} to set value of attribute "AXMinimized" of window 1 to true`;
       const result=await runProcess("osascript",["-e",script],{timeoutMs:10000});
       if(result.code!==0) throw new Error(result.stderr || "Unable to minimize");
       return;

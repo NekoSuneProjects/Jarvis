@@ -87,6 +87,10 @@ Implemented in the repository so far:
 - [x] PDF/DOCX reading and search tools
 - [x] XLSX reading and cell/formula editing
 - [x] PPTX text extraction
+- [x] Approval flow for "ask" permissions (allow once / always allow / deny) in Core and Flutter
+- [x] Permission decisions saved across restarts
+- [x] Core test suite (`npm test`)
+- [x] Voice satellite API-token support
 
 > Checked items below mean the implementation exists in code. Items may still need UI, platform testing, OAuth setup, richer error handling, or end-to-end tests before the overall integration is considered production-ready.
 
@@ -116,6 +120,9 @@ Implemented in the repository so far:
 - [ ] Add plugin dependency system
 - [ ] Add plugin update system
 - [ ] Add integration test framework
+- [ ] Use the encrypted secret vault for integration credentials (they still read `.env`)
+- [ ] Add parameter schemas to every AI tool
+- [ ] Run approval requests for routine actions
 - [ ] Add mock integration mode for development
 - [ ] Add offline fallback support where possible
 - [x] Add WebSocket event support
@@ -266,7 +273,7 @@ Implemented in the repository so far:
 - [ ] Add login session support
 - [ ] Add safe autofill permissions
 - [ ] Add anti-loop protection
-- [ ] Add browser action confirmation for sensitive actions
+- [x] Add browser action confirmation for sensitive actions
 
 ---
 
@@ -292,7 +299,7 @@ Implemented in the repository so far:
 - [ ] Important-email detection
 - [ ] Email summaries
 - [ ] New-email notifications
-- [ ] Approval before sending
+- [x] Approval before sending
 - [ ] Support multiple Gmail accounts
 
 ## Google Calendar
@@ -554,7 +561,7 @@ Implemented in the repository so far:
 - [ ] Read mentions
 - [ ] Notification summary
 - [ ] Voice-channel presence where supported
-- [ ] Approval before sending
+- [x] Approval before sending
 - [x] Bot-token mode
 - [ ] User OAuth mode
 
@@ -584,7 +591,7 @@ Implemented in the repository so far:
 - [ ] Create branch
 - [ ] Commit files
 - [ ] Push changes
-- [ ] Permission confirmations for write actions
+- [x] Permission confirmations for write actions
 
 ---
 
@@ -956,7 +963,7 @@ Implemented in the repository so far:
 - [x] Stop stack
 - [x] Restart stack
 - [x] Update stack foundation
-- [ ] Confirmation for destructive commands
+- [x] Confirmation for destructive commands
 - [ ] Remote Docker support
 
 ---

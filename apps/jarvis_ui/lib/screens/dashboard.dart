@@ -26,6 +26,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   List<dynamic> reminders = [];
   List<dynamic> notifications = [];
   List<dynamic> devices = [];
+  List<dynamic> approvals = [];
 
   JarvisState state = JarvisState.idle;
   StreamSubscription<dynamic>? eventSubscription;
@@ -48,6 +49,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         widget.client.reminders(),
         widget.client.notifications(),
         widget.client.devices(),
+        widget.client.approvals(),
       ]);
       if (!mounted) return;
       setState(() {
@@ -58,6 +60,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         reminders = results[4] as List<dynamic>;
         notifications = results[5] as List<dynamic>;
         devices = results[6] as List<dynamic>;
+        approvals = results[7] as List<dynamic>;
         error = null;
       });
     } catch (e) {
@@ -77,6 +80,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               type.startsWith('reminder.') ||
               type.startsWith('notification.') ||
               type.startsWith('device.') ||
+              type.startsWith('approval.') ||
               type.startsWith('routine.')) {
             _refresh();
           }
@@ -121,6 +125,34 @@ class _DashboardScreenState extends State<DashboardScreen> {
         state = JarvisState.error;
       });
     }
+  }
+
+  Future<void> _resolveApproval(dynamic approval, String decision) async {
+    final id = approval['id'].toString();
+    final tool = approval['tool'].toString();
+    // Remove it straight away so it cannot be tapped twice.
+    setState(() {
+      approvals = approvals.where((item) => item['id'] != id).toList();
+    });
+
+    String outcome;
+    try {
+      final result = await widget.client.resolveApproval(id, decision);
+      if (decision == 'deny') {
+        outcome = 'Denied: $tool';
+      } else if (result['ok'] == true) {
+        final output = jsonEncode(result['result']);
+        outcome = 'Approved: $tool\n'
+            '${output.length > 1000 ? '${output.substring(0, 1000)}...' : output}';
+      } else {
+        outcome = '$tool failed: ${result['error']}';
+      }
+    } catch (e) {
+      outcome = 'Error: $e';
+    }
+    if (!mounted) return;
+    setState(() => messages.add((user: false, text: outcome)));
+    await _refresh();
   }
 
   @override
@@ -252,6 +284,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
               },
             ),
           ),
+          if (approvals.isNotEmpty)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 220),
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final approval in approvals) _approvalCard(approval),
+                ],
+              ),
+            ),
           Row(
             children: [
               Expanded(
@@ -267,6 +309,52 @@ class _DashboardScreenState extends State<DashboardScreen> {
               IconButton.filled(
                 onPressed: _send,
                 icon: const Icon(Icons.arrow_upward),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _approvalCard(dynamic approval) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF241C0B),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.orangeAccent.withValues(alpha: .5)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Jarvis wants to run ${approval['tool']}',
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 4),
+          // Shown in full: approving runs exactly this input.
+          SelectableText(
+            jsonEncode(approval['input']),
+            style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton(
+                onPressed: () => _resolveApproval(approval, 'once'),
+                child: const Text('Allow once'),
+              ),
+              OutlinedButton(
+                onPressed: () => _resolveApproval(approval, 'always'),
+                child: Text('Always allow ${approval['capability']}'),
+              ),
+              TextButton(
+                onPressed: () => _resolveApproval(approval, 'deny'),
+                child: const Text('Deny'),
               ),
             ],
           ),

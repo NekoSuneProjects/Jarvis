@@ -74,6 +74,21 @@ class JarvisClient {
     return (_json(response)['devices'] as List<dynamic>? ?? []);
   }
 
+  Future<List<dynamic>> approvals() async {
+    final response = await http.get(_uri('/api/v1/approvals'), headers: _headers);
+    return (_json(response)['approvals'] as List<dynamic>? ?? []);
+  }
+
+  /// [decision] is `once`, `always` or `deny`.
+  Future<Map<String, dynamic>> resolveApproval(String id, String decision) async {
+    final response = await http.post(
+      _uri('/api/v1/approvals/$id'),
+      headers: _jsonHeaders,
+      body: jsonEncode({'decision': decision}),
+    );
+    return _json(response);
+  }
+
   Future<JarvisReply> chat(String message) async {
     final response = await http.post(
       _uri('/api/v1/chat'),

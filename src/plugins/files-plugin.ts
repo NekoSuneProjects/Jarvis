@@ -111,8 +111,8 @@ export const filesPlugin:JarvisPlugin={
     },
     {
       name:"files.delete",
-      description:"Delete a file or directory inside the Jarvis workspace. Requires file-write permission.",
-      capability:"files.write",
+      description:"Delete a file or directory inside the Jarvis workspace. Requires file-delete permission.",
+      capability:"files.delete",
       async execute(input){
         const value=z.object({path:z.string().min(1),recursive:z.boolean().default(false)}).parse(input);
         await fs.rm(workspacePath(value.path),{recursive:value.recursive,force:false});

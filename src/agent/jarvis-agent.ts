@@ -2,6 +2,8 @@ import { config } from "../config.js";
 import type { AiProvider, ChatMessage } from "../ai/types.js";
 import type { EventBus } from "../events/event-bus.js";
 import type { AssistantStore } from "../assistant/store.js";
+import type { ApprovalManager, ApprovalRequest } from "../permissions/approval-manager.js";
+import { ApprovalRequiredError } from "../permissions/permission-manager.js";
 import type { ToolRouter } from "../tools/tool-router.js";
 
 export class JarvisAgent {
@@ -9,22 +11,24 @@ export class JarvisAgent {
     private readonly ai: AiProvider,
     private readonly tools: ToolRouter,
     private readonly events: EventBus,
-    private readonly store: AssistantStore
+    private readonly store: AssistantStore,
+    private readonly approvals: ApprovalManager
   ) {}
 
-  async chat(messages: ChatMessage[]) {
+  async chat(messages: ChatMessage[], conversationId: string | null = null) {
     const working: ChatMessage[] = [
       {
         role: "system",
         content:
           `You are ${config.assistantName}, a helpful personal assistant. ` +
           "Use available tools when they are useful. Never claim a tool action succeeded unless the tool result confirms it. " +
-          "If a tool reports that approval is required, explain which capability needs approval instead of pretending it ran."
+          "If a tool reports that approval is required, it has NOT run. Tell the user what is waiting for their approval and do not call the same tool again."
       },
       ...messages
     ];
 
     this.events.publish("voice.thinking", {});
+    const pendingApprovals = new Map<string, ApprovalRequest>();
     const trace: Array<{ tool: string; ok: boolean; error?: string }> = [];
 
     for (let step = 0; step < 8; step++) {
@@ -39,7 +43,8 @@ export class JarvisAgent {
           content: response.content,
           model: response.model,
           provider: response.provider,
-          trace
+          trace,
+          approvals: [...pendingApprovals.values()]
         };
       }
 
@@ -74,6 +79,21 @@ export class JarvisAgent {
         } catch (error) {
           const message =
             error instanceof Error ? error.message : "Tool execution failed";
+          let approvalId: string | undefined;
+          if (error instanceof ApprovalRequiredError) {
+            const approval = this.approvals.request({
+              tool: call.name,
+              capability: error.capability,
+              input: call.arguments,
+              actor: "agent",
+              conversationId
+            });
+            approvalId = approval.id;
+            if (!pendingApprovals.has(approval.id)) {
+              pendingApprovals.set(approval.id, approval);
+              this.events.publish("approval.requested", approval);
+            }
+          }
           trace.push({ tool: call.name, ok: false, error: message });
           this.events.publish("tool.failed", {
             id: call.id,
@@ -87,8 +107,7 @@ export class JarvisAgent {
             content: JSON.stringify({
               ok: false,
               error: message,
-              requiresApproval:
-                message.startsWith("Permission requires approval:")
+              requiresApproval: approvalId !== undefined
             })
           });
         }
@@ -101,7 +120,8 @@ export class JarvisAgent {
         "I reached the maximum number of tool steps for this request. Please narrow the request or check the tool permissions.",
       model: config.ai.model,
       provider: this.ai.id,
-      trace
+      trace,
+      approvals: [...pendingApprovals.values()]
     };
   }
 }

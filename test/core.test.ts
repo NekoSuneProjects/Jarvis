@@ -1,0 +1,165 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, test } from "node:test";
+import type { AiProvider, AiToolCall, ChatRequest } from "../src/ai/types.js";
+
+// Config is read at import time, so point it at a temporary folder first.
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), "jarvis-test-"));
+process.env.JARVIS_DATA_DIR = path.join(temp, "data");
+process.env.JARVIS_FILES_ROOT = path.join(temp, "workspace");
+process.env.JARVIS_API_TOKEN = "";
+process.env.MQTT_URL = "";
+process.env.HOME_ASSISTANT_URL = "";
+
+const { createServer } = await import("../src/server.js");
+
+let nextCalls: AiToolCall[] = [];
+let lastRequest: ChatRequest | undefined;
+const ai: AiProvider = {
+  id: "fake",
+  async chat(request) {
+    lastRequest = request;
+    const toolCalls = nextCalls;
+    nextCalls = [];
+    return { content: toolCalls.length ? "" : "done", model: "fake", provider: "fake", toolCalls };
+  },
+  async health() {
+    return { ok: true };
+  }
+};
+
+const app = await createServer(ai);
+after(async () => {
+  await app.close();
+  fs.rmSync(temp, { recursive: true, force: true });
+});
+
+const workspaceFile = (name: string) => path.join(temp, "workspace", name);
+
+async function post(url: string, payload: object) {
+  const response = await app.inject({ method: "POST", url, payload });
+  return { status: response.statusCode, body: response.json() };
+}
+
+async function setPermission(capability: string, decision: string) {
+  const response = await app.inject({
+    method: "PATCH",
+    url: `/api/v1/permissions/${capability}`,
+    payload: { decision }
+  });
+  return response.statusCode;
+}
+
+async function run(tool: string, input: object) {
+  const { status, body } = await post(`/api/v1/tools/${tool}/execute`, { input });
+  assert.equal(status, 200, JSON.stringify(body));
+  return body.result;
+}
+
+test("an agent tool call waits for approval, then runs once", async () => {
+  nextCalls = [
+    { id: "1", name: "files.write_text", arguments: { path: "hello.txt", content: "hi" } }
+  ];
+  const chat = await post("/api/v1/chat", { message: "write a file" });
+  assert.equal(chat.body.approvals.length, 1);
+  assert.equal(fs.existsSync(workspaceFile("hello.txt")), false);
+
+  const url = `/api/v1/approvals/${chat.body.approvals[0].id}`;
+  assert.equal((await post(url, { decision: "maybe" })).status, 400);
+  assert.equal((await post(url, { decision: "once" })).body.ok, true);
+  assert.equal(fs.readFileSync(workspaceFile("hello.txt"), "utf8"), "hi");
+  assert.equal((await post(url, { decision: "once" })).status, 404);
+
+  // The outcome is in the conversation for the next turn.
+  await post("/api/v1/chat", { message: "did it work?", conversationId: chat.body.conversationId });
+  assert.ok(lastRequest!.messages.some((m) => m.content.includes("was approved and ran")));
+});
+
+test("a denied approval does not run", async () => {
+  const blocked = await post("/api/v1/tools/files.write_text/execute", {
+    input: { path: "no.txt", content: "x" }
+  });
+  assert.equal(blocked.status, 403);
+  await post(`/api/v1/approvals/${blocked.body.approval.id}`, { decision: "deny" });
+  assert.equal(fs.existsSync(workspaceFile("no.txt")), false);
+});
+
+test("approval cannot override a rule changed to deny", async () => {
+  const blocked = await post("/api/v1/tools/files.write_text/execute", {
+    input: { path: "no.txt", content: "x" }
+  });
+  await setPermission("files.write", "deny");
+  const result = await post(`/api/v1/approvals/${blocked.body.approval.id}`, { decision: "always" });
+  assert.equal(result.body.ok, false);
+  assert.equal(fs.existsSync(workspaceFile("no.txt")), false);
+});
+
+test("always allow works, and files.delete has its own permission", async () => {
+  await setPermission("files.write", "ask");
+  const blocked = await post("/api/v1/tools/files.write_text/execute", {
+    input: { path: "keep.txt", content: "x" }
+  });
+  await post(`/api/v1/approvals/${blocked.body.approval.id}`, { decision: "always" });
+  await run("files.write_text", { path: "keep.txt", content: "y" });
+
+  const remove = await post("/api/v1/tools/files.delete/execute", { input: { path: "keep.txt" } });
+  assert.equal(remove.status, 403);
+  assert.equal(remove.body.approval, undefined);
+  assert.ok(fs.existsSync(workspaceFile("keep.txt")));
+});
+
+test("permission decisions are validated and survive a restart", async () => {
+  assert.equal(await setPermission("files.read", "sure"), 400);
+  assert.equal(await setPermission("files.read", "allow"), 200);
+
+  const second = await createServer(ai);
+  const response = await second.inject({ url: "/api/v1/permissions" });
+  await second.close();
+  const rule = response.json().permissions.find((r: any) => r.capability === "files.read");
+  assert.equal(rule.decision, "allow");
+});
+
+test("documents can be created, read, searched and edited", async () => {
+  const content = { title: "Server Guide", paragraphs: ["Restart nginx & check logs."] };
+  await run("documents.pdf.create", { path: "a.pdf", ...content });
+  await run("documents.docx.create", { path: "a.docx", ...content });
+  await run("documents.pptx.create", {
+    path: "a.pptx",
+    title: "Deck",
+    slides: [{ title: "One", bullets: ["Restart nginx & check logs."] }, { title: "Two" }]
+  });
+
+  const pdf = await run("documents.pdf.read", { path: "a.pdf" });
+  assert.equal(pdf.pages, 1);
+  assert.match(pdf.text, /Restart nginx & check logs/);
+  assert.match((await run("documents.docx.read", { path: "a.docx" })).text, /nginx & check/);
+  const deck = await run("documents.pptx.read", { path: "a.pptx" });
+  assert.equal(deck.slides.length, 2);
+  assert.match(deck.slides[0].text, /nginx & check/);
+
+  for (const file of ["a.pdf", "a.docx", "a.pptx"]) {
+    const found = await run("documents.search", { path: file, query: "NGINX & check" });
+    assert.equal(found.total, 1, file);
+  }
+
+  await run("documents.xlsx.create", { path: "a.xlsx", rows: [["Item", "Cost"], ["Fan", 5]] });
+  await run("documents.xlsx.edit", {
+    path: "a.xlsx",
+    edits: [{ cell: "B2", value: 9 }, { cell: "B3", formula: "=SUM(B2:B2)" }]
+  });
+  const { cells } = await run("documents.xlsx.read", { path: "a.xlsx" });
+  assert.equal(String(cells.find((c: any) => c.cell === "B2").value), "9");
+  assert.equal(cells.find((c: any) => c.cell === "B3").formula, "SUM(B2:B2)");
+});
+
+test("window titles cannot run PowerShell", { skip: process.platform !== "win32" }, async () => {
+  await setPermission("computer.window", "allow");
+  const marker = path.join(temp, "injected.txt");
+  const { status } = await post("/api/v1/tools/computer.window.close/execute", {
+    input: { title: `zz’; Set-Content -Path "${marker}" -Value x; ‘` }
+  });
+  assert.equal(status, 500);
+  assert.equal(fs.existsSync(marker), false);
+});

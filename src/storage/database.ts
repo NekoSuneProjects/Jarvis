@@ -148,6 +148,12 @@ export class JarvisDatabase {
         updated_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS permission_settings (
+        capability TEXT PRIMARY KEY,
+        decision TEXT NOT NULL CHECK(decision IN ('allow','ask','deny')),
+        updated_at TEXT NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS secrets (
         name TEXT PRIMARY KEY,
         ciphertext TEXT NOT NULL,
