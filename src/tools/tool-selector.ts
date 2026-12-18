@@ -37,6 +37,7 @@ const STOP_WORDS = new Set(
 /** Everyday words mapped to the words used in tool names and descriptions. */
 const SYNONYMS: Record<string, string[]> = {
   wake: ["alarm"],
+  say: ["announce"],
   song: ["spotify", "track", "music"],
   music: ["spotify", "radio"],
   light: ["hue", "entity", "dimmer"],

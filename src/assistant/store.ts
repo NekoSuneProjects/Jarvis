@@ -138,7 +138,7 @@ export class AssistantStore {
   }
 
   listTimers() {
-    return this.database.db.prepare("SELECT * FROM timers WHERE state!='cancelled' ORDER BY ends_at").all();
+    return this.database.db.prepare("SELECT * FROM timers WHERE state IN ('running','paused') ORDER BY ends_at").all();
   }
 
   setTimerState(id:number, state:string, remainingMs:number|null = null) {

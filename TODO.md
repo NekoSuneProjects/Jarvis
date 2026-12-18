@@ -108,7 +108,7 @@ Implemented in the repository so far:
 - [x] Add encrypted secrets storage
 - [ ] Add connection status UI
 - [ ] Add reconnect support
-- [x] Add refresh-token support
+- [x] Add refresh-token support (untested against real providers)
 - [x] Add integration health checks
 - [x] Add rate-limit handling foundation
 - [x] Add retry handling
@@ -283,7 +283,7 @@ Implemented in the repository so far:
 
 ## Gmail
 
-- [x] Add Google OAuth
+- [x] Add Google OAuth (untested, see "Last" stage)
 - [x] Add Gmail connection
 - [x] Read inbox foundation
 - [x] Search email
@@ -349,7 +349,7 @@ Implemented in the repository so far:
 
 # Spotify
 
-- [x] Add Spotify OAuth
+- [x] Add Spotify OAuth (untested, see "Last" stage)
 - [x] Read current playback
 - [x] Play
 - [x] Pause
@@ -1093,7 +1093,7 @@ Implemented in the repository so far:
 - [ ] Weekday alarms
 - [ ] Named alarms
 - [ ] Custom alarm sounds
-- [ ] TTS alarm
+- [x] TTS alarm
 - [ ] Snooze
 - [ ] Dismiss
 - [ ] Cross-device sync
@@ -1110,8 +1110,8 @@ Implemented in the repository so far:
 - [ ] Add time
 - [ ] Remove time
 - [x] Cancel timer
-- [ ] Timer notifications
-- [ ] Timer TTS
+- [x] Timer notifications
+- [x] Timer TTS
 - [ ] Cross-device sync
 - [ ] Offline operation
 
@@ -1126,7 +1126,7 @@ Implemented in the repository so far:
 - [ ] Presence reminder
 - [ ] Location reminder
 - [ ] Reminder priority
-- [ ] Read reminder aloud
+- [x] Read reminder aloud
 - [ ] Snooze
 - [ ] Complete
 - [ ] Cross-device sync
@@ -1243,14 +1243,14 @@ Implemented in the repository so far:
 
 # Announcements
 
-- [ ] Announce to one room
+- [x] Announce to one room
 - [ ] Announce to multiple rooms
-- [ ] Announce everywhere
-- [ ] TTS announcements
-- [ ] Chime sound
+- [x] Announce everywhere
+- [x] TTS announcements
+- [x] Chime sound
 - [ ] Volume ducking
 - [ ] Scheduled announcement
-- [ ] Routine announcement
+- [x] Routine announcement
 - [ ] Emergency announcement mode
 
 ---
@@ -1475,6 +1475,15 @@ Implemented in the repository so far:
 - [ ] Siri Shortcuts
 - [ ] App Intents
 - [ ] Advanced mobile features
+
+## Last: OAuth2 sign-ins
+
+Left until everything else is done, because each needs an app registration.
+
+- [ ] Test Google sign-in with a real client
+- [ ] Test Spotify sign-in with a real client
+- [ ] YouTube account
+- [ ] Discord user account
 
 ---
 

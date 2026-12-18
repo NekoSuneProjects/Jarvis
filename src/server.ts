@@ -1,10 +1,12 @@
 import fs from "node:fs/promises";
+import path from "node:path";
 import { randomUUID } from "node:crypto";
 import websocket from "@fastify/websocket";
 import Fastify from "fastify";
 import { config } from "./config.js";
 import { BrowserAutomation } from "./browser/automation.js";
 import type { AiProvider, ChatMessage } from "./ai/types.js";
+import { AlertService, announce } from "./assistant/alerts.js";
 import { AssistantStore } from "./assistant/store.js";
 import { JarvisAgent } from "./agent/jarvis-agent.js";
 import { Scheduler } from "./assistant/scheduler.js";
@@ -37,7 +39,7 @@ import { createGooglePlugin } from "./plugins/google-plugin.js";
 import { createHomeAssistantPlugin } from "./plugins/home-assistant-plugin.js";
 import { createMemoryPlugin } from "./plugins/memory-plugin.js";
 import { createNotificationsPlugin } from "./plugins/notifications-plugin.js";
-import { createNativeNotificationPlugin } from "./plugins/native-notification-plugin.js";
+import { createNativeNotificationPlugin, nativeNotify } from "./plugins/native-notification-plugin.js";
 import { createMqttPlugin } from "./plugins/mqtt-plugin.js";
 import { monitoringPlugin } from "./plugins/monitoring-plugin.js";
 import { createMediaServersPlugin } from "./plugins/media-servers-plugin.js";
@@ -50,10 +52,12 @@ import { createSshPlugin } from "./plugins/ssh-plugin.js";
 import { createWeatherPlugin } from "./plugins/weather-plugin.js";
 import { utilitiesPlugin } from "./plugins/utilities-plugin.js";
 import { createYoutubePlugin } from "./plugins/youtube-plugin.js";
+import { createVoicePlugin } from "./plugins/voice-plugin.js";
 import { wolPlugin } from "./plugins/wol-plugin.js";
 import { windowPlugin } from "./plugins/window-plugin.js";
 import { PiperTtsProvider } from "./voice/piper.js";
 import { EdgeTtsProvider } from "./voice/edge-tts.js";
+import { SpeechService, speakable } from "./voice/speech.js";
 import { PluginRegistry } from "./plugins/plugin-registry.js";
 import { systemPlugin } from "./plugins/system-plugin.js";
 import { JarvisDatabase } from "./storage/database.js";
@@ -77,6 +81,7 @@ export async function createServer(ai: AiProvider) {
   const devices = new DeviceRegistry(database);
   const discovery = new DiscoveryService();
   const scheduler = new Scheduler(store, events);
+  const alerts = new AlertService(store, events, nativeNotify);
   const permissions = new PermissionManager(database);
   const approvals = new ApprovalManager();
   const plugins = new PluginRegistry(database);
@@ -132,6 +137,7 @@ export async function createServer(ai: AiProvider) {
     windowPlugin,
     youtubePlugin,
     utilitiesPlugin,
+    createVoicePlugin(events),
     spotifyPlugin,
     sshPlugin
   ];
@@ -143,6 +149,8 @@ export async function createServer(ai: AiProvider) {
 
   const piper = new PiperTtsProvider();
   const edgeTts = new EdgeTtsProvider();
+  const speechDir = path.resolve(config.dataDir, "tts");
+  const speech = new SpeechService(piper, edgeTts, speechDir);
 
   app.addHook("onRequest", async (request, reply) => {
     if (!config.apiToken) return;
@@ -196,12 +204,14 @@ export async function createServer(ai: AiProvider) {
   tools.registerMany(mqttPlugin.tools, mqttPlugin.id);
 
   discovery.advertise(config.port);
+  alerts.start();
   scheduler.start();
   routines.start();
   void integrations.connectEnabled();
 
   app.addHook("onClose", async () => {
     scheduler.stop();
+    alerts.stop();
     routines.stop();
     discovery.close();
     await integrations.disconnectAll();
@@ -603,10 +613,10 @@ export async function createServer(ai: AiProvider) {
       const provider = request.body.provider ?? (
         await piper.available() ? "piper" : "edge"
       );
-      const outputPath = request.body.outputPath ?? (
-        provider === "edge"
-          ? `${config.dataDir}/tts/output.mp3`
-          : `${config.dataDir}/tts/output.wav`
+      // Only the file name is used, so callers cannot write outside the TTS folder.
+      const outputPath = path.join(
+        speechDir,
+        path.basename(request.body.outputPath ?? (provider === "edge" ? "output.mp3" : "output.wav"))
       );
       const selected = provider === "edge" ? edgeTts : piper;
       const result = await selected.synthesize({
@@ -629,6 +639,31 @@ export async function createServer(ai: AiProvider) {
       });
     }
   });
+
+  app.post<{ Body: { text?: string } }>("/api/v1/voice/speak", async (request, reply) => {
+    const text = speakable(String(request.body?.text ?? ""));
+    if (!text) return reply.code(400).send({ ok: false, error: "text is required" });
+    try {
+      const audio = await speech.audio(text);
+      return reply.type(audio.mimeType).send(audio.data);
+    } catch (error) {
+      request.log.warn(error, "Speech failed");
+      return reply.code(503).send({
+        ok: false,
+        error: "No working text-to-speech. Set PIPER_MODEL or install edge-tts."
+      });
+    }
+  });
+
+  app.post<{ Body: { text?: string; device?: string } }>(
+    "/api/v1/announce",
+    async (request, reply) => {
+      const text = String(request.body?.text ?? "").trim();
+      if (!text) return reply.code(400).send({ ok: false, error: "text is required" });
+      announce(events, { text, device: request.body.device ?? null });
+      return { ok: true };
+    }
+  );
 
   app.post<{ Body: { input?: unknown }; Params: { name: string } }>(
     "/api/v1/tools/:name/execute",

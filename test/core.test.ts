@@ -20,6 +20,9 @@ process.env.AI_MAX_TOOLS = "24";
 process.env.HOME_ASSISTANT_URL = "";
 
 const { createServer } = await import("../src/server.js");
+const { AlertService } = await import("../src/assistant/alerts.js");
+const { EventBus } = await import("../src/events/event-bus.js");
+const { speakable } = await import("../src/voice/speech.js");
 const { OpenAiCompatibleProvider } = await import("../src/ai/openai-compatible.js");
 
 let nextCalls: AiToolCall[] = [];
@@ -308,6 +311,49 @@ test("opening a missing program fails without crashing the server", async () => 
   });
   assert.equal(result.status, 500);
   assert.match(result.body.message, /Could not start/);
+});
+
+test("alarms, timers and reminders notify and speak", async () => {
+  const events = new EventBus();
+  const seen: any[] = [];
+  const saved: string[] = [];
+  const toasts: string[] = [];
+  events.subscribe((event) => seen.push(event));
+  const alerts = new AlertService(
+    { createNotification: (_title: string, body: string) => saved.push(body) } as any,
+    events,
+    async (_title, body) => {
+      toasts.push(body);
+      throw new Error("no desktop");
+    }
+  );
+  alerts.start();
+  events.publish("timer.finished", { name: "pizza" });
+  events.publish("alarm.fired", { name: "Alarm" });
+  events.publish("reminder.fired", { text: "call mum" });
+  alerts.stop();
+  events.publish("alarm.fired", { name: "ignored" });
+
+  const expected = ["Your pizza timer has finished.", "Your alarm is going off.", "Reminder: call mum"];
+  const spoken = seen.filter((event) => event.type === "voice.announce").map((event) => event.payload);
+  assert.deepEqual(spoken.map((item) => item.text), expected);
+  assert.deepEqual(spoken.map((item) => item.repeat), [2, 3, 1]);
+  assert.deepEqual(saved, expected);
+  assert.deepEqual(toasts, expected);
+});
+
+test("replies are cleaned up before being spoken", () => {
+  assert.equal(
+    speakable("## Status\n- **nginx** is `up`\n- See [docs](https://x.y/z)\n```\ncode\n```"),
+    "Status. nginx is up. See docs. Code omitted."
+  );
+  assert.equal(speakable("2 * 3 * 4 = 24, file my_file_name"), "2 * 3 * 4 = 24, file my_file_name");
+});
+
+test("speech and announcements need text", async () => {
+  assert.equal((await post("/api/v1/voice/speak", { text: "  " })).status, 400);
+  assert.equal((await post("/api/v1/announce", {})).status, 400);
+  assert.equal((await post("/api/v1/announce", { text: "Dinner" })).status, 200);
 });
 
 test("window titles cannot run PowerShell", { skip: process.platform !== "win32" }, async () => {

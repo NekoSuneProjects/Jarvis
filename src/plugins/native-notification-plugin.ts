@@ -13,7 +13,7 @@ function xmlEscape(value:string){
     .replace(/'/g,"&apos;");
 }
 
-async function nativeNotify(title:string,body:string){
+export async function nativeNotify(title:string,body:string){
   if(process.platform==="win32"){
     const xml=`<toast><visual><binding template="ToastGeneric"><text>${xmlEscape(title)}</text><text>${xmlEscape(body)}</text></binding></visual></toast>`;
     // Pass text through the environment: PowerShell also treats curly quotes as
