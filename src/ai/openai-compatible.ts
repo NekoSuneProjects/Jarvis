@@ -24,6 +24,9 @@ type CompletionResponse = {
   }>;
 };
 
+/** OpenAI rejects dots in function names, so "docker.ps" is sent as "docker__ps". */
+const wireName = (name: string) => name.replace(/\./g, "__");
+
 export class OpenAiCompatibleProvider implements AiProvider {
   public readonly id = config.ai.provider;
 
@@ -56,7 +59,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
           id: call.id,
           type: "function",
           function: {
-            name: call.name,
+            name: wireName(call.name),
             arguments: JSON.stringify(call.arguments)
           }
         }))
@@ -88,7 +91,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
                 tools: request.tools.map((tool) => ({
                   type: "function",
                   function: {
-                    name: tool.name,
+                    name: wireName(tool.name),
                     description: tool.description,
                     parameters: tool.parameters
                   }
@@ -106,6 +109,9 @@ export class OpenAiCompatibleProvider implements AiProvider {
 
       const data = (await response.json()) as CompletionResponse;
       const message = data.choices?.[0]?.message;
+      const toolNames = new Map(
+        (request.tools ?? []).map((tool) => [wireName(tool.name), tool.name])
+      );
       const toolCalls: AiToolCall[] = (message?.tool_calls ?? [])
         .filter((call) => call.function?.name)
         .map((call, index) => {
@@ -117,7 +123,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
           }
           return {
             id: call.id ?? `tool_call_${index}`,
-            name: call.function!.name!,
+            name: toolNames.get(call.function!.name!) ?? call.function!.name!,
             arguments: parsed
           };
         });

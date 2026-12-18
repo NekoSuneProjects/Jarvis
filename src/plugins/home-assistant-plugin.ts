@@ -8,6 +8,7 @@ export function createHomeAssistantPlugin(homeAssistant:HomeAssistantIntegration
     name:"Home Assistant",
     version:"0.1.0",
     description:"Read and control Home Assistant entities and services.",
+    configured:()=>homeAssistant.state!=="disabled",
     tools:[
       {
         name:"home_assistant.states",

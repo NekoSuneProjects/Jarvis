@@ -7,7 +7,7 @@ import screenshot from "screenshot-desktop";
 import { z } from "zod";
 import { config } from "../config.js";
 import { runProcess } from "../utils/process.js";
-import type { JarvisPlugin } from "./plugin-registry.js";
+import { defineTool, type JarvisPlugin } from "./plugin-registry.js";
 
 function detached(command:string,args:string[]=[]){
   const child=spawn(command,args,{detached:true,stdio:"ignore",shell:false,windowsHide:true});
@@ -31,26 +31,26 @@ export const computerPlugin:JarvisPlugin={
   version:"0.1.0",
   description:"Cross-platform desktop utility tools.",
   tools:[
-    {
+    defineTool({
       name:"computer.open_url",
       description:"Open a URL in the default browser.",
       capability:"computer.open_app",
-      async execute(input){
-        const value=z.object({url:z.string().url()}).parse(input);
+      input:z.object({url:z.string().url()}),
+      async execute(value){
         openUrl(value.url);
         return {ok:true};
       }
-    },
-    {
+    }),
+    defineTool({
       name:"computer.open_app",
       description:"Launch a program using an executable and argument array.",
       capability:"computer.open_app",
-      async execute(input){
-        const value=z.object({command:z.string().min(1),args:z.array(z.string()).default([])}).parse(input);
+      input:z.object({command:z.string().min(1),args:z.array(z.string()).default([])}),
+      async execute(value){
         detached(value.command,value.args);
         return {ok:true};
       }
-    },
+    }),
     {
       name:"system.processes",
       description:"List running processes.",
@@ -67,28 +67,28 @@ export const computerPlugin:JarvisPlugin={
       capability:"computer.clipboard",
       async execute(){return {text:await clipboard.read()};}
     },
-    {
+    defineTool({
       name:"computer.clipboard.write",
       description:"Write clipboard text.",
       capability:"computer.clipboard",
-      async execute(input){
-        const value=z.object({text:z.string()}).parse(input);
+      input:z.object({text:z.string()}),
+      async execute(value){
         await clipboard.write(value.text);
         return {ok:true};
       }
-    },
-    {
+    }),
+    defineTool({
       name:"computer.screenshot",
       description:"Capture the desktop to a PNG file.",
       capability:"computer.screenshot",
-      async execute(input){
-        const value=z.object({filename:z.string().default("screenshot.png")}).parse(input ?? {});
+      input:z.object({filename:z.string().default("screenshot.png")}),
+      async execute(value){
         const output=path.resolve(config.dataDir,"screenshots",path.basename(value.filename));
         await fs.mkdir(path.dirname(output),{recursive:true});
         const image=await screenshot({format:"png"});
         await fs.writeFile(output,image);
         return {path:output};
       }
-    }
+    })
   ]
 };

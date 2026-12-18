@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { AssistantStore } from "../assistant/store.js";
 import type { EventBus } from "../events/event-bus.js";
-import type { JarvisPlugin } from "./plugin-registry.js";
+import { defineTool, type JarvisPlugin } from "./plugin-registry.js";
 
 export function createNotificationsPlugin(store:AssistantStore,events:EventBus):JarvisPlugin{
   return {
@@ -39,18 +39,18 @@ export function createNotificationsPlugin(store:AssistantStore,events:EventBus):
           return notification;
         }
       },
-      {
+      defineTool({
         name:"notifications.list",
         description:"Read Jarvis notifications.",
         capability:"notifications.read",
-        async execute(input){
-          const value=z.object({
+        input:z.object({
             limit:z.number().int().min(1).max(500).default(100),
             unreadOnly:z.boolean().default(false)
-          }).parse(input ?? {});
+          }),
+        async execute(value){
           return store.listNotifications(value.limit,value.unreadOnly);
         }
-      }
+      })
     ]
   };
 }

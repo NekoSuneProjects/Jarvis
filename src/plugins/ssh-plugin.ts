@@ -19,6 +19,7 @@ export function createSshPlugin():JarvisPlugin{
     name:"SSH",
     version:"0.1.0",
     description:"Run approved commands on configured SSH hosts.",
+    configured:()=>ssh.listHosts().length>0,
     tools:[
       {
         name:"ssh.hosts",

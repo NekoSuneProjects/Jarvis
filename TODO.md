@@ -121,7 +121,8 @@ Implemented in the repository so far:
 - [ ] Add plugin update system
 - [ ] Add integration test framework
 - [ ] Use the encrypted secret vault for integration credentials (they still read `.env`)
-- [ ] Add parameter schemas to every AI tool
+- [x] Add parameter schemas to every AI tool
+- [x] Offer the AI only relevant, configured tools per message
 - [ ] Run approval requests for routine actions
 - [ ] Add mock integration mode for development
 - [ ] Add offline fallback support where possible

@@ -11,9 +11,12 @@ process.env.JARVIS_DATA_DIR = path.join(temp, "data");
 process.env.JARVIS_FILES_ROOT = path.join(temp, "workspace");
 process.env.JARVIS_API_TOKEN = "";
 process.env.MQTT_URL = "";
+process.env.SPOTIFY_ACCESS_TOKEN = "";
+process.env.AI_MAX_TOOLS = "24";
 process.env.HOME_ASSISTANT_URL = "";
 
 const { createServer } = await import("../src/server.js");
+const { OpenAiCompatibleProvider } = await import("../src/ai/openai-compatible.js");
 
 let nextCalls: AiToolCall[] = [];
 let lastRequest: ChatRequest | undefined;
@@ -152,6 +155,62 @@ test("documents can be created, read, searched and edited", async () => {
   const { cells } = await run("documents.xlsx.read", { path: "a.xlsx" });
   assert.equal(String(cells.find((c: any) => c.cell === "B2").value), "9");
   assert.equal(cells.find((c: any) => c.cell === "B3").formula, "SUM(B2:B2)");
+});
+
+const offeredNames = () => lastRequest!.tools!.map((tool) => tool.name);
+
+test("the AI is offered relevant tools it can use", async () => {
+  await post("/api/v1/chat", { message: "Restart my docker container" });
+  assert.ok(offeredNames().includes("docker.restart"));
+  assert.ok(offeredNames().includes("assistant.timer.create"));
+  assert.ok(offeredNames().length <= 25);
+
+  // Not configured, and denied by default.
+  await post("/api/v1/chat", { message: "Skip this song on spotify and delete the file" });
+  assert.ok(!offeredNames().some((name) => name.startsWith("spotify.")));
+  assert.ok(!offeredNames().includes("files.delete"));
+});
+
+test("the AI can search for a tool it was not offered", async () => {
+  nextCalls = [{ id: "1", name: "tools.find", arguments: { query: "list docker images" } }];
+  await post("/api/v1/chat", { message: "hello" });
+  assert.ok(offeredNames().includes("docker.images"));
+});
+
+test("tool inputs are described and validated by the same schema", async () => {
+  const { tools } = (await app.inject({ url: "/api/v1/tools" })).json();
+  const logs = tools.find((tool: any) => tool.name === "docker.logs").parameters;
+  assert.equal(logs.type, "object");
+  assert.deepEqual(logs.required, ["container"]);
+  assert.equal(logs.properties.tail.maximum, 5000);
+  const bad = await post("/api/v1/tools/docker.logs/execute", { input: {} });
+  assert.equal(bad.status, 500);
+});
+
+test("alarm times with an offset are stored as UTC", async () => {
+  const alarm = await run("assistant.alarm.create", { fireAt: "2099-01-01T07:00:00+02:00" });
+  assert.equal(alarm.fire_at, "2099-01-01T05:00:00.000Z");
+});
+
+test("tool names are sent without dots and mapped back", async () => {
+  const realFetch = globalThis.fetch;
+  let sent: any;
+  globalThis.fetch = async (_url, init) => {
+    sent = JSON.parse(String(init?.body));
+    return Response.json({
+      choices: [{ message: { tool_calls: [{ id: "1", function: { name: "docker__ps", arguments: "{}" } }] } }]
+    });
+  };
+  try {
+    const reply = await new OpenAiCompatibleProvider().chat({
+      messages: [{ role: "user", content: "x" }],
+      tools: [{ name: "docker.ps", description: "", parameters: {} }]
+    });
+    assert.equal(sent.tools[0].function.name, "docker__ps");
+    assert.equal(reply.toolCalls[0].name, "docker.ps");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
 
 test("window titles cannot run PowerShell", { skip: process.platform !== "win32" }, async () => {

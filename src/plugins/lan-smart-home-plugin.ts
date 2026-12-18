@@ -6,7 +6,7 @@ import {
   TasmotaIntegration,
   type NamedHttpDevice
 } from "../integrations/lan-smart-home.js";
-import type { JarvisPlugin } from "./plugin-registry.js";
+import { defineTool, type JarvisPlugin } from "./plugin-registry.js";
 
 function parseDevices(value:string):Record<string,NamedHttpDevice>{
   try{
@@ -27,6 +27,11 @@ export function createLanSmartHomePlugin():JarvisPlugin{
     name:"LAN Smart Home",
     version:"0.1.0",
     description:"Direct local Hue, Shelly and Tasmota control without a cloud dependency.",
+    configured:(tool)=>{
+      if(tool.name.startsWith("hue.")) return hue.configured;
+      if(tool.name.startsWith("shelly.")) return shelly.list().length>0;
+      return tasmota.list().length>0;
+    },
     tools:[
       {
         name:"hue.lights",
@@ -40,120 +45,120 @@ export function createLanSmartHomePlugin():JarvisPlugin{
         capability:"smart-home.read",
         async execute(){return hue.groups();}
       },
-      {
+      defineTool({
         name:"hue.light.set",
         description:"Set a Hue light state. Supports on, bri, hue, sat, ct, xy and transitiontime.",
         capability:"smart-home.control",
-        async execute(input){
-          const value=z.object({
+        input:z.object({
             id:z.string().min(1),
             state:z.record(z.unknown())
-          }).parse(input);
+          }),
+        async execute(value){
           return hue.lightState(value.id,value.state);
         }
-      },
-      {
+      }),
+      defineTool({
         name:"hue.group.set",
         description:"Set a Hue group/room action.",
         capability:"smart-home.control",
-        async execute(input){
-          const value=z.object({
+        input:z.object({
             id:z.string().min(1),
             state:z.record(z.unknown())
-          }).parse(input);
+          }),
+        async execute(value){
           return hue.groupAction(value.id,value.state);
         }
-      },
+      }),
       {
         name:"shelly.devices",
         description:"List configured Shelly devices.",
         capability:"smart-home.read",
         async execute(){return shelly.list();}
       },
-      {
+      defineTool({
         name:"shelly.status",
         description:"Read Shelly device status.",
         capability:"smart-home.read",
-        async execute(input){
-          const value=z.object({device:z.string().min(1)}).parse(input);
+        input:z.object({device:z.string().min(1)}),
+        async execute(value){
           return shelly.status(value.device);
         }
-      },
-      {
+      }),
+      defineTool({
         name:"shelly.info",
         description:"Read Shelly device information.",
         capability:"smart-home.read",
-        async execute(input){
-          const value=z.object({device:z.string().min(1)}).parse(input);
+        input:z.object({device:z.string().min(1)}),
+        async execute(value){
           return shelly.info(value.device);
         }
-      },
-      {
+      }),
+      defineTool({
         name:"shelly.switch",
         description:"Turn a Shelly switch channel on/off, optionally with toggle-after seconds.",
         capability:"smart-home.control",
-        async execute(input){
-          const value=z.object({
+        input:z.object({
             device:z.string().min(1),
             id:z.number().int().min(0).default(0),
             on:z.boolean(),
             toggleAfter:z.number().positive().optional()
-          }).parse(input);
+          }),
+        async execute(value){
           return shelly.switchSet(value.device,value.id,value.on,value.toggleAfter);
         }
-      },
+      }),
       {
         name:"tasmota.devices",
         description:"List configured Tasmota devices.",
         capability:"smart-home.read",
         async execute(){return tasmota.list();}
       },
-      {
+      defineTool({
         name:"tasmota.status",
         description:"Read full Tasmota device status.",
         capability:"smart-home.read",
-        async execute(input){
-          const value=z.object({device:z.string().min(1)}).parse(input);
+        input:z.object({device:z.string().min(1)}),
+        async execute(value){
           return tasmota.status(value.device);
         }
-      },
-      {
+      }),
+      defineTool({
         name:"tasmota.power",
         description:"Turn a Tasmota relay channel on/off.",
         capability:"smart-home.control",
-        async execute(input){
-          const value=z.object({
+        input:z.object({
             device:z.string().min(1),
             on:z.boolean(),
             index:z.number().int().min(1).max(32).default(1)
-          }).parse(input);
+          }),
+        async execute(value){
           return tasmota.power(value.device,value.on,value.index);
         }
-      },
-      {
+      }),
+      defineTool({
         name:"tasmota.dimmer",
         description:"Set Tasmota dimmer brightness 0-100.",
         capability:"smart-home.control",
-        async execute(input){
-          const value=z.object({
+        input:z.object({
             device:z.string().min(1),
             percent:z.number().min(0).max(100)
-          }).parse(input);
+          }),
+        async execute(value){
           return tasmota.dimmer(value.device,value.percent);
         }
-      },
-      {
+      }),
+      defineTool({
         name:"tasmota.command",
         description:"Send a raw Tasmota command. Requires smart-home control approval.",
         capability:"smart-home.control",
-        async execute(input){
-          const value=z.object({
+        input:z.object({
             device:z.string().min(1),
             command:z.string().min(1).max(1000)
-          }).parse(input);
+          }),
+        async execute(value){
           return tasmota.command(value.device,value.command);
         }
-      }
+      })
     ]
   };
 }

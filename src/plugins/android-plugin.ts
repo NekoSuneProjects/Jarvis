@@ -4,7 +4,7 @@ import { z } from "zod";
 import { config } from "../config.js";
 import { runProcess } from "../utils/process.js";
 import { workspacePath } from "../utils/workspace-path.js";
-import type { JarvisPlugin } from "./plugin-registry.js";
+import { defineTool, type JarvisPlugin } from "./plugin-registry.js";
 
 async function adb(serial:string|undefined,args:string[],timeoutMs=30000){
   const full=serial?["-s",serial,...args]:args;
@@ -46,12 +46,12 @@ export const androidPlugin:JarvisPlugin={
         return parseDevices(await adb(undefined,["devices","-l"]));
       }
     },
-    {
+    defineTool({
       name:"android.packages",
       description:"List installed Android package names.",
       capability:"android.read",
-      async execute(input){
-        const value=z.object({serial:z.string().optional(),filter:z.string().optional()}).parse(input??{});
+      input:z.object({serial:z.string().optional(),filter:z.string().optional()}),
+      async execute(value){
         const out=await adb(value.serial,["shell","pm","list","packages"]);
         let packages=out.split(/\r?\n/).filter(Boolean).map((line)=>line.replace(/^package:/,""));
         if(value.filter){
@@ -60,54 +60,54 @@ export const androidPlugin:JarvisPlugin={
         }
         return packages;
       }
-    },
-    {
+    }),
+    defineTool({
       name:"android.current_app",
       description:"Read the current focused Android app/window.",
       capability:"android.read",
-      async execute(input){
-        const value=z.object({serial:z.string().optional()}).parse(input??{});
+      input:z.object({serial:z.string().optional()}),
+      async execute(value){
         const out=await adb(value.serial,["shell","dumpsys","window","windows"]);
         const line=out.split(/\r?\n/).find((item)=>
           item.includes("mCurrentFocus") || item.includes("mFocusedApp")
         );
         return {raw:line?.trim() ?? ""};
       }
-    },
-    {
+    }),
+    defineTool({
       name:"android.launch",
       description:"Launch an Android app package using its launcher intent.",
       capability:"android.control",
-      async execute(input){
-        const value=z.object({serial:z.string().optional(),package:z.string().min(1)}).parse(input);
+      input:z.object({serial:z.string().optional(),package:z.string().min(1)}),
+      async execute(value){
         const out=await adb(value.serial,[
           "shell","monkey","-p",value.package,
           "-c","android.intent.category.LAUNCHER","1"
         ]);
         return {ok:true,output:out};
       }
-    },
-    {
+    }),
+    defineTool({
       name:"android.tap",
       description:"Tap Android screen coordinates.",
       capability:"android.control",
-      async execute(input){
-        const value=z.object({serial:z.string().optional(),x:z.number().int(),y:z.number().int()}).parse(input);
+      input:z.object({serial:z.string().optional(),x:z.number().int(),y:z.number().int()}),
+      async execute(value){
         await adb(value.serial,["shell","input","tap",String(value.x),String(value.y)]);
         return {ok:true};
       }
-    },
-    {
+    }),
+    defineTool({
       name:"android.swipe",
       description:"Swipe between Android screen coordinates.",
       capability:"android.control",
-      async execute(input){
-        const value=z.object({
+      input:z.object({
           serial:z.string().optional(),
           x1:z.number().int(),y1:z.number().int(),
           x2:z.number().int(),y2:z.number().int(),
           durationMs:z.number().int().min(1).max(10000).default(300)
-        }).parse(input);
+        }),
+      async execute(value){
         await adb(value.serial,[
           "shell","input","swipe",
           String(value.x1),String(value.y1),
@@ -116,36 +116,36 @@ export const androidPlugin:JarvisPlugin={
         ]);
         return {ok:true};
       }
-    },
-    {
+    }),
+    defineTool({
       name:"android.text",
       description:"Type text into the focused Android control.",
       capability:"android.control",
-      async execute(input){
-        const value=z.object({serial:z.string().optional(),text:z.string().max(5000)}).parse(input);
+      input:z.object({serial:z.string().optional(),text:z.string().max(5000)}),
+      async execute(value){
         await adb(value.serial,["shell","input","text",safeInputText(value.text)]);
         return {ok:true};
       }
-    },
-    {
+    }),
+    defineTool({
       name:"android.keyevent",
       description:"Send an Android keyevent name or numeric code.",
       capability:"android.control",
-      async execute(input){
-        const value=z.object({serial:z.string().optional(),key:z.union([z.string(),z.number().int()])}).parse(input);
+      input:z.object({serial:z.string().optional(),key:z.union([z.string(),z.number().int()])}),
+      async execute(value){
         await adb(value.serial,["shell","input","keyevent",String(value.key)]);
         return {ok:true};
       }
-    },
-    {
+    }),
+    defineTool({
       name:"android.screenshot",
       description:"Capture an Android screenshot into the Jarvis workspace.",
       capability:"android.read",
-      async execute(input){
-        const value=z.object({
+      input:z.object({
           serial:z.string().optional(),
           path:z.string().default("android/screenshot.png")
-        }).parse(input??{});
+        }),
+      async execute(value){
         const remote="/sdcard/Download/jarvis-screenshot.png";
         const target=workspacePath(value.path);
         await fs.mkdir(path.dirname(target),{recursive:true});
@@ -154,17 +154,17 @@ export const androidPlugin:JarvisPlugin={
         await adb(value.serial,["shell","rm","-f",remote]).catch(()=>{});
         return {ok:true,path:value.path};
       }
-    },
-    {
+    }),
+    defineTool({
       name:"android.install",
       description:"Install or replace an APK from the Jarvis workspace.",
       capability:"android.control",
-      async execute(input){
-        const value=z.object({serial:z.string().optional(),path:z.string().min(1)}).parse(input);
+      input:z.object({serial:z.string().optional(),path:z.string().min(1)}),
+      async execute(value){
         const apk=workspacePath(value.path);
         const out=await adb(value.serial,["install","-r",apk],120000);
         return {ok:true,output:out};
       }
-    }
+    })
   ]
 };

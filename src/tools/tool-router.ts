@@ -46,14 +46,20 @@ export class ToolRouter {
   }
 
   aiDefinitions(): AiToolDefinition[] {
-    return this.enabledEntries().map(({tool}) => ({
-      name: tool.name,
-      description: tool.description,
-      parameters: tool.parameters ?? {
-        type: "object",
-        additionalProperties: true
-      }
-    }));
+    return this.enabledEntries()
+      .filter(({tool,pluginId}) =>
+        this.permissions.get(tool.capability) !== "deny" &&
+        (this.plugins.get(pluginId)?.configured?.(tool) ?? true)
+      )
+      .map(({tool}) => ({
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.parameters ?? {
+          type: "object",
+          properties: {},
+          additionalProperties: false
+        }
+      }));
   }
 
   async execute(

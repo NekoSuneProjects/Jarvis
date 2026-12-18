@@ -1,6 +1,6 @@
 import si from "systeminformation";
 import { z } from "zod";
-import type { JarvisPlugin } from "./plugin-registry.js";
+import { defineTool, type JarvisPlugin } from "./plugin-registry.js";
 
 export const monitoringPlugin:JarvisPlugin={
   id:"monitoring",
@@ -89,15 +89,15 @@ export const monitoringPlugin:JarvisPlugin={
         };
       }
     },
-    {
+    defineTool({
       name:"system.monitor.processes",
       description:"List running processes with CPU and memory usage.",
       capability:"system.read",
-      async execute(input){
-        const value=z.object({
+      input:z.object({
           limit:z.number().int().min(1).max(500).default(50),
           sort:z.enum(["cpu","memory"]).default("cpu")
-        }).parse(input ?? {});
+        }),
+      async execute(value){
         const data=await si.processes();
         const sorted=[...data.list].sort((a,b)=>
           value.sort==="cpu" ? (b.cpu-a.cpu) : (b.mem-a.mem)
@@ -114,7 +114,7 @@ export const monitoringPlugin:JarvisPlugin={
           user:process.user
         }));
       }
-    },
+    }),
     {
       name:"system.monitor.network",
       description:"Read network interfaces and live traffic statistics.",

@@ -191,7 +191,7 @@ export class AssistantStore {
   createAlarm(name: string, fireAt: string, repeatRule?: string) {
     const result = this.database.db
       .prepare("INSERT INTO alarms (name,fire_at,repeat_rule,created_at) VALUES (?,?,?,?)")
-      .run(name, fireAt, repeatRule ?? null, now());
+      .run(name, new Date(fireAt).toISOString(), repeatRule ?? null, now());
     return this.database.db.prepare("SELECT * FROM alarms WHERE id=?").get(result.lastInsertRowid);
   }
 
@@ -214,7 +214,7 @@ export class AssistantStore {
   createReminder(text: string, fireAt: string, repeatRule?: string) {
     const result = this.database.db
       .prepare("INSERT INTO reminders (text,fire_at,repeat_rule,created_at) VALUES (?,?,?,?)")
-      .run(text, fireAt, repeatRule ?? null, now());
+      .run(text, new Date(fireAt).toISOString(), repeatRule ?? null, now());
     return this.database.db.prepare("SELECT * FROM reminders WHERE id=?").get(result.lastInsertRowid);
   }
 

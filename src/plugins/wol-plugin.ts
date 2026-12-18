@@ -1,6 +1,6 @@
 import dgram from "node:dgram";
 import { z } from "zod";
-import type { JarvisPlugin } from "./plugin-registry.js";
+import { defineTool, type JarvisPlugin } from "./plugin-registry.js";
 
 function magicPacket(mac:string){
   const clean=mac.replace(/[:-]/g,"");
@@ -28,18 +28,18 @@ export const wolPlugin:JarvisPlugin={
   id:"wake-on-lan",
   name:"Wake-on-LAN",
   version:"0.1.0",
-  tools:[{
+  tools:[defineTool({
     name:"network.wol",
     description:"Send a Wake-on-LAN magic packet.",
     capability:"network.wol",
-    async execute(input){
-      const value=z.object({
+    input:z.object({
         mac:z.string(),
         address:z.string().default("255.255.255.255"),
         port:z.number().int().min(1).max(65535).default(9)
-      }).parse(input);
+      }),
+    async execute(value){
       await send(value.mac,value.address,value.port);
       return {ok:true};
     }
-  }]
+  })]
 };

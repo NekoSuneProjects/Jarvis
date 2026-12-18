@@ -11,6 +11,7 @@ const schema = z.object({
   AI_MODEL: z.string().min(1).default("qwen2.5:3b"),
   AI_API_KEY: z.string().default(""),
   AI_TEMPERATURE: z.coerce.number().min(0).max(2).default(0.7),
+  AI_MAX_TOOLS: z.coerce.number().int().min(0).default(24),
   AI_TIMEOUT_MS: z.coerce.number().int().positive().default(60000),
 
   JARVIS_DATA_DIR: z.string().default("./data"),
@@ -84,6 +85,7 @@ export const config = {
     model: parsed.data.AI_MODEL,
     apiKey: parsed.data.AI_API_KEY,
     temperature: parsed.data.AI_TEMPERATURE,
+    maxTools: parsed.data.AI_MAX_TOOLS,
     timeoutMs: parsed.data.AI_TIMEOUT_MS
   },
   dataDir: parsed.data.JARVIS_DATA_DIR,

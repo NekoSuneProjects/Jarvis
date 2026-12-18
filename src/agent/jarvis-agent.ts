@@ -5,6 +5,16 @@ import type { AssistantStore } from "../assistant/store.js";
 import type { ApprovalManager, ApprovalRequest } from "../permissions/approval-manager.js";
 import { ApprovalRequiredError } from "../permissions/permission-manager.js";
 import type { ToolRouter } from "../tools/tool-router.js";
+import { FIND_TOOLS, rankTools, selectTools } from "../tools/tool-selector.js";
+
+function localTime(): string {
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return new Date().toLocaleString("en-GB", {
+    dateStyle: "full",
+    timeStyle: "long",
+    timeZone: timezone
+  }) + ` (${timezone})`;
+}
 
 export class JarvisAgent {
   constructor(
@@ -21,11 +31,24 @@ export class JarvisAgent {
         role: "system",
         content:
           `You are ${config.assistantName}, a helpful personal assistant. ` +
+          `The current local time is ${localTime()}. ` +
           "Use available tools when they are useful. Never claim a tool action succeeded unless the tool result confirms it. " +
           "If a tool reports that approval is required, it has NOT run. Tell the user what is waiting for their approval and do not call the same tool again."
       },
       ...messages
     ];
+
+    const available = this.tools.aiDefinitions();
+    // Recent messages too, so a follow-up like "now turn it off" keeps its tools.
+    const recentText = messages
+      .filter((message) => message.role === "user")
+      .slice(-3)
+      .map((message) => message.content)
+      .join("\n")
+      .slice(-4000);
+    const offered = new Map(
+      selectTools(available, recentText, config.ai.maxTools).map((tool) => [tool.name, tool])
+    );
 
     this.events.publish("voice.thinking", {});
     const pendingApprovals = new Map<string, ApprovalRequest>();
@@ -34,7 +57,10 @@ export class JarvisAgent {
     for (let step = 0; step < 8; step++) {
       const response = await this.ai.chat({
         messages: working,
-        tools: this.tools.aiDefinitions()
+        tools:
+          offered.size < available.length
+            ? [...offered.values(), FIND_TOOLS]
+            : [...offered.values()]
       });
 
       if (response.toolCalls.length === 0) {
@@ -55,6 +81,20 @@ export class JarvisAgent {
       });
 
       for (const call of response.toolCalls) {
+        if (call.name === FIND_TOOLS.name) {
+          const found = rankTools(available, String(call.arguments.query ?? "")).slice(0, 8);
+          for (const tool of found) offered.set(tool.name, tool);
+          working.push({
+            role: "tool",
+            toolCallId: call.id,
+            content: JSON.stringify({
+              ok: true,
+              tools: found.map(({ name, description }) => ({ name, description }))
+            })
+          });
+          continue;
+        }
+
         this.events.publish("tool.requested", {
           id: call.id,
           name: call.name,

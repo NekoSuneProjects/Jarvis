@@ -5,7 +5,7 @@ import { PlexIntegration } from "../integrations/plex.js";
 import { KodiIntegration } from "../integrations/kodi.js";
 import { RadioIntegration } from "../integrations/radio.js";
 import { LocalMusicIntegration } from "../integrations/local-music.js";
-import type { JarvisPlugin } from "./plugin-registry.js";
+import { defineTool, type JarvisPlugin } from "./plugin-registry.js";
 
 export function createMediaServersPlugin():JarvisPlugin{
   const jellyfin=new JellyfinIntegration(config.jellyfin.url,config.jellyfin.apiKey);
@@ -23,6 +23,13 @@ export function createMediaServersPlugin():JarvisPlugin{
     name:"Media Servers",
     version:"0.1.0",
     description:"Jellyfin, Plex, Kodi, internet radio and local music tools.",
+    configured:(tool)=>{
+      if(tool.name.startsWith("jellyfin.")) return jellyfin.configured;
+      if(tool.name.startsWith("plex.")) return plex.configured;
+      if(tool.name.startsWith("kodi.")) return kodi.configured;
+      if(tool.name.startsWith("music.local.")) return local.configured;
+      return true;
+    },
     tools:[
       {
         name:"jellyfin.search",
@@ -83,69 +90,69 @@ export function createMediaServersPlugin():JarvisPlugin{
           };
         }
       },
-      {
+      defineTool({
         name:"kodi.play_pause",
         description:"Toggle or set Kodi playback state.",
         capability:"media.control",
-        async execute(input){
-          const value=z.object({playerId:z.number().int(),play:z.boolean().optional()}).parse(input);
+        input:z.object({playerId:z.number().int(),play:z.boolean().optional()}),
+        async execute(value){
           return kodi.playPause(value.playerId,value.play);
         }
-      },
-      {
+      }),
+      defineTool({
         name:"kodi.stop",
         description:"Stop a Kodi player.",
         capability:"media.control",
-        async execute(input){
-          const value=z.object({playerId:z.number().int()}).parse(input);
+        input:z.object({playerId:z.number().int()}),
+        async execute(value){
           return kodi.stop(value.playerId);
         }
-      },
-      {
+      }),
+      defineTool({
         name:"kodi.volume",
         description:"Set Kodi volume.",
         capability:"media.control",
-        async execute(input){
-          const value=z.object({volume:z.number().min(0).max(100)}).parse(input);
+        input:z.object({volume:z.number().min(0).max(100)}),
+        async execute(value){
           return kodi.volume(value.volume);
         }
-      },
-      {
+      }),
+      defineTool({
         name:"radio.search",
         description:"Search internet radio stations.",
         capability:"media.read",
-        async execute(input){
-          const value=z.object({query:z.string().min(1),limit:z.number().int().min(1).max(100).default(20)}).parse(input);
+        input:z.object({query:z.string().min(1),limit:z.number().int().min(1).max(100).default(20)}),
+        async execute(value){
           return radio.search(value.query,value.limit);
         }
-      },
-      {
+      }),
+      defineTool({
         name:"radio.top",
         description:"List popular internet radio stations.",
         capability:"media.read",
-        async execute(input){
-          const value=z.object({limit:z.number().int().min(1).max(100).default(20)}).parse(input ?? {});
+        input:z.object({limit:z.number().int().min(1).max(100).default(20)}),
+        async execute(value){
           return radio.top(value.limit);
         }
-      },
-      {
+      }),
+      defineTool({
         name:"music.local.search",
         description:"Search the configured local music library.",
         capability:"media.read",
-        async execute(input){
-          const value=z.object({query:z.string().min(1),limit:z.number().int().min(1).max(100).default(50)}).parse(input);
+        input:z.object({query:z.string().min(1),limit:z.number().int().min(1).max(100).default(50)}),
+        async execute(value){
           return local.search(value.query,value.limit);
         }
-      },
-      {
+      }),
+      defineTool({
         name:"music.local.scan",
         description:"Scan and read metadata from the configured local music library.",
         capability:"media.read",
-        async execute(input){
-          const value=z.object({limit:z.number().int().min(1).max(5000).default(1000)}).parse(input ?? {});
+        input:z.object({limit:z.number().int().min(1).max(5000).default(1000)}),
+        async execute(value){
           return local.scan(value.limit);
         }
-      }
+      })
     ]
   };
 }

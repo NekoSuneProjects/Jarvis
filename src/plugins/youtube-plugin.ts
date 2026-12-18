@@ -10,6 +10,7 @@ export function createYoutubePlugin():JarvisPlugin{
     name:"YouTube",
     version:"0.1.0",
     description:"Search YouTube through SearXNG and return playable video links.",
+    configured:()=>search.configured,
     tools:[
       {
         name:"youtube.search",

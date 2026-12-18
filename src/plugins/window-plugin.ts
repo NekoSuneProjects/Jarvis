@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { runProcess } from "../utils/process.js";
-import type { JarvisPlugin } from "./plugin-registry.js";
+import { defineTool, type JarvisPlugin } from "./plugin-registry.js";
 
 type WindowInfo={
   id?:string;
@@ -146,38 +146,38 @@ export const windowPlugin:JarvisPlugin={
       capability:"computer.window",
       async execute(){return listWindows();}
     },
-    {
+    defineTool({
       name:"computer.window.focus",
       description:"Focus/activate a visible application window by title.",
       capability:"computer.window",
-      async execute(input){
-        const value=z.object({title:z.string().min(1)}).parse(input);
+      input:z.object({title:z.string().min(1)}),
+      async execute(value){
         await focus(value.title);
         return {ok:true};
       }
-    },
-    {
+    }),
+    defineTool({
       name:"computer.window.close",
       description:"Ask a visible application window to close.",
       capability:"computer.window",
-      async execute(input){
-        const value=z.object({title:z.string().min(1)}).parse(input);
+      input:z.object({title:z.string().min(1)}),
+      async execute(value){
         await closeWindow(value.title);
         return {ok:true};
       }
-    },
-    {
+    }),
+    defineTool({
       name:"computer.window.state",
       description:"Minimize, maximize or restore a visible window.",
       capability:"computer.window",
-      async execute(input){
-        const value=z.object({
+      input:z.object({
           title:z.string().min(1),
           state:z.enum(["minimize","maximize","restore"])
-        }).parse(input);
+        }),
+      async execute(value){
         await windowState(value.title,value.state);
         return {ok:true,state:value.state};
       }
-    }
+    })
   ]
 };

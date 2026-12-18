@@ -1,3 +1,5 @@
+import type { z } from "zod";
+import { zodToJsonSchema } from "zod-to-json-schema";
 import type { JarvisDatabase } from "../storage/database.js";
 
 export interface JarvisTool {
@@ -14,6 +16,28 @@ export interface JarvisPlugin {
   version: string;
   description?: string;
   tools: JarvisTool[];
+  /** Return false for tools whose service is not set up, so the AI is not offered them. */
+  configured?(tool: JarvisTool): boolean;
+}
+
+/**
+ * Defines a tool from one zod schema. The schema validates the input and is also
+ * what the AI sees, so the two cannot drift apart.
+ */
+export function defineTool<S extends z.ZodTypeAny>(definition: {
+  name: string;
+  description: string;
+  capability: string;
+  input: S;
+  execute(value: z.output<S>): Promise<unknown>;
+}): JarvisTool {
+  const { input, execute, ...rest } = definition;
+  const { $schema: _, ...parameters } = zodToJsonSchema(input, { $refStrategy: "none" }) as Record<string, unknown>;
+  return {
+    ...rest,
+    parameters,
+    execute: async (raw) => execute(input.parse(raw ?? {}))
+  };
 }
 
 export class PluginRegistry {

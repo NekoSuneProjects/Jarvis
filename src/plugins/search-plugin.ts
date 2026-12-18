@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { config } from "../config.js";
 import { SearxngIntegration } from "../integrations/searxng.js";
-import type { JarvisPlugin } from "./plugin-registry.js";
+import { defineTool, type JarvisPlugin } from "./plugin-registry.js";
 
 const common=z.object({
   query:z.string().min(1),
@@ -14,8 +14,7 @@ const common=z.object({
 export function createSearchPlugin():JarvisPlugin{
   const search=new SearxngIntegration(config.searxngUrl);
 
-  const run=(category?:string)=>async (input:unknown)=>{
-    const value=common.parse(input);
+  const run=(category?:string)=>async (value:z.output<typeof common>)=>{
     return search.search(value.query,{
       categories:category,
       language:value.language,
@@ -30,37 +29,42 @@ export function createSearchPlugin():JarvisPlugin{
     name:"Web Search",
     version:"0.2.0",
     description:"SearXNG-backed real-time web/news/image/video search.",
+    configured:()=>search.configured,
     tools:[
-      {
+      defineTool({
         name:"web.search",
         description:"Search the general web through the configured SearXNG instance.",
         capability:"web.search",
+        input:common,
         execute:run()
-      },
-      {
+      }),
+      defineTool({
         name:"web.search.news",
         description:"Search recent news sources through SearXNG.",
         capability:"web.search",
+        input:common,
         execute:run("news")
-      },
-      {
+      }),
+      defineTool({
         name:"web.search.images",
         description:"Search images through SearXNG and return image/thumbnail metadata when available.",
         capability:"web.search",
+        input:common,
         execute:run("images")
-      },
-      {
+      }),
+      defineTool({
         name:"web.search.videos",
         description:"Search video sources through SearXNG.",
         capability:"web.search",
+        input:common,
         execute:run("videos")
-      },
-      {
+      }),
+      defineTool({
         name:"web.search.site",
         description:"Search within a specific site/domain.",
         capability:"web.search",
-        async execute(input){
-          const value=common.extend({site:z.string().min(1)}).parse(input);
+        input:common.extend({site:z.string().min(1)}),
+        async execute(value){
           return search.search(`site:${value.site} ${value.query}`,{
             language:value.language,
             safesearch:value.safesearch,
@@ -68,7 +72,7 @@ export function createSearchPlugin():JarvisPlugin{
             timeRange:value.timeRange
           });
         }
-      }
+      })
     ]
   };
 }
