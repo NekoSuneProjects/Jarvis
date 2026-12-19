@@ -34,13 +34,13 @@ const PROVIDERS: Record<OAuthProviderId, Provider> = {
       // Full mail access is what permanent deletion requires.
       "https://mail.google.com/",
       "https://www.googleapis.com/auth/calendar",
-      "https://www.googleapis.com/auth/drive"
+      "https://www.googleapis.com/auth/drive",
     ],
     clientId: "GOOGLE_CLIENT_ID",
     clientSecret: "GOOGLE_CLIENT_SECRET",
     accessToken: "GOOGLE_ACCESS_TOKEN",
     // Google only returns a refresh token when both of these are set.
-    extra: { access_type: "offline", prompt: "consent" }
+    extra: { access_type: "offline", prompt: "consent" },
   },
   spotify: {
     name: "Spotify",
@@ -54,11 +54,11 @@ const PROVIDERS: Record<OAuthProviderId, Provider> = {
       "user-library-modify",
       "playlist-read-private",
       "playlist-modify-public",
-      "playlist-modify-private"
+      "playlist-modify-private",
     ],
     clientId: "SPOTIFY_CLIENT_ID",
-    accessToken: "SPOTIFY_ACCESS_TOKEN"
-  }
+    accessToken: "SPOTIFY_ACCESS_TOKEN",
+  },
 };
 
 interface StoredTokens {
@@ -76,7 +76,10 @@ interface TokenResponse {
 }
 
 class OAuthError extends Error {
-  constructor(message: string, readonly code?: string) {
+  constructor(
+    message: string,
+    readonly code?: string,
+  ) {
     super(message);
   }
 }
@@ -100,7 +103,7 @@ export class OAuthManager {
     private readonly vault: SecretVault,
     private readonly credentials: Credentials,
     private readonly events: EventBus,
-    private readonly port: number
+    private readonly port: number,
   ) {}
 
   /** Providers match this exactly, and Spotify rejects "localhost". */
@@ -115,14 +118,16 @@ export class OAuthManager {
       ready: this.missing(id).length === 0,
       missing: this.missing(id),
       connected: this.load(id) !== undefined,
-      redirectUri: this.redirectUri(id)
+      redirectUri: this.redirectUri(id),
     }));
   }
 
   start(id: OAuthProviderId): string {
     const missing = this.missing(id);
     if (missing.length) {
-      throw new Error(`${PROVIDERS[id].name} sign-in needs ${missing.join(" and ")}`);
+      throw new Error(
+        `${PROVIDERS[id].name} sign-in needs ${missing.join(" and ")}`,
+      );
     }
 
     const now = Date.now();
@@ -144,18 +149,24 @@ export class OAuthManager {
       state,
       code_challenge_method: "S256",
       code_challenge: createHash("sha256").update(verifier).digest("base64url"),
-      ...provider.extra
+      ...provider.extra,
     }).toString();
     return url.toString();
   }
 
-  async finish(id: OAuthProviderId, query: { state?: string; code?: string; error?: string }) {
+  async finish(
+    id: OAuthProviderId,
+    query: { state?: string; code?: string; error?: string },
+  ) {
     const login = this.logins.get(query.state ?? "");
     this.logins.delete(query.state ?? "");
     if (!login || login.id !== id || login.expiresAt <= Date.now()) {
       throw new Error("This sign-in link has expired or was already used");
     }
-    if (!query.code) throw new Error(`Sign-in was not completed (${query.error ?? "no code"})`);
+    if (!query.code)
+      throw new Error(
+        `Sign-in was not completed (${query.error ?? "no code"})`,
+      );
 
     this.save(
       id,
@@ -163,8 +174,8 @@ export class OAuthManager {
         grant_type: "authorization_code",
         code: query.code,
         redirect_uri: this.redirectUri(id),
-        code_verifier: login.verifier
-      })
+        code_verifier: login.verifier,
+      }),
     );
     this.events.publish("oauth.connected", { id });
   }
@@ -177,8 +188,10 @@ export class OAuthManager {
       // Best effort: the local copy is already gone.
       await fetch(revokeUrl, {
         method: "POST",
-        body: new URLSearchParams({ token: tokens.refreshToken ?? tokens.accessToken }),
-        signal: AbortSignal.timeout(10000)
+        body: new URLSearchParams({
+          token: tokens.refreshToken ?? tokens.accessToken,
+        }),
+        signal: AbortSignal.timeout(10000),
       }).catch(() => {});
     }
     if (removed) this.events.publish("oauth.disconnected", { id });
@@ -189,9 +202,12 @@ export class OAuthManager {
     const manager = this;
     return {
       get configured() {
-        return manager.load(id) !== undefined || manager.credentials.get(PROVIDERS[id].accessToken) !== "";
+        return (
+          manager.load(id) !== undefined ||
+          manager.credentials.get(PROVIDERS[id].accessToken) !== ""
+        );
       },
-      token: () => this.token(id)
+      token: () => this.token(id),
     };
   }
 
@@ -207,13 +223,18 @@ export class OAuthManager {
     // Share one refresh: providers can invalidate a refresh token once it is used.
     let pending = this.refreshing.get(id);
     if (!pending) {
-      pending = this.refresh(id, tokens).finally(() => this.refreshing.delete(id));
+      pending = this.refresh(id, tokens).finally(() =>
+        this.refreshing.delete(id),
+      );
       this.refreshing.set(id, pending);
     }
     return pending;
   }
 
-  private async refresh(id: OAuthProviderId, tokens: StoredTokens): Promise<string> {
+  private async refresh(
+    id: OAuthProviderId,
+    tokens: StoredTokens,
+  ): Promise<string> {
     const expired = `${PROVIDERS[id].name} sign-in has expired. Please connect it again.`;
     if (!tokens.refreshToken) {
       this.vault.delete(vaultName(id));
@@ -224,11 +245,14 @@ export class OAuthManager {
     try {
       const fresh = await this.requestTokens(id, {
         grant_type: "refresh_token",
-        refresh_token: tokens.refreshToken
+        refresh_token: tokens.refreshToken,
       });
       // Skip saving if the account was disconnected while this was in flight.
       if (this.load(id)) {
-        this.save(id, { ...fresh, refreshToken: fresh.refreshToken ?? tokens.refreshToken });
+        this.save(id, {
+          ...fresh,
+          refreshToken: fresh.refreshToken ?? tokens.refreshToken,
+        });
       }
       return fresh.accessToken;
     } catch (error) {
@@ -243,12 +267,12 @@ export class OAuthManager {
 
   private async requestTokens(
     id: OAuthProviderId,
-    parameters: Record<string, string>
+    parameters: Record<string, string>,
   ): Promise<StoredTokens> {
     const provider = PROVIDERS[id];
     const body = new URLSearchParams({
       ...parameters,
-      client_id: this.credentials.get(provider.clientId)
+      client_id: this.credentials.get(provider.clientId),
     });
     if (provider.clientSecret) {
       body.set("client_secret", this.credentials.get(provider.clientSecret));
@@ -257,26 +281,26 @@ export class OAuthManager {
     const response = await fetch(provider.tokenUrl, {
       method: "POST",
       body,
-      signal: AbortSignal.timeout(15000)
+      signal: AbortSignal.timeout(15000),
     });
     const data = (await response.json().catch(() => ({}))) as TokenResponse;
     if (!response.ok || !data.access_token) {
       throw new OAuthError(
         `${provider.name} sign-in failed (HTTP ${response.status}): ${data.error_description ?? data.error ?? "unknown error"}`,
-        data.error
+        data.error,
       );
     }
     return {
       accessToken: data.access_token,
       refreshToken: data.refresh_token,
-      expiresAt: Date.now() + (data.expires_in ?? 3600) * 1000
+      expiresAt: Date.now() + (data.expires_in ?? 3600) * 1000,
     };
   }
 
   private missing(id: OAuthProviderId): CredentialName[] {
     const { clientId, clientSecret } = PROVIDERS[id];
     return [clientId, ...(clientSecret ? [clientSecret] : [])].filter(
-      (name) => !this.credentials.get(name)
+      (name) => !this.credentials.get(name),
     );
   }
 

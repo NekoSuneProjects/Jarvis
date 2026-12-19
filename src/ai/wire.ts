@@ -26,23 +26,31 @@ export function parseArguments(value: unknown): Record<string, unknown> {
   return {};
 }
 
-export const newToolCallId = () => `call_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+export const newToolCallId = () =>
+  `call_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
 
 /** Adds a model's own system prompt to the conversation's first system message. */
-export function withSystemPrompt(messages: ChatMessage[], extra?: string): ChatMessage[] {
+export function withSystemPrompt(
+  messages: ChatMessage[],
+  extra?: string,
+): ChatMessage[] {
   if (!extra) return messages;
   const index = messages.findIndex((message) => message.role === "system");
   if (index === -1) {
     return [{ role: "system", content: extra }, ...messages];
   }
   return messages.map((message, position) =>
-    position === index ? { ...message, content: `${message.content}\n\n${extra}` } : message
+    position === index
+      ? { ...message, content: `${message.content}\n\n${extra}` }
+      : message,
   );
 }
 
 export async function requestError(response: Response, what: string) {
   const body = await response.text().catch(() => "");
-  return new Error(`${what} failed (${response.status}): ${body.slice(0, 500)}`);
+  return new Error(
+    `${what} failed (${response.status}): ${body.slice(0, 500)}`,
+  );
 }
 
 /** Yields a streamed response body line by line (SSE and NDJSON). */

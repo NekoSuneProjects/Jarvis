@@ -29,19 +29,28 @@ export const MIN_POLL_SECONDS = 10;
 
 /** JSON with sorted keys, so equal values always compare equal. */
 function stable(value: unknown): string {
-  return JSON.stringify(value, (_key, item) =>
-    item && typeof item === "object" && !Array.isArray(item)
-      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)))
-      : item
-  ) ?? "null";
+  return (
+    JSON.stringify(value, (_key, item) =>
+      item && typeof item === "object" && !Array.isArray(item)
+        ? Object.fromEntries(
+            Object.entries(item).sort(([a], [b]) => a.localeCompare(b)),
+          )
+        : item,
+    ) ?? "null"
+  );
 }
 
 function pick(value: unknown, path?: string | null): unknown {
   if (!path) return value;
-  return path.split(".").reduce<unknown>(
-    (current, key) => (current === null || current === undefined ? undefined : (current as Record<string, unknown>)[key]),
-    value
-  );
+  return path
+    .split(".")
+    .reduce<unknown>(
+      (current, key) =>
+        current === null || current === undefined
+          ? undefined
+          : (current as Record<string, unknown>)[key],
+      value,
+    );
 }
 
 /**
@@ -56,11 +65,13 @@ export class PollingService {
   constructor(
     private readonly database: JarvisDatabase,
     private readonly tools: ToolRouter,
-    private readonly events: EventBus
+    private readonly events: EventBus,
   ) {}
 
   private row(id: number) {
-    return this.database.db.prepare("SELECT * FROM polls WHERE id=?").get(id) as PollRow | undefined;
+    return this.database.db
+      .prepare("SELECT * FROM polls WHERE id=?")
+      .get(id) as PollRow | undefined;
   }
 
   private view(row: PollRow) {
@@ -72,9 +83,10 @@ export class PollingService {
       watch: row.watch_path,
       intervalSeconds: row.interval_seconds,
       enabled: Boolean(row.enabled),
-      lastValue: row.last_value_json === null ? null : JSON.parse(row.last_value_json),
+      lastValue:
+        row.last_value_json === null ? null : JSON.parse(row.last_value_json),
       lastRunAt: row.last_run_at,
-      lastError: row.last_error
+      lastError: row.last_error,
     };
   }
 
@@ -83,13 +95,16 @@ export class PollingService {
     if (!this.tools.list().some((tool) => tool.name === input.tool)) {
       throw new Error(`Unknown tool: ${input.tool}`);
     }
-    if (!Number.isFinite(input.intervalSeconds) || input.intervalSeconds < MIN_POLL_SECONDS) {
+    if (
+      !Number.isFinite(input.intervalSeconds) ||
+      input.intervalSeconds < MIN_POLL_SECONDS
+    ) {
       throw new Error(`intervalSeconds must be at least ${MIN_POLL_SECONDS}`);
     }
     const result = this.database.db
       .prepare(
         `INSERT INTO polls (name,tool,input_json,watch_path,interval_seconds,enabled,created_at)
-         VALUES (?,?,?,?,?,1,?)`
+         VALUES (?,?,?,?,?,1,?)`,
       )
       .run(
         input.name.trim(),
@@ -97,23 +112,32 @@ export class PollingService {
         JSON.stringify(input.input ?? {}),
         input.watch ?? null,
         Math.round(input.intervalSeconds),
-        new Date().toISOString()
+        new Date().toISOString(),
       );
     return this.view(this.row(Number(result.lastInsertRowid))!);
   }
 
   list() {
-    return (this.database.db.prepare("SELECT * FROM polls ORDER BY id").all() as PollRow[]).map((row) =>
-      this.view(row)
-    );
+    return (
+      this.database.db
+        .prepare("SELECT * FROM polls ORDER BY id")
+        .all() as PollRow[]
+    ).map((row) => this.view(row));
   }
 
   setEnabled(id: number, enabled: boolean) {
-    return this.database.db.prepare("UPDATE polls SET enabled=? WHERE id=?").run(enabled ? 1 : 0, id).changes > 0;
+    return (
+      this.database.db
+        .prepare("UPDATE polls SET enabled=? WHERE id=?")
+        .run(enabled ? 1 : 0, id).changes > 0
+    );
   }
 
   delete(id: number) {
-    return this.database.db.prepare("DELETE FROM polls WHERE id=?").run(id).changes > 0;
+    return (
+      this.database.db.prepare("DELETE FROM polls WHERE id=?").run(id).changes >
+      0
+    );
   }
 
   start(tickMs = 5000) {
@@ -129,8 +153,14 @@ export class PollingService {
 
   async runDue() {
     const now = Date.now();
-    const due = (this.database.db.prepare("SELECT * FROM polls WHERE enabled=1").all() as PollRow[]).filter(
-      (row) => !row.last_run_at || Date.parse(row.last_run_at) + row.interval_seconds * 1000 <= now
+    const due = (
+      this.database.db
+        .prepare("SELECT * FROM polls WHERE enabled=1")
+        .all() as PollRow[]
+    ).filter(
+      (row) =>
+        !row.last_run_at ||
+        Date.parse(row.last_run_at) + row.interval_seconds * 1000 <= now,
     );
     await Promise.all(due.map((row) => this.run(row.id)));
   }
@@ -144,12 +174,17 @@ export class PollingService {
     const ranAt = new Date().toISOString();
 
     try {
-      const result = await this.tools.execute(row.tool, JSON.parse(row.input_json));
+      const result = await this.tools.execute(
+        row.tool,
+        JSON.parse(row.input_json),
+      );
       const value = pick(result, row.watch_path);
       const serialized = stable(value);
       const previous = row.last_value_json;
       this.database.db
-        .prepare("UPDATE polls SET last_value_json=?, last_run_at=?, last_error=NULL WHERE id=?")
+        .prepare(
+          "UPDATE polls SET last_value_json=?, last_run_at=?, last_error=NULL WHERE id=?",
+        )
         .run(serialized, ranAt, id);
       if (previous !== null && previous !== serialized) {
         this.events.publish("poll.changed", {
@@ -157,14 +192,21 @@ export class PollingService {
           name: row.name,
           tool: row.tool,
           value,
-          previous: JSON.parse(previous)
+          previous: JSON.parse(previous),
         });
       }
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
-      this.database.db.prepare("UPDATE polls SET last_run_at=?, last_error=? WHERE id=?").run(ranAt, text, id);
+      this.database.db
+        .prepare("UPDATE polls SET last_run_at=?, last_error=? WHERE id=?")
+        .run(ranAt, text, id);
       if (row.last_error !== text) {
-        this.events.publish("poll.failed", { id, name: row.name, tool: row.tool, error: text });
+        this.events.publish("poll.failed", {
+          id,
+          name: row.name,
+          tool: row.tool,
+          error: text,
+        });
       }
     } finally {
       this.running.delete(id);

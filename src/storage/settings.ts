@@ -5,9 +5,9 @@ export class Settings {
   constructor(private readonly database: JarvisDatabase) {}
 
   get<T>(key: string, fallback: T): T {
-    const row = this.database.db.prepare("SELECT value_json FROM settings WHERE key=?").get(key) as
-      | { value_json: string }
-      | undefined;
+    const row = this.database.db
+      .prepare("SELECT value_json FROM settings WHERE key=?")
+      .get(key) as { value_json: string } | undefined;
     if (!row) return fallback;
     try {
       return JSON.parse(row.value_json) as T;
@@ -24,7 +24,7 @@ export class Settings {
     this.database.db
       .prepare(
         `INSERT INTO settings (key,value_json,updated_at) VALUES (?,?,?)
-         ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at`
+         ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at`,
       )
       .run(key, JSON.stringify(value), new Date().toISOString());
   }

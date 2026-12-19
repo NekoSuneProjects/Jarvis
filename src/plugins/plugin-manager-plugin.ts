@@ -1,9 +1,16 @@
 import { z } from "zod";
 import { checkForUpdate, installUpdate } from "./external.js";
-import { defineTool, type JarvisPlugin, type PluginRegistry } from "./plugin-registry.js";
+import {
+  defineTool,
+  type JarvisPlugin,
+  type PluginRegistry,
+} from "./plugin-registry.js";
 
-export function createPluginManagerPlugin(registry: PluginRegistry): JarvisPlugin {
-  const external = () => registry.list().filter((plugin) => plugin.source === "external");
+export function createPluginManagerPlugin(
+  registry: PluginRegistry,
+): JarvisPlugin {
+  const external = () =>
+    registry.list().filter((plugin) => plugin.source === "external");
 
   return {
     id: "plugin-manager",
@@ -13,7 +20,8 @@ export function createPluginManagerPlugin(registry: PluginRegistry): JarvisPlugi
     tools: [
       defineTool({
         name: "plugins.list",
-        description: "List installed plugins, whether they are enabled, and anything stopping them from running.",
+        description:
+          "List installed plugins, whether they are enabled, and anything stopping them from running.",
         capability: "plugins.read",
         input: z.object({}),
         async execute() {
@@ -25,9 +33,9 @@ export function createPluginManagerPlugin(registry: PluginRegistry): JarvisPlugi
             enabled: plugin.enabled,
             available: plugin.available,
             problems: plugin.problems,
-            restartRequired: plugin.restartRequired
+            restartRequired: plugin.restartRequired,
           }));
-        }
+        },
       }),
       defineTool({
         name: "plugins.check_updates",
@@ -35,12 +43,15 @@ export function createPluginManagerPlugin(registry: PluginRegistry): JarvisPlugi
         capability: "plugins.read",
         input: z.object({}),
         async execute() {
-          return Promise.all(external().map((plugin) => checkForUpdate(plugin)));
-        }
+          return Promise.all(
+            external().map((plugin) => checkForUpdate(plugin)),
+          );
+        },
       }),
       defineTool({
         name: "plugins.update",
-        description: "Download and install the latest version of an external plugin. Jarvis must restart to run it.",
+        description:
+          "Download and install the latest version of an external plugin. Jarvis must restart to run it.",
         capability: "plugins.manage",
         input: z.object({ id: z.string().describe("Plugin id") }),
         async execute({ id }) {
@@ -54,8 +65,8 @@ export function createPluginManagerPlugin(registry: PluginRegistry): JarvisPlugi
           const result = await installUpdate(plugin, update.release);
           registry.restartRequired.add(id);
           return { ...result, updated: true };
-        }
-      })
-    ]
+        },
+      }),
+    ],
   };
 }

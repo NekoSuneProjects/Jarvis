@@ -44,7 +44,7 @@ function station(raw: any): RadioStation {
     codec: raw.codec || null,
     bitrate: raw.bitrate ? Number(raw.bitrate) : null,
     votes: raw.votes,
-    clicks: raw.clickcount
+    clicks: raw.clickcount,
   };
 }
 
@@ -52,17 +52,20 @@ function station(raw: any): RadioStation {
 export class RadioIntegration {
   constructor(
     private readonly baseUrl = "https://de1.api.radio-browser.info/json",
-    private readonly fetchImpl: typeof fetch = (...args) => fetch(...args)
+    private readonly fetchImpl: typeof fetch = (...args) => fetch(...args),
   ) {}
 
-  private async get(pathname: string, params: Record<string, string | undefined> = {}): Promise<any> {
+  private async get(
+    pathname: string,
+    params: Record<string, string | undefined> = {},
+  ): Promise<any> {
     const url = new URL(this.baseUrl + pathname);
     for (const [key, value] of Object.entries(params)) {
       if (value !== undefined && value !== "") url.searchParams.set(key, value);
     }
     const response = await this.fetchImpl(url, {
       headers: { "user-agent": "NekoSuneJarvis/0.1" },
-      signal: AbortSignal.timeout(15000)
+      signal: AbortSignal.timeout(15000),
     });
     if (!response.ok) throw new Error(`Radio Browser HTTP ${response.status}`);
     return response.json();
@@ -78,40 +81,66 @@ export class RadioIntegration {
       limit: String(filter.limit ?? 20),
       hidebroken: "true",
       order: "clickcount",
-      reverse: "true"
+      reverse: "true",
     });
     return (rows as any[]).map(station);
   }
 
-  async top(limit = 20, filter: Omit<RadioFilter, "query" | "limit"> = {}): Promise<RadioStation[]> {
-    if (filter.country || filter.countryCode || filter.genre || filter.language) {
+  async top(
+    limit = 20,
+    filter: Omit<RadioFilter, "query" | "limit"> = {},
+  ): Promise<RadioStation[]> {
+    if (
+      filter.country ||
+      filter.countryCode ||
+      filter.genre ||
+      filter.language
+    ) {
       return this.search({ ...filter, limit });
     }
-    return ((await this.get(`/stations/topclick/${limit}`, { hidebroken: "true" })) as any[]).map(station);
+    return (
+      (await this.get(`/stations/topclick/${limit}`, {
+        hidebroken: "true",
+      })) as any[]
+    ).map(station);
   }
 
   async byId(id: string): Promise<RadioStation | undefined> {
-    const rows = (await this.get(`/stations/byuuid/${encodeURIComponent(id)}`)) as any[];
+    const rows = (await this.get(
+      `/stations/byuuid/${encodeURIComponent(id)}`,
+    )) as any[];
     return rows[0] ? station(rows[0]) : undefined;
   }
 
   async countries(query?: string, limit = 50) {
-    const rows = (await this.get(query ? `/countries/${encodeURIComponent(query)}` : "/countries", {
-      order: "stationcount",
-      reverse: "true",
-      hidebroken: "true"
-    })) as Array<{ name: string; iso_3166_1: string; stationcount: number }>;
-    return rows.slice(0, limit).map((row) => ({ name: row.name, code: row.iso_3166_1, stations: row.stationcount }));
+    const rows = (await this.get(
+      query ? `/countries/${encodeURIComponent(query)}` : "/countries",
+      {
+        order: "stationcount",
+        reverse: "true",
+        hidebroken: "true",
+      },
+    )) as Array<{ name: string; iso_3166_1: string; stationcount: number }>;
+    return rows.slice(0, limit).map((row) => ({
+      name: row.name,
+      code: row.iso_3166_1,
+      stations: row.stationcount,
+    }));
   }
 
   async genres(query?: string, limit = 50) {
-    const rows = (await this.get(query ? `/tags/${encodeURIComponent(query)}` : "/tags", {
-      order: "stationcount",
-      reverse: "true",
-      hidebroken: "true",
-      limit: String(limit)
-    })) as Array<{ name: string; stationcount: number }>;
-    return rows.slice(0, limit).map((row) => ({ name: row.name, stations: row.stationcount }));
+    const rows = (await this.get(
+      query ? `/tags/${encodeURIComponent(query)}` : "/tags",
+      {
+        order: "stationcount",
+        reverse: "true",
+        hidebroken: "true",
+        limit: String(limit),
+      },
+    )) as Array<{ name: string; stationcount: number }>;
+    return rows
+      .slice(0, limit)
+      .map((row) => ({ name: row.name, stations: row.stationcount }));
   }
 
   /** Radio Browser asks clients to report plays so its popularity ranking stays useful. */
@@ -124,30 +153,33 @@ export class RadioFavourites {
   constructor(private readonly database: JarvisDatabase) {}
 
   list(): RadioStation[] {
-    return (this.database.db.prepare("SELECT * FROM radio_favourites ORDER BY name COLLATE NOCASE").all() as any[]).map(
-      (row) => ({
-        id: row.id,
-        name: row.name,
-        url: row.url,
-        homepage: row.homepage,
-        favicon: row.favicon,
-        country: row.country,
-        countryCode: row.country_code,
-        language: row.language,
-        genres: JSON.parse(row.genres_json),
-        codec: row.codec,
-        bitrate: row.bitrate,
-        custom: Boolean(row.custom)
-      })
-    );
+    return (
+      this.database.db
+        .prepare("SELECT * FROM radio_favourites ORDER BY name COLLATE NOCASE")
+        .all() as any[]
+    ).map((row) => ({
+      id: row.id,
+      name: row.name,
+      url: row.url,
+      homepage: row.homepage,
+      favicon: row.favicon,
+      country: row.country,
+      countryCode: row.country_code,
+      language: row.language,
+      genres: JSON.parse(row.genres_json),
+      codec: row.codec,
+      bitrate: row.bitrate,
+      custom: Boolean(row.custom),
+    }));
   }
 
   find(nameOrId: string): RadioStation | undefined {
     const wanted = nameOrId.trim().toLowerCase();
     const all = this.list();
     return (
-      all.find((item) => item.id === nameOrId || item.name.toLowerCase() === wanted) ??
-      all.find((item) => item.name.toLowerCase().includes(wanted))
+      all.find(
+        (item) => item.id === nameOrId || item.name.toLowerCase() === wanted,
+      ) ?? all.find((item) => item.name.toLowerCase().includes(wanted))
     );
   }
 
@@ -158,8 +190,13 @@ export class RadioFavourites {
     } catch {
       throw new Error("Stream URL is not valid");
     }
-    if (!["http:", "https:"].includes(url.protocol)) throw new Error("Stream URL must use http or https");
-    const saved: RadioStation = { ...item, id: item.id ?? `custom-${randomUUID()}`, url: url.toString() };
+    if (!["http:", "https:"].includes(url.protocol))
+      throw new Error("Stream URL must use http or https");
+    const saved: RadioStation = {
+      ...item,
+      id: item.id ?? `custom-${randomUUID()}`,
+      url: url.toString(),
+    };
     this.database.db
       .prepare(
         `INSERT INTO radio_favourites
@@ -167,7 +204,7 @@ export class RadioFavourites {
          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(id) DO UPDATE SET name=excluded.name,url=excluded.url,homepage=excluded.homepage,
            favicon=excluded.favicon,country=excluded.country,country_code=excluded.country_code,
-           language=excluded.language,genres_json=excluded.genres_json,codec=excluded.codec,bitrate=excluded.bitrate`
+           language=excluded.language,genres_json=excluded.genres_json,codec=excluded.codec,bitrate=excluded.bitrate`,
       )
       .run(
         saved.id,
@@ -182,7 +219,7 @@ export class RadioFavourites {
         saved.codec ?? null,
         saved.bitrate ?? null,
         saved.custom ? 1 : 0,
-        new Date().toISOString()
+        new Date().toISOString(),
       );
     return saved;
   }
@@ -190,6 +227,10 @@ export class RadioFavourites {
   remove(nameOrId: string): boolean {
     const found = this.find(nameOrId);
     if (!found) return false;
-    return this.database.db.prepare("DELETE FROM radio_favourites WHERE id=?").run(found.id).changes > 0;
+    return (
+      this.database.db
+        .prepare("DELETE FROM radio_favourites WHERE id=?")
+        .run(found.id).changes > 0
+    );
   }
 }

@@ -1,6 +1,11 @@
 import "dotenv/config";
 import { z } from "zod";
-import { AI_PROVIDERS, resolveAiSettings, type AiSettings, type AiSettingsInput } from "./ai/settings.js";
+import {
+  AI_PROVIDERS,
+  resolveAiSettings,
+  type AiSettings,
+  type AiSettingsInput,
+} from "./ai/settings.js";
 
 const schema = z.object({
   JARVIS_HOST: z.string().default("127.0.0.1"),
@@ -14,7 +19,7 @@ const schema = z.object({
   AI_API_KEY: z.string().default(""),
   AI_TEMPERATURE: z.preprocess(
     (value) => (value === "" ? undefined : value),
-    z.coerce.number().min(0).max(2).optional()
+    z.coerce.number().min(0).max(2).optional(),
   ),
   AI_MAX_TOOLS: z.coerce.number().int().min(0).default(24),
   AI_TIMEOUT_MS: z.coerce.number().int().positive().default(60000),
@@ -28,7 +33,9 @@ const schema = z.object({
   AI_CUSTOM_RESPONSE_PATH: z.string().default(""),
 
   JARVIS_DATA_DIR: z.string().default("./data"),
-  JARVIS_LOG_LEVEL: z.enum(["trace","debug","info","warn","error","fatal"]).default("info"),
+  JARVIS_LOG_LEVEL: z
+    .enum(["trace", "debug", "info", "warn", "error", "fatal"])
+    .default("info"),
   JARVIS_LOG_FILE: z.string().default("./data/logs/jarvis.log"),
   JARVIS_LOG_MAX_BYTES: z.coerce.number().int().positive().default(5242880),
   JARVIS_TLS_CERT: z.string().default(""),
@@ -53,14 +60,21 @@ const schema = z.object({
   JARVIS_FILES_ROOT: z.string().default("./workspace"),
 
   PIPER_BIN: z.string().default("piper"),
-  PIPER_VOICE: z.enum(["en_GB-jarvis-medium", "en_GB-jarvis-high"]).default("en_GB-jarvis-medium"),
+  PIPER_VOICE: z
+    .enum(["en_GB-jarvis-medium", "en_GB-jarvis-high"])
+    .default("en_GB-jarvis-medium"),
 
   BROWSER_EXECUTABLE_PATH: z.string().default(""),
   BROWSER_CHANNEL: z.string().default("chrome"),
   BROWSER_HEADLESS: z.string().default("false"),
-  BROWSER_ENGINE: z.enum(["chromium","firefox"]).default("chromium"),
+  BROWSER_ENGINE: z.enum(["chromium", "firefox"]).default("chromium"),
   BROWSER_PROFILE_DIR: z.string().default("./data/browser-profile"),
-  BROWSER_MAX_ACTIONS_PER_MINUTE: z.coerce.number().int().min(5).max(1000).default(120),
+  BROWSER_MAX_ACTIONS_PER_MINUTE: z.coerce
+    .number()
+    .int()
+    .min(5)
+    .max(1000)
+    .default(120),
 
   GOOGLE_ACCESS_TOKEN: z.string().default(""),
   GOOGLE_CLIENT_ID: z.string().default(""),
@@ -113,20 +127,20 @@ const schema = z.object({
   DESKTOP_NOTIFICATIONS: z.enum(["off", "high", "all"]).default("high"),
   JARVIS_TRAY: z.string().default("false"),
   JARVIS_TRAY_OPEN: z.string().default(""),
-  JARVIS_TRAY_ICON: z.string().default("")
+  JARVIS_TRAY_ICON: z.string().default(""),
 });
 
 const parsed = schema.safeParse(process.env);
 
-const AI_DEFAULT_URLS:Record<string,string>={
-  ollama:"http://127.0.0.1:11434/v1",
-  "openai-compatible":"http://127.0.0.1:11434/v1",
-  groq:"https://api.groq.com/openai/v1",
-  openrouter:"https://openrouter.ai/api/v1",
-  "lm-studio":"http://127.0.0.1:1234/v1",
-  "llama.cpp":"http://127.0.0.1:8080/v1",
-  gemini:"https://generativelanguage.googleapis.com/v1beta/openai",
-  "custom-http":"http://127.0.0.1:8080/v1"
+const AI_DEFAULT_URLS: Record<string, string> = {
+  ollama: "http://127.0.0.1:11434/v1",
+  "openai-compatible": "http://127.0.0.1:11434/v1",
+  groq: "https://api.groq.com/openai/v1",
+  openrouter: "https://openrouter.ai/api/v1",
+  "lm-studio": "http://127.0.0.1:1234/v1",
+  "llama.cpp": "http://127.0.0.1:8080/v1",
+  gemini: "https://generativelanguage.googleapis.com/v1beta/openai",
+  "custom-http": "http://127.0.0.1:8080/v1",
 };
 
 if (!parsed.success) {
@@ -152,11 +166,18 @@ function json(name: string, text: string): unknown {
   }
 }
 
-function aiConfig(data: z.infer<typeof schema>): AiSettings & { maxTools: number; fallbacks: AiSettings[] } {
-  const shared = { temperature: data.AI_TEMPERATURE, timeoutMs: data.AI_TIMEOUT_MS };
+function aiConfig(
+  data: z.infer<typeof schema>,
+): AiSettings & { maxTools: number; fallbacks: AiSettings[] } {
+  const shared = {
+    temperature: data.AI_TEMPERATURE,
+    timeoutMs: data.AI_TIMEOUT_MS,
+  };
   // AI_PROVIDER=omniroute reuses the gateway settings that web search uses.
   const omni = data.AI_PROVIDER === "omniroute";
-  const omniBase = data.OMNIROUTE_URL ? `${data.OMNIROUTE_URL.replace(/\/+$/, "").replace(/(\/api)?\/v1(\/.*)?$/, "")}/v1` : "";
+  const omniBase = data.OMNIROUTE_URL
+    ? `${data.OMNIROUTE_URL.replace(/\/+$/, "").replace(/(\/api)?\/v1(\/.*)?$/, "")}/v1`
+    : "";
   const primary = resolveAiSettings(
     {
       provider: data.AI_PROVIDER,
@@ -167,21 +188,28 @@ function aiConfig(data: z.infer<typeof schema>): AiSettings & { maxTools: number
       contextLength: data.AI_CONTEXT_LENGTH,
       maxTokens: data.AI_MAX_TOKENS,
       embeddingModel: data.AI_EMBEDDING_MODEL,
-      headers: json("AI_HEADERS_JSON", data.AI_HEADERS_JSON) as Record<string, string>,
-      modelSettings: json("AI_MODEL_SETTINGS_JSON", data.AI_MODEL_SETTINGS_JSON) as AiSettingsInput["modelSettings"],
+      headers: json("AI_HEADERS_JSON", data.AI_HEADERS_JSON) as Record<
+        string,
+        string
+      >,
+      modelSettings: json(
+        "AI_MODEL_SETTINGS_JSON",
+        data.AI_MODEL_SETTINGS_JSON,
+      ) as AiSettingsInput["modelSettings"],
       requestTemplate: data.AI_CUSTOM_REQUEST_TEMPLATE,
-      responsePath: data.AI_CUSTOM_RESPONSE_PATH
+      responsePath: data.AI_CUSTOM_RESPONSE_PATH,
     },
-    process.env
+    process.env,
   );
 
   const entries = json("AI_FALLBACKS_JSON", data.AI_FALLBACKS_JSON);
-  if (!Array.isArray(entries)) throw new Error("AI_FALLBACKS_JSON must be a JSON array");
+  if (!Array.isArray(entries))
+    throw new Error("AI_FALLBACKS_JSON must be a JSON array");
   const fallbacks = entries.map((entry, index) => {
     try {
       return resolveAiSettings(entry as AiSettingsInput, process.env, {
         ...shared,
-        modelSettings: primary.modelSettings
+        modelSettings: primary.modelSettings,
       });
     } catch (error) {
       throw new Error(`AI_FALLBACKS_JSON[${index}]: ${errorText(error)}`);
@@ -201,8 +229,15 @@ try {
 
 function dockerHosts(text: string): Record<string, string> {
   const value = json("DOCKER_HOSTS_JSON", text);
-  if (!value || typeof value !== "object" || Array.isArray(value) || Object.values(value).some((url) => typeof url !== "string")) {
-    throw new Error('DOCKER_HOSTS_JSON must map names to Docker URLs, such as {"nas":"ssh://me@nas"}');
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.values(value).some((url) => typeof url !== "string")
+  ) {
+    throw new Error(
+      'DOCKER_HOSTS_JSON must map names to Docker URLs, such as {"nas":"ssh://me@nas"}',
+    );
   }
   return value as Record<string, string>;
 }
@@ -216,30 +251,33 @@ try {
 }
 
 export const config = {
-  host: parsed.data.JARVIS_LOCAL_ONLY.toLowerCase()!=="false" ? "127.0.0.1" : parsed.data.JARVIS_HOST,
+  host:
+    parsed.data.JARVIS_LOCAL_ONLY.toLowerCase() !== "false"
+      ? "127.0.0.1"
+      : parsed.data.JARVIS_HOST,
   port: parsed.data.JARVIS_PORT,
   assistantName: parsed.data.JARVIS_NAME,
   ai,
   dataDir: parsed.data.JARVIS_DATA_DIR,
-  logging:{
-    level:parsed.data.JARVIS_LOG_LEVEL,
-    file:parsed.data.JARVIS_LOG_FILE,
-    maxBytes:parsed.data.JARVIS_LOG_MAX_BYTES
+  logging: {
+    level: parsed.data.JARVIS_LOG_LEVEL,
+    file: parsed.data.JARVIS_LOG_FILE,
+    maxBytes: parsed.data.JARVIS_LOG_MAX_BYTES,
   },
-  tls:{
-    cert:parsed.data.JARVIS_TLS_CERT,
-    key:parsed.data.JARVIS_TLS_KEY
+  tls: {
+    cert: parsed.data.JARVIS_TLS_CERT,
+    key: parsed.data.JARVIS_TLS_KEY,
   },
-  localOnly:parsed.data.JARVIS_LOCAL_ONLY.toLowerCase()!=="false",
-  lanOnly:parsed.data.JARVIS_LAN_ONLY.toLowerCase()!=="false",
+  localOnly: parsed.data.JARVIS_LOCAL_ONLY.toLowerCase() !== "false",
+  lanOnly: parsed.data.JARVIS_LAN_ONLY.toLowerCase() !== "false",
   homeAssistant: {
     url: parsed.data.HOME_ASSISTANT_URL,
-    token: parsed.data.HOME_ASSISTANT_TOKEN
+    token: parsed.data.HOME_ASSISTANT_TOKEN,
   },
   mqtt: {
     url: parsed.data.MQTT_URL,
     username: parsed.data.MQTT_USERNAME,
-    password: parsed.data.MQTT_PASSWORD
+    password: parsed.data.MQTT_PASSWORD,
   },
   searxngUrl: parsed.data.SEARXNG_URL,
   search: {
@@ -248,23 +286,23 @@ export const config = {
     omniroute: {
       url: parsed.data.OMNIROUTE_URL,
       apiKey: parsed.data.OMNIROUTE_API_KEY,
-      provider: parsed.data.OMNIROUTE_SEARCH_PROVIDER
-    }
+      provider: parsed.data.OMNIROUTE_SEARCH_PROVIDER,
+    },
   },
   spotifyAccessToken: parsed.data.SPOTIFY_ACCESS_TOKEN,
   spotifyClientId: parsed.data.SPOTIFY_CLIENT_ID,
   filesRoot: parsed.data.JARVIS_FILES_ROOT,
   piper: {
     bin: parsed.data.PIPER_BIN,
-    voice: parsed.data.PIPER_VOICE
+    voice: parsed.data.PIPER_VOICE,
   },
   browser: {
     executablePath: parsed.data.BROWSER_EXECUTABLE_PATH,
     channel: parsed.data.BROWSER_CHANNEL,
     headless: parsed.data.BROWSER_HEADLESS.toLowerCase() === "true",
-    engine:parsed.data.BROWSER_ENGINE,
-    profileDir:parsed.data.BROWSER_PROFILE_DIR,
-    maxActionsPerMinute:parsed.data.BROWSER_MAX_ACTIONS_PER_MINUTE
+    engine: parsed.data.BROWSER_ENGINE,
+    profileDir: parsed.data.BROWSER_PROFILE_DIR,
+    maxActionsPerMinute: parsed.data.BROWSER_MAX_ACTIONS_PER_MINUTE,
   },
   googleAccessToken: parsed.data.GOOGLE_ACCESS_TOKEN,
   googleClientId: parsed.data.GOOGLE_CLIENT_ID,
@@ -275,16 +313,16 @@ export const config = {
   agentHeartbeatSeconds: parsed.data.AGENT_HEARTBEAT_SECONDS,
   jellyfin: {
     url: parsed.data.JELLYFIN_URL,
-    apiKey: parsed.data.JELLYFIN_API_KEY
+    apiKey: parsed.data.JELLYFIN_API_KEY,
   },
   plex: {
     url: parsed.data.PLEX_URL,
-    token: parsed.data.PLEX_TOKEN
+    token: parsed.data.PLEX_TOKEN,
   },
   kodi: {
     url: parsed.data.KODI_URL,
     username: parsed.data.KODI_USERNAME,
-    password: parsed.data.KODI_PASSWORD
+    password: parsed.data.KODI_PASSWORD,
   },
   localMusicDir: parsed.data.LOCAL_MUSIC_DIR,
   sshHostsJson: parsed.data.SSH_HOSTS_JSON,
@@ -292,20 +330,20 @@ export const config = {
     bin: parsed.data.EDGE_TTS_BIN,
     voice: parsed.data.EDGE_TTS_VOICE,
     rate: parsed.data.EDGE_TTS_RATE,
-    pitch: parsed.data.EDGE_TTS_PITCH
+    pitch: parsed.data.EDGE_TTS_PITCH,
   },
-  customTts:{
-    url:parsed.data.CUSTOM_TTS_URL,
-    apiKey:parsed.data.CUSTOM_TTS_API_KEY,
-    format:parsed.data.CUSTOM_TTS_FORMAT,
-    voiceMapJson:parsed.data.CUSTOM_TTS_VOICE_MAP_JSON
+  customTts: {
+    url: parsed.data.CUSTOM_TTS_URL,
+    apiKey: parsed.data.CUSTOM_TTS_API_KEY,
+    format: parsed.data.CUSTOM_TTS_FORMAT,
+    voiceMapJson: parsed.data.CUSTOM_TTS_VOICE_MAP_JSON,
   },
   apiToken: parsed.data.JARVIS_API_TOKEN,
   secretKey: parsed.data.JARVIS_SECRET_KEY,
   adbBin: parsed.data.ADB_BIN,
   hue: {
     url: parsed.data.HUE_BRIDGE_URL,
-    username: parsed.data.HUE_USERNAME
+    username: parsed.data.HUE_USERNAME,
   },
   shellyDevicesJson: parsed.data.SHELLY_DEVICES_JSON,
   tasmotaDevicesJson: parsed.data.TASMOTA_DEVICES_JSON,
@@ -318,14 +356,19 @@ export const config = {
   media: {
     /** auto tries mpv, then ffplay. */
     player: parsed.data.MEDIA_PLAYER,
-    defaultZones: parsed.data.MEDIA_DEFAULT_ZONES.split(",").map((zone) => zone.trim()).filter(Boolean)
+    defaultZones: parsed.data.MEDIA_DEFAULT_ZONES.split(",")
+      .map((zone) => zone.trim())
+      .filter(Boolean),
   },
   githubCloneDir: parsed.data.GITHUB_CLONE_DIR,
   dockerHosts: dockerHostMap,
   /** Such as en-CA. Empty uses the computer's locale. */
-  newsLocale: parsed.data.NEWS_LOCALE || Intl.DateTimeFormat().resolvedOptions().locale || "en-US",
+  newsLocale:
+    parsed.data.NEWS_LOCALE ||
+    Intl.DateTimeFormat().resolvedOptions().locale ||
+    "en-US",
   desktopNotifications: parsed.data.DESKTOP_NOTIFICATIONS,
   tray: parsed.data.JARVIS_TRAY.toLowerCase() === "true",
   trayOpen: parsed.data.JARVIS_TRAY_OPEN,
-  trayIcon: parsed.data.JARVIS_TRAY_ICON
+  trayIcon: parsed.data.JARVIS_TRAY_ICON,
 } as const;

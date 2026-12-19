@@ -5,7 +5,7 @@ import {
   CORE_VERSION,
   pluginManifestSchema,
   satisfies,
-  type PluginManifest
+  type PluginManifest,
 } from "./manifest.js";
 
 export interface JarvisTool {
@@ -45,11 +45,13 @@ export function defineTool<S extends z.ZodTypeAny>(definition: {
   execute(value: z.output<S>): Promise<unknown>;
 }): JarvisTool {
   const { input, execute, ...rest } = definition;
-  const { $schema: _, ...parameters } = zodToJsonSchema(input, { $refStrategy: "none" }) as Record<string, unknown>;
+  const { $schema: _, ...parameters } = zodToJsonSchema(input, {
+    $refStrategy: "none",
+  }) as Record<string, unknown>;
   return {
     ...rest,
     parameters,
-    execute: async (raw) => execute(input.parse(raw ?? {}))
+    execute: async (raw) => execute(input.parse(raw ?? {})),
   };
 }
 
@@ -62,8 +64,10 @@ export function manifestFor(plugin: JarvisPlugin): PluginManifest {
     version: plugin.version,
     ...(plugin.description ? { description: plugin.description } : {}),
     main: "built-in",
-    capabilities: [...new Set(plugin.tools.map((tool) => tool.capability))].sort(),
-    dependencies: plugin.dependencies ?? {}
+    capabilities: [
+      ...new Set(plugin.tools.map((tool) => tool.capability)),
+    ].sort(),
+    dependencies: plugin.dependencies ?? {},
   });
 }
 
@@ -72,7 +76,7 @@ export class PluginRegistry {
   /** Plugins updated on disk since start; the running copy is the old one. */
   readonly restartRequired = new Set<string>();
 
-  constructor(private readonly database?:JarvisDatabase) {}
+  constructor(private readonly database?: JarvisDatabase) {}
 
   register(plugin: JarvisPlugin): void {
     if (this.plugins.has(plugin.id)) {
@@ -82,22 +86,24 @@ export class PluginRegistry {
     const manifest = manifestFor(plugin);
     if (!satisfies(CORE_VERSION, manifest.jarvis)) {
       throw new Error(
-        `Plugin ${plugin.id} needs Jarvis ${manifest.jarvis}, but this is ${CORE_VERSION}`
+        `Plugin ${plugin.id} needs Jarvis ${manifest.jarvis}, but this is ${CORE_VERSION}`,
       );
     }
 
     this.plugins.set(plugin.id, {
       ...plugin,
       source: plugin.source ?? "built-in",
-      dependencies: plugin.dependencies ?? manifest.dependencies
+      dependencies: plugin.dependencies ?? manifest.dependencies,
     });
 
-    if(this.database){
-      this.database.db.prepare(
-        `INSERT INTO plugin_settings (plugin_id,enabled,updated_at)
+    if (this.database) {
+      this.database.db
+        .prepare(
+          `INSERT INTO plugin_settings (plugin_id,enabled,updated_at)
          VALUES (?,1,?)
-         ON CONFLICT(plugin_id) DO NOTHING`
-      ).run(plugin.id,new Date().toISOString());
+         ON CONFLICT(plugin_id) DO NOTHING`,
+        )
+        .run(plugin.id, new Date().toISOString());
     }
   }
 
@@ -106,12 +112,12 @@ export class PluginRegistry {
   }
 
   /** Whether the plugin is switched on, ignoring its dependencies. */
-  isSwitchedOn(id:string):boolean {
-    if(!this.plugins.has(id)) return false;
-    if(!this.database) return true;
-    const row=this.database.db.prepare(
-      "SELECT enabled FROM plugin_settings WHERE plugin_id=?"
-    ).get(id) as {enabled:number}|undefined;
+  isSwitchedOn(id: string): boolean {
+    if (!this.plugins.has(id)) return false;
+    if (!this.database) return true;
+    const row = this.database.db
+      .prepare("SELECT enabled FROM plugin_settings WHERE plugin_id=?")
+      .get(id) as { enabled: number } | undefined;
     return row ? Boolean(row.enabled) : true;
   }
 
@@ -123,12 +129,16 @@ export class PluginRegistry {
     visiting.add(id);
 
     const problems: string[] = [];
-    for (const [dependencyId, range] of Object.entries(plugin.dependencies ?? {})) {
+    for (const [dependencyId, range] of Object.entries(
+      plugin.dependencies ?? {},
+    )) {
       const dependency = this.plugins.get(dependencyId);
       if (!dependency) {
         problems.push(`needs plugin ${dependencyId} ${range}`);
       } else if (!satisfies(dependency.version, range)) {
-        problems.push(`needs ${dependencyId} ${range}, found ${dependency.version}`);
+        problems.push(
+          `needs ${dependencyId} ${range}, found ${dependency.version}`,
+        );
       } else if (!this.isSwitchedOn(dependencyId)) {
         problems.push(`needs ${dependencyId}, which is disabled`);
       } else if (this.problems(dependencyId, new Set(visiting)).length) {
@@ -139,7 +149,7 @@ export class PluginRegistry {
   }
 
   /** Switched on and every dependency available. */
-  isEnabled(id:string):boolean {
+  isEnabled(id: string): boolean {
     return this.isSwitchedOn(id) && this.problems(id).length === 0;
   }
 
@@ -151,23 +161,27 @@ export class PluginRegistry {
   }
 
   /** Returns the plugins that stop working when this one is disabled. */
-  setEnabled(id:string,enabled:boolean):{affected:string[]} {
-    if(!this.plugins.has(id)) throw new Error(`Unknown plugin: ${id}`);
+  setEnabled(id: string, enabled: boolean): { affected: string[] } {
+    if (!this.plugins.has(id)) throw new Error(`Unknown plugin: ${id}`);
     if (enabled) {
       const problems = this.problems(id);
       if (problems.length) {
         throw new Error(`Cannot enable ${id}: ${problems.join("; ")}`);
       }
     }
-    const before = enabled ? [] : this.dependents(id).filter((other) => this.isEnabled(other));
-    if(this.database){
-      this.database.db.prepare(
-        `INSERT INTO plugin_settings (plugin_id,enabled,updated_at)
+    const before = enabled
+      ? []
+      : this.dependents(id).filter((other) => this.isEnabled(other));
+    if (this.database) {
+      this.database.db
+        .prepare(
+          `INSERT INTO plugin_settings (plugin_id,enabled,updated_at)
          VALUES (?,?,?)
          ON CONFLICT(plugin_id) DO UPDATE SET
            enabled=excluded.enabled,
-           updated_at=excluded.updated_at`
-      ).run(id,enabled?1:0,new Date().toISOString());
+           updated_at=excluded.updated_at`,
+        )
+        .run(id, enabled ? 1 : 0, new Date().toISOString());
     }
     return { affected: before.filter((other) => !this.isEnabled(other)) };
   }
@@ -176,21 +190,21 @@ export class PluginRegistry {
     return [...this.plugins.values()];
   }
 
-  listStatus(){
-    return this.list().map((plugin)=>({
+  listStatus() {
+    return this.list().map((plugin) => ({
       ...plugin,
-      enabled:this.isSwitchedOn(plugin.id),
-      available:this.isEnabled(plugin.id),
-      problems:this.problems(plugin.id),
-      dependents:this.dependents(plugin.id),
-      restartRequired:this.restartRequired.has(plugin.id),
-      manifest:manifestFor(plugin)
+      enabled: this.isSwitchedOn(plugin.id),
+      available: this.isEnabled(plugin.id),
+      problems: this.problems(plugin.id),
+      dependents: this.dependents(plugin.id),
+      restartRequired: this.restartRequired.has(plugin.id),
+      manifest: manifestFor(plugin),
     }));
   }
 
   tools(): JarvisTool[] {
     return this.list()
-      .filter((plugin)=>this.isEnabled(plugin.id))
+      .filter((plugin) => this.isEnabled(plugin.id))
       .flatMap((plugin) => plugin.tools);
   }
 }

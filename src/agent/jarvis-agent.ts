@@ -2,18 +2,23 @@ import { config } from "../config.js";
 import type { AiProvider, ChatMessage } from "../ai/types.js";
 import type { EventBus } from "../events/event-bus.js";
 import type { AssistantStore } from "../assistant/store.js";
-import type { ApprovalManager, ApprovalRequest } from "../permissions/approval-manager.js";
+import type {
+  ApprovalManager,
+  ApprovalRequest,
+} from "../permissions/approval-manager.js";
 import { ApprovalRequiredError } from "../permissions/permission-manager.js";
 import type { ToolRouter } from "../tools/tool-router.js";
 import { FIND_TOOLS, rankTools, selectTools } from "../tools/tool-selector.js";
 
 function localTime(): string {
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return new Date().toLocaleString("en-GB", {
-    dateStyle: "full",
-    timeStyle: "long",
-    timeZone: timezone
-  }) + ` (${timezone})`;
+  return (
+    new Date().toLocaleString("en-GB", {
+      dateStyle: "full",
+      timeStyle: "long",
+      timeZone: timezone,
+    }) + ` (${timezone})`
+  );
 }
 
 export class JarvisAgent {
@@ -22,7 +27,7 @@ export class JarvisAgent {
     private readonly tools: ToolRouter,
     private readonly events: EventBus,
     private readonly store: AssistantStore,
-    private readonly approvals: ApprovalManager
+    private readonly approvals: ApprovalManager,
   ) {}
 
   /** onDelta, when given, receives reply text as it streams; step counts model calls in the tool loop. */
@@ -30,7 +35,7 @@ export class JarvisAgent {
     messages: ChatMessage[],
     conversationId: string | null = null,
     onDelta?: (text: string, step: number) => void,
-    context: { deviceId?: string | null } = {}
+    context: { deviceId?: string | null } = {},
   ) {
     const working: ChatMessage[] = [
       {
@@ -39,9 +44,9 @@ export class JarvisAgent {
           `You are ${config.assistantName}, a helpful personal assistant. ` +
           `The current local time is ${localTime()}. ` +
           "Use available tools when they are useful. Never claim a tool action succeeded unless the tool result confirms it. " +
-          "If a tool reports that approval is required, it has NOT run. Tell the user what is waiting for their approval and do not call the same tool again."
+          "If a tool reports that approval is required, it has NOT run. Tell the user what is waiting for their approval and do not call the same tool again.",
       },
-      ...messages
+      ...messages,
     ];
 
     const available = this.tools.aiDefinitions(context.deviceId);
@@ -53,7 +58,10 @@ export class JarvisAgent {
       .join("\n")
       .slice(-4000);
     const offered = new Map(
-      selectTools(available, recentText, config.ai.maxTools).map((tool) => [tool.name, tool])
+      selectTools(available, recentText, config.ai.maxTools).map((tool) => [
+        tool.name,
+        tool,
+      ]),
     );
 
     this.events.publish("voice.thinking", {});
@@ -66,7 +74,7 @@ export class JarvisAgent {
         tools:
           offered.size < available.length
             ? [...offered.values(), FIND_TOOLS]
-            : [...offered.values()]
+            : [...offered.values()],
       };
       const response =
         onDelta && this.ai.chatStream
@@ -82,9 +90,11 @@ export class JarvisAgent {
           content: response.content,
           model: response.model,
           provider: response.provider,
-          ...(response.fallbackFrom ? { fallbackFrom: response.fallbackFrom } : {}),
+          ...(response.fallbackFrom
+            ? { fallbackFrom: response.fallbackFrom }
+            : {}),
           trace,
-          approvals: [...pendingApprovals.values()]
+          approvals: [...pendingApprovals.values()],
         };
       }
 
@@ -92,20 +102,26 @@ export class JarvisAgent {
         role: "assistant",
         content: response.content,
         toolCalls: response.toolCalls,
-        providerData: response.providerData
+        providerData: response.providerData,
       });
 
       for (const call of response.toolCalls) {
         if (call.name === FIND_TOOLS.name) {
-          const found = rankTools(available, String(call.arguments.query ?? "")).slice(0, 8);
+          const found = rankTools(
+            available,
+            String(call.arguments.query ?? ""),
+          ).slice(0, 8);
           for (const tool of found) offered.set(tool.name, tool);
           working.push({
             role: "tool",
             toolCallId: call.id,
             content: JSON.stringify({
               ok: true,
-              tools: found.map(({ name, description }) => ({ name, description }))
-            })
+              tools: found.map(({ name, description }) => ({
+                name,
+                description,
+              })),
+            }),
           });
           continue;
         }
@@ -113,25 +129,25 @@ export class JarvisAgent {
         this.events.publish("tool.requested", {
           id: call.id,
           name: call.name,
-          arguments: call.arguments
+          arguments: call.arguments,
         });
 
         try {
           const result = await this.tools.execute(call.name, call.arguments, {
-            deviceId: context.deviceId
+            deviceId: context.deviceId,
           });
           trace.push({ tool: call.name, ok: true });
           this.store.audit("agent", `tool:${call.name}`, call.arguments);
           this.events.publish("tool.completed", {
             id: call.id,
             name: call.name,
-            result
+            result,
           });
 
           working.push({
             role: "tool",
             toolCallId: call.id,
-            content: JSON.stringify({ ok: true, result })
+            content: JSON.stringify({ ok: true, result }),
           });
         } catch (error) {
           const message =
@@ -144,7 +160,7 @@ export class JarvisAgent {
               input: call.arguments,
               actor: "agent",
               deviceId: context.deviceId ?? null,
-              conversationId
+              conversationId,
             });
             approvalId = approval.id;
             if (!pendingApprovals.has(approval.id)) {
@@ -156,7 +172,7 @@ export class JarvisAgent {
           this.events.publish("tool.failed", {
             id: call.id,
             name: call.name,
-            error: message
+            error: message,
           });
 
           working.push({
@@ -165,8 +181,8 @@ export class JarvisAgent {
             content: JSON.stringify({
               ok: false,
               error: message,
-              requiresApproval: approvalId !== undefined
-            })
+              requiresApproval: approvalId !== undefined,
+            }),
           });
         }
       }
@@ -179,7 +195,7 @@ export class JarvisAgent {
       model: config.ai.model,
       provider: this.ai.id,
       trace,
-      approvals: [...pendingApprovals.values()]
+      approvals: [...pendingApprovals.values()],
     };
   }
 }

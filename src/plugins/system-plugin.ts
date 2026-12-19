@@ -9,7 +9,8 @@ export const systemPlugin: JarvisPlugin = {
   tools: [
     {
       name: "system.info",
-      description: "Read basic operating system, CPU, memory, uptime, and load information.",
+      description:
+        "Read basic operating system, CPU, memory, uptime, and load information.",
       capability: "system.read",
       async execute() {
         const cpus = os.cpus();
@@ -23,14 +24,14 @@ export const systemPlugin: JarvisPlugin = {
           cpu: {
             model: cpus[0]?.model ?? "unknown",
             cores: cpus.length,
-            loadAverage: os.loadavg()
+            loadAverage: os.loadavg(),
           },
           memory: {
             totalBytes: os.totalmem(),
-            freeBytes: os.freemem()
-          }
+            freeBytes: os.freemem(),
+          },
         };
-      }
-    }
-  ]
+      },
+    },
+  ],
 };

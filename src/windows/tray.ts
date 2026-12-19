@@ -60,10 +60,21 @@ export interface Tray {
 }
 
 export function startTray(options: TrayOptions): Tray {
-  if (process.platform !== "win32") throw new Error("The tray icon needs Windows");
+  if (process.platform !== "win32")
+    throw new Error("The tray icon needs Windows");
   const child: ChildProcess = spawn(
     "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Sta", "-WindowStyle", "Hidden", "-Command", TRAY_SCRIPT],
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-Sta",
+      "-WindowStyle",
+      "Hidden",
+      "-Command",
+      TRAY_SCRIPT,
+    ],
     {
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
@@ -72,11 +83,13 @@ export function startTray(options: TrayOptions): Tray {
         JARVIS_TRAY_TITLE: options.title,
         JARVIS_TRAY_ICON: options.iconPath ?? "",
         JARVIS_TRAY_CAN_OPEN: options.onOpen ? "1" : "0",
-        JARVIS_PARENT_PID: String(process.pid)
-      }
-    }
+        JARVIS_PARENT_PID: String(process.pid),
+      },
+    },
   );
-  child.on("error", (error) => console.warn(`Tray icon failed: ${error.message}`));
+  child.on("error", (error) =>
+    console.warn(`Tray icon failed: ${error.message}`),
+  );
   child.stderr?.on("data", (chunk) => {
     const text = chunk.toString().trim();
     if (text) console.warn(`Tray icon: ${text}`);
@@ -90,6 +103,6 @@ export function startTray(options: TrayOptions): Tray {
   return {
     stop() {
       if (child.exitCode === null) child.kill();
-    }
+    },
   };
 }

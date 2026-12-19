@@ -1,6 +1,7 @@
 import type { AiProvider } from "./types.js";
 
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const message = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
 
 /** Checks that a provider is reachable, lists models and answers a one-word prompt. */
 export async function testAiConnection(provider: AiProvider, chat = true) {
@@ -15,21 +16,33 @@ export async function testAiConnection(provider: AiProvider, chat = true) {
     }
   }
 
-  let reply: { ok: boolean; model?: string; text?: string; latencyMs: number; error?: string } | undefined;
+  let reply:
+    | {
+        ok: boolean;
+        model?: string;
+        text?: string;
+        latencyMs: number;
+        error?: string;
+      }
+    | undefined;
   if (chat) {
     const started = Date.now();
     try {
       const response = await provider.chat({
-        messages: [{ role: "user", content: "Reply with the single word OK." }]
+        messages: [{ role: "user", content: "Reply with the single word OK." }],
       });
       reply = {
         ok: true,
         model: response.model,
         text: response.content.slice(0, 200),
-        latencyMs: Date.now() - started
+        latencyMs: Date.now() - started,
       };
     } catch (error) {
-      reply = { ok: false, latencyMs: Date.now() - started, error: message(error) };
+      reply = {
+        ok: false,
+        latencyMs: Date.now() - started,
+        error: message(error),
+      };
     }
   }
 
@@ -41,6 +54,6 @@ export async function testAiConnection(provider: AiProvider, chat = true) {
     ok: chat ? Boolean(reply?.ok) : health.ok,
     health,
     models,
-    chat: reply
+    chat: reply,
   };
 }

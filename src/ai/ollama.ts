@@ -1,4 +1,7 @@
-import { OpenAiCompatibleProvider, DEFAULT_TEMPERATURE } from "./openai-compatible.js";
+import {
+  OpenAiCompatibleProvider,
+  DEFAULT_TEMPERATURE,
+} from "./openai-compatible.js";
 import { settingsFor } from "./settings.js";
 import type { AiToolCall, ChatRequest, ChatResponse } from "./types.js";
 import {
@@ -8,7 +11,7 @@ import {
   requestError,
   toolNameMap,
   wireName,
-  withSystemPrompt
+  withSystemPrompt,
 } from "./wire.js";
 
 type OllamaToolCall = {
@@ -40,23 +43,28 @@ export class OllamaProvider extends OpenAiCompatibleProvider {
     const options = settingsFor(this.settings, model);
     const callNames = new Map<string, string>();
 
-    const messages = withSystemPrompt(request.messages, options.systemPrompt).map((message) => {
+    const messages = withSystemPrompt(
+      request.messages,
+      options.systemPrompt,
+    ).map((message) => {
       if (message.role === "assistant" && message.toolCalls?.length) {
         for (const call of message.toolCalls) callNames.set(call.id, call.name);
         return {
           role: "assistant",
           content: message.content,
           tool_calls: message.toolCalls.map((call) => ({
-            function: { name: wireName(call.name), arguments: call.arguments }
-          }))
+            function: { name: wireName(call.name), arguments: call.arguments },
+          })),
         };
       }
       if (message.role === "tool") {
-        const name = message.toolCallId ? callNames.get(message.toolCallId) : undefined;
+        const name = message.toolCallId
+          ? callNames.get(message.toolCallId)
+          : undefined;
         return {
           role: "tool",
           content: message.content,
-          ...(name ? { tool_name: wireName(name) } : {})
+          ...(name ? { tool_name: wireName(name) } : {}),
         };
       }
       return { role: message.role, content: message.content };
@@ -67,12 +75,15 @@ export class OllamaProvider extends OpenAiCompatibleProvider {
       messages,
       stream,
       options: {
-        temperature: request.temperature ?? options.temperature ?? DEFAULT_TEMPERATURE,
+        temperature:
+          request.temperature ?? options.temperature ?? DEFAULT_TEMPERATURE,
         ...(options.topP !== undefined ? { top_p: options.topP } : {}),
         ...(options.contextLength ? { num_ctx: options.contextLength } : {}),
-        ...(options.maxTokens ? { num_predict: options.maxTokens } : {})
+        ...(options.maxTokens ? { num_predict: options.maxTokens } : {}),
       },
-      ...(options.keepAlive !== undefined ? { keep_alive: options.keepAlive } : {}),
+      ...(options.keepAlive !== undefined
+        ? { keep_alive: options.keepAlive }
+        : {}),
       ...(request.tools?.length
         ? {
             tools: request.tools.map((tool) => ({
@@ -80,11 +91,11 @@ export class OllamaProvider extends OpenAiCompatibleProvider {
               function: {
                 name: wireName(tool.name),
                 description: tool.description,
-                parameters: tool.parameters
-              }
-            }))
+                parameters: tool.parameters,
+              },
+            })),
           }
-        : {})
+        : {}),
     };
   }
 
@@ -94,7 +105,7 @@ export class OllamaProvider extends OpenAiCompatibleProvider {
       method: "POST",
       headers: this.headers(),
       signal: AbortSignal.timeout(this.settings.timeoutMs),
-      body: JSON.stringify(body)
+      body: JSON.stringify(body),
     });
     if (!response.ok) {
       throw await requestError(response, "Ollama request");
@@ -106,7 +117,7 @@ export class OllamaProvider extends OpenAiCompatibleProvider {
     request: ChatRequest,
     model: string,
     content: string,
-    calls: OllamaToolCall[]
+    calls: OllamaToolCall[],
   ): ChatResponse {
     const toolNames = toolNameMap(request.tools);
     const toolCalls: AiToolCall[] = calls
@@ -114,7 +125,7 @@ export class OllamaProvider extends OpenAiCompatibleProvider {
       .map((call) => ({
         id: call.id || newToolCallId(),
         name: toolNames.get(call.function!.name!) ?? call.function!.name!,
-        arguments: parseArguments(call.function?.arguments)
+        arguments: parseArguments(call.function?.arguments),
       }));
 
     const text = content.trim();
@@ -132,13 +143,13 @@ export class OllamaProvider extends OpenAiCompatibleProvider {
       request,
       data.model ?? body.model,
       data.message?.content ?? "",
-      data.message?.tool_calls ?? []
+      data.message?.tool_calls ?? [],
     );
   }
 
   override async chatStream(
     request: ChatRequest,
-    onDelta: (text: string) => void
+    onDelta: (text: string) => void,
   ): Promise<ChatResponse> {
     const { body, response } = await this.send(request, true);
     let model = body.model;

@@ -8,9 +8,14 @@ import type {
   ChatMessage,
   ChatRequest,
   ChatResponse,
-  VisionImage
+  VisionImage,
 } from "./types.js";
-import { parseArguments, toolNameMap, wireName, withSystemPrompt } from "./wire.js";
+import {
+  parseArguments,
+  toolNameMap,
+  wireName,
+  withSystemPrompt,
+} from "./wire.js";
 
 type MessageParam = Anthropic.Beta.Messages.BetaMessageParam;
 type ContentBlockParam = Anthropic.Beta.Messages.BetaContentBlockParam;
@@ -42,7 +47,7 @@ export class AnthropicProvider implements AiProvider {
       kind: settings.provider,
       label: settings.label,
       baseUrl: settings.baseUrl,
-      model: settings.model
+      model: settings.model,
     };
   }
 
@@ -63,7 +68,7 @@ export class AnthropicProvider implements AiProvider {
       baseURL: this.settings.baseUrl,
       timeout: this.settings.timeoutMs,
       maxRetries: 2,
-      defaultHeaders: this.settings.headers
+      defaultHeaders: this.settings.headers,
     });
     return this.client;
   }
@@ -81,17 +86,21 @@ export class AnthropicProvider implements AiProvider {
         const own = message.providerData;
         if (own?.provider === this.id && Array.isArray(own.content)) {
           // Replayed unchanged so its thinking blocks stay valid.
-          out.push({ role: "assistant", content: own.content as ContentBlockParam[] });
+          out.push({
+            role: "assistant",
+            content: own.content as ContentBlockParam[],
+          });
           continue;
         }
         const blocks: ContentBlockParam[] = [];
-        if (message.content) blocks.push({ type: "text", text: message.content });
+        if (message.content)
+          blocks.push({ type: "text", text: message.content });
         for (const call of message.toolCalls ?? []) {
           blocks.push({
             type: "tool_use",
             id: call.id,
             name: wireName(call.name),
-            input: call.arguments
+            input: call.arguments,
           });
         }
         if (blocks.length) out.push({ role: "assistant", content: blocks });
@@ -100,7 +109,7 @@ export class AnthropicProvider implements AiProvider {
           type: "tool_result",
           tool_use_id: message.toolCallId ?? "",
           content: message.content,
-          ...(isToolError(message.content) ? { is_error: true } : {})
+          ...(isToolError(message.content) ? { is_error: true } : {}),
         };
         // All results for one turn go back in a single user message.
         const last = out.at(-1);
@@ -119,7 +128,10 @@ export class AnthropicProvider implements AiProvider {
     return { system: system.join("\n\n"), messages: out };
   }
 
-  private async run(request: ChatRequest, onDelta?: (text: string) => void): Promise<ChatResponse> {
+  private async run(
+    request: ChatRequest,
+    onDelta?: (text: string) => void,
+  ): Promise<ChatResponse> {
     const model = request.model ?? this.settings.model;
     const options = settingsFor(this.settings, model);
     const official = this.official;
@@ -127,12 +139,15 @@ export class AnthropicProvider implements AiProvider {
     const serverFallback = official && SERVER_FALLBACK_MODELS.test(model);
     // Current Claude models reject sampling settings, so only an explicit per-model or
     // per-request temperature is sent, never the global AI_TEMPERATURE.
-    const temperature = request.temperature ?? modelEntry(this.settings, model).temperature;
+    const temperature =
+      request.temperature ?? modelEntry(this.settings, model).temperature;
     const betas = [
       ...(serverFallback ? ["server-side-fallback-2026-07-01"] : []),
-      ...(preserved ? ["thinking-binding-controls-2026-08-01"] : [])
+      ...(preserved ? ["thinking-binding-controls-2026-08-01"] : []),
     ];
-    const { system, messages } = this.wire(withSystemPrompt(request.messages, options.systemPrompt));
+    const { system, messages } = this.wire(
+      withSystemPrompt(request.messages, options.systemPrompt),
+    );
 
     const stream = this.sdk().beta.messages.stream({
       model,
@@ -144,10 +159,11 @@ export class AnthropicProvider implements AiProvider {
             tools: request.tools.map((tool) => ({
               name: wireName(tool.name),
               description: tool.description,
-              input_schema: tool.parameters as Anthropic.Beta.Messages.BetaTool.InputSchema,
+              input_schema:
+                tool.parameters as Anthropic.Beta.Messages.BetaTool.InputSchema,
               // Inputs then arrive unvalidated; Jarvis's tool router validates every input.
-              ...(official ? { eager_input_streaming: true } : {})
-            }))
+              ...(official ? { eager_input_streaming: true } : {}),
+            })),
           }
         : {}),
       ...(temperature !== undefined ? { temperature } : {}),
@@ -155,11 +171,16 @@ export class AnthropicProvider implements AiProvider {
       // The tool list grows when the model searches for tools, which would invalidate
       // earlier thinking blocks; have the API drop those instead of rejecting the request.
       ...(preserved
-        ? { thinking: { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } } }
+        ? {
+            thinking: {
+              type: "adaptive",
+              block_binding: { prefix_mismatch_behavior: "drop_block" },
+            },
+          }
         : {}),
       ...(official ? { cache_control: { type: "ephemeral" } } : {}),
       ...(serverFallback ? { fallbacks: "default" } : {}),
-      ...(betas.length ? { betas } : {})
+      ...(betas.length ? { betas } : {}),
     } as Anthropic.Beta.Messages.MessageCreateParamsStreaming);
 
     if (onDelta) stream.on("text", (delta) => onDelta(delta));
@@ -172,8 +193,14 @@ export class AnthropicProvider implements AiProvider {
     const toolNames = toolNameMap(request.tools);
     const toolCalls: AiToolCall[] = message.content.flatMap((block) =>
       block.type === "tool_use"
-        ? [{ id: block.id, name: toolNames.get(block.name) ?? block.name, arguments: parseArguments(block.input) }]
-        : []
+        ? [
+            {
+              id: block.id,
+              name: toolNames.get(block.name) ?? block.name,
+              arguments: parseArguments(block.input),
+            },
+          ]
+        : [],
     );
 
     if (message.stop_reason === "refusal") {
@@ -181,13 +208,13 @@ export class AnthropicProvider implements AiProvider {
         content: text || "Claude declined this request.",
         model: message.model,
         provider: this.id,
-        toolCalls: []
+        toolCalls: [],
       };
     }
     if (message.stop_reason === "max_tokens" && toolCalls.length) {
       // A cut-off tool input can still look valid, so it is never run.
       throw new Error(
-        `Claude's reply hit max_tokens while calling a tool. Raise maxTokens for ${model} in AI_MODEL_SETTINGS_JSON.`
+        `Claude's reply hit max_tokens while calling a tool. Raise maxTokens for ${model} in AI_MODEL_SETTINGS_JSON.`,
       );
     }
     if (!text && toolCalls.length === 0) {
@@ -199,7 +226,7 @@ export class AnthropicProvider implements AiProvider {
       model: message.model,
       provider: this.id,
       toolCalls,
-      providerData: { provider: this.id, content: message.content }
+      providerData: { provider: this.id, content: message.content },
     };
   }
 
@@ -211,11 +238,16 @@ export class AnthropicProvider implements AiProvider {
     return this.run(request, onDelta);
   }
 
-  async vision(prompt: string, images: VisionImage[], model?: string): Promise<ChatResponse> {
+  async vision(
+    prompt: string,
+    images: VisionImage[],
+    model?: string,
+  ): Promise<ChatResponse> {
     const chosen = model ?? this.settings.model;
     const message = await this.sdk().messages.create({
       model: chosen,
-      max_tokens: settingsFor(this.settings, chosen).maxTokens ?? DEFAULT_MAX_TOKENS,
+      max_tokens:
+        settingsFor(this.settings, chosen).maxTokens ?? DEFAULT_MAX_TOKENS,
       messages: [
         {
           role: "user",
@@ -224,27 +256,32 @@ export class AnthropicProvider implements AiProvider {
               type: "image" as const,
               source: {
                 type: "base64" as const,
-                media_type: image.mimeType as Anthropic.Messages.Base64ImageSource["media_type"],
-                data: image.base64
-              }
+                media_type:
+                  image.mimeType as Anthropic.Messages.Base64ImageSource["media_type"],
+                data: image.base64,
+              },
             })),
-            { type: "text" as const, text: prompt }
-          ]
-        }
-      ]
+            { type: "text" as const, text: prompt },
+          ],
+        },
+      ],
     });
     const content = message.content
       .flatMap((block) => (block.type === "text" ? [block.text] : []))
       .join("")
       .trim();
-    if (!content) throw new Error("AI provider returned an empty vision response");
+    if (!content)
+      throw new Error("AI provider returned an empty vision response");
     return { content, model: message.model, provider: this.id, toolCalls: [] };
   }
 
   async models(): Promise<AiModelInfo[]> {
     const models: AiModelInfo[] = [];
     for await (const model of this.sdk().models.list()) {
-      models.push({ id: model.id, created: Math.floor(Date.parse(model.created_at) / 1000) });
+      models.push({
+        id: model.id,
+        created: Math.floor(Date.parse(model.created_at) / 1000),
+      });
     }
     return models;
   }
@@ -254,7 +291,10 @@ export class AnthropicProvider implements AiProvider {
       await this.sdk().models.list({ limit: 1 });
       return { ok: true };
     } catch (error) {
-      return { ok: false, detail: error instanceof Error ? error.message : "Unknown error" };
+      return {
+        ok: false,
+        detail: error instanceof Error ? error.message : "Unknown error",
+      };
     }
   }
 }

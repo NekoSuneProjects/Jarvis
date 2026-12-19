@@ -8,7 +8,7 @@ import type {
   AiToolCall,
   ChatMessage,
   ChatRequest,
-  ChatResponse
+  ChatResponse,
 } from "./types.js";
 import {
   newToolCallId,
@@ -17,7 +17,7 @@ import {
   requestError,
   toolNameMap,
   wireName,
-  withSystemPrompt
+  withSystemPrompt,
 } from "./wire.js";
 
 type WireToolCall = {
@@ -64,13 +64,13 @@ export class OpenAiCompatibleProvider implements AiProvider {
       kind: settings.provider,
       label: settings.label,
       baseUrl: settings.baseUrl,
-      model: settings.model
+      model: settings.model,
     };
   }
 
   protected headers(): Record<string, string> {
     const headers: Record<string, string> = {
-      "content-type": "application/json"
+      "content-type": "application/json",
     };
 
     if (this.settings.apiKey) {
@@ -87,7 +87,9 @@ export class OpenAiCompatibleProvider implements AiProvider {
     if (!this.discoveredModel) {
       const models = await this.models();
       if (models.length === 0) {
-        throw new Error(`No AI_MODEL is set and ${this.settings.label} lists no models`);
+        throw new Error(
+          `No AI_MODEL is set and ${this.settings.label} lists no models`,
+        );
       }
       this.discoveredModel = models[0].id;
     }
@@ -99,7 +101,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
       return {
         role: "tool",
         content: message.content,
-        tool_call_id: message.toolCallId
+        tool_call_id: message.toolCallId,
       };
     }
 
@@ -112,15 +114,15 @@ export class OpenAiCompatibleProvider implements AiProvider {
           type: "function",
           function: {
             name: wireName(call.name),
-            arguments: JSON.stringify(call.arguments)
-          }
-        }))
+            arguments: JSON.stringify(call.arguments),
+          },
+        })),
       };
     }
 
     return {
       role: message.role,
-      content: message.content
+      content: message.content,
     };
   }
 
@@ -130,10 +132,11 @@ export class OpenAiCompatibleProvider implements AiProvider {
 
     return {
       model,
-      messages: withSystemPrompt(request.messages, options.systemPrompt).map((message) =>
-        this.wireMessage(message)
+      messages: withSystemPrompt(request.messages, options.systemPrompt).map(
+        (message) => this.wireMessage(message),
       ),
-      temperature: request.temperature ?? options.temperature ?? DEFAULT_TEMPERATURE,
+      temperature:
+        request.temperature ?? options.temperature ?? DEFAULT_TEMPERATURE,
       ...(options.topP !== undefined ? { top_p: options.topP } : {}),
       ...(options.maxTokens ? { max_tokens: options.maxTokens } : {}),
       stream,
@@ -144,12 +147,12 @@ export class OpenAiCompatibleProvider implements AiProvider {
               function: {
                 name: wireName(tool.name),
                 description: tool.description,
-                parameters: tool.parameters
-              }
+                parameters: tool.parameters,
+              },
             })),
-            tool_choice: "auto"
+            tool_choice: "auto",
           }
-        : {})
+        : {}),
     };
   }
 
@@ -158,7 +161,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
       method: "POST",
       headers: this.headers(),
       signal: AbortSignal.timeout(this.settings.timeoutMs),
-      body: JSON.stringify(body)
+      body: JSON.stringify(body),
     });
   }
 
@@ -166,7 +169,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
     request: ChatRequest,
     model: string,
     content: string,
-    calls: WireToolCall[]
+    calls: WireToolCall[],
   ): ChatResponse {
     const toolNames = toolNameMap(request.tools);
     const toolCalls: AiToolCall[] = calls
@@ -174,7 +177,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
       .map((call) => ({
         id: call.id || newToolCallId(),
         name: toolNames.get(call.function!.name!) ?? call.function!.name!,
-        arguments: parseArguments(call.function?.arguments)
+        arguments: parseArguments(call.function?.arguments),
       }));
 
     const text = content.trim();
@@ -199,11 +202,14 @@ export class OpenAiCompatibleProvider implements AiProvider {
       request,
       data.model ?? body.model,
       message?.content ?? "",
-      message?.tool_calls ?? []
+      message?.tool_calls ?? [],
     );
   }
 
-  async chatStream(request: ChatRequest, onDelta: (text: string) => void): Promise<ChatResponse> {
+  async chatStream(
+    request: ChatRequest,
+    onDelta: (text: string) => void,
+  ): Promise<ChatResponse> {
     const body = await this.requestBody(request, true);
     const response = await this.post("/chat/completions", body);
 
@@ -227,7 +233,9 @@ export class OpenAiCompatibleProvider implements AiProvider {
         continue;
       }
       if (chunk.error) {
-        throw new Error(`AI stream failed: ${chunk.error.message ?? "unknown error"}`);
+        throw new Error(
+          `AI stream failed: ${chunk.error.message ?? "unknown error"}`,
+        );
       }
       if (chunk.model) model = chunk.model;
 
@@ -238,7 +246,9 @@ export class OpenAiCompatibleProvider implements AiProvider {
       }
       for (const call of delta?.tool_calls ?? []) {
         // Most servers send an index; some send each call whole without one.
-        const index = call.index ?? (call.id ? calls.length : Math.max(0, calls.length - 1));
+        const index =
+          call.index ??
+          (call.id ? calls.length : Math.max(0, calls.length - 1));
         const slot = (calls[index] ??= { id: "", name: "", args: "" });
         if (call.id) slot.id = call.id;
         if (call.function?.name) slot.name = call.function.name;
@@ -252,15 +262,15 @@ export class OpenAiCompatibleProvider implements AiProvider {
       content,
       calls.filter(Boolean).map((call) => ({
         id: call.id,
-        function: { name: call.name, arguments: call.args }
-      }))
+        function: { name: call.name, arguments: call.args },
+      })),
     );
   }
 
   async models(): Promise<AiModelInfo[]> {
     const response = await fetchWithRetry(`${this.settings.baseUrl}/models`, {
       headers: this.headers(),
-      signal: AbortSignal.timeout(10000)
+      signal: AbortSignal.timeout(10000),
     });
 
     if (!response.ok) {
@@ -276,12 +286,13 @@ export class OpenAiCompatibleProvider implements AiProvider {
       .map((model) => ({
         id: model.id!,
         ownedBy: model.owned_by,
-        created: model.created
+        created: model.created,
       }));
   }
 
   async embeddings(input: string | string[], model?: string) {
-    const chosen = model || this.settings.embeddingModel || (await this.modelFor());
+    const chosen =
+      model || this.settings.embeddingModel || (await this.modelFor());
     const response = await this.post("/embeddings", { model: chosen, input });
 
     if (!response.ok) {
@@ -294,48 +305,55 @@ export class OpenAiCompatibleProvider implements AiProvider {
     };
 
     const rows = [...(data.data ?? [])].sort(
-      (a, b) => (a.index ?? 0) - (b.index ?? 0)
+      (a, b) => (a.index ?? 0) - (b.index ?? 0),
     );
 
     return {
       model: data.model ?? chosen,
       embeddings: rows.map((row) => row.embedding ?? []),
-      provider: this.id
+      provider: this.id,
     };
   }
 
-  async vision(prompt:string,images:Array<{mimeType:string;base64:string}>,model?:string):Promise<ChatResponse>{
-    const chosen=await this.modelFor(model);
-    const response=await this.post("/chat/completions",{
-      model:chosen,
-      messages:[{
-        role:"user",
-        content:[
-          {type:"text",text:prompt},
-          ...images.map((image)=>({
-            type:"image_url",
-            image_url:{
-              url:`data:${image.mimeType};base64,${image.base64}`
-            }
-          }))
-        ]
-      }],
-      stream:false
+  async vision(
+    prompt: string,
+    images: Array<{ mimeType: string; base64: string }>,
+    model?: string,
+  ): Promise<ChatResponse> {
+    const chosen = await this.modelFor(model);
+    const response = await this.post("/chat/completions", {
+      model: chosen,
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: prompt },
+            ...images.map((image) => ({
+              type: "image_url",
+              image_url: {
+                url: `data:${image.mimeType};base64,${image.base64}`,
+              },
+            })),
+          ],
+        },
+      ],
+      stream: false,
     });
 
-    if(!response.ok){
-      throw await requestError(response,"AI vision request");
+    if (!response.ok) {
+      throw await requestError(response, "AI vision request");
     }
 
-    const data=(await response.json()) as CompletionResponse;
-    const content=data.choices?.[0]?.message?.content?.trim() ?? "";
-    if(!content) throw new Error("AI provider returned an empty vision response");
+    const data = (await response.json()) as CompletionResponse;
+    const content = data.choices?.[0]?.message?.content?.trim() ?? "";
+    if (!content)
+      throw new Error("AI provider returned an empty vision response");
 
     return {
       content,
-      model:data.model ?? chosen,
-      provider:this.id,
-      toolCalls:[]
+      model: data.model ?? chosen,
+      provider: this.id,
+      toolCalls: [],
     };
   }
 
@@ -343,7 +361,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
     try {
       const response = await fetchWithRetry(`${this.settings.baseUrl}/models`, {
         headers: this.headers(),
-        signal: AbortSignal.timeout(5000)
+        signal: AbortSignal.timeout(5000),
       });
 
       if (!response.ok) {
@@ -354,7 +372,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
     } catch (error) {
       return {
         ok: false,
-        detail: error instanceof Error ? error.message : "Unknown error"
+        detail: error instanceof Error ? error.message : "Unknown error",
       };
     }
   }

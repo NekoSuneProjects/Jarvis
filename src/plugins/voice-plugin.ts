@@ -12,17 +12,23 @@ export function createVoicePlugin(events: EventBus): JarvisPlugin {
     tools: [
       defineTool({
         name: "voice.announce",
-        description: "Announce or broadcast a message aloud on every voice satellite, or on one of them.",
+        description:
+          "Announce or broadcast a message aloud on every voice satellite, or on one of them.",
         capability: "notifications.send",
         input: z.object({
           text: z.string().trim().min(1).max(1000),
-          device: z.string().optional().describe("Satellite name such as bedroom; leave out for everywhere")
+          device: z
+            .string()
+            .optional()
+            .describe(
+              "Satellite name such as bedroom; leave out for everywhere",
+            ),
         }),
         async execute(value) {
           announce(events, { text: value.text, device: value.device ?? null });
           return { ok: true, sentTo: value.device ?? "all satellites" };
-        }
-      })
-    ]
+        },
+      }),
+    ],
   };
 }

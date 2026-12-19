@@ -31,7 +31,11 @@ export interface MediaOutput {
   readonly name: string;
   readonly kind: "local" | "satellite";
   /** `finished` is called once when the item ends by itself or fails, never after stop(). */
-  play(item: MediaItem, options: PlayOptions, finished: (error?: string) => void): Promise<void>;
+  play(
+    item: MediaItem,
+    options: PlayOptions,
+    finished: (error?: string) => void,
+  ): Promise<void>;
   stop(): Promise<void>;
 }
 
@@ -66,7 +70,7 @@ export class ProcessOutput implements MediaOutput {
         volume,
         ...(options.startAt > 0 ? ["-ss", options.startAt.toFixed(1)] : []),
         "-i",
-        item.source
+        item.source,
       ];
     }
     return [
@@ -75,19 +79,26 @@ export class ProcessOutput implements MediaOutput {
       `--volume=${volume}`,
       ...(options.startAt > 0 ? [`--start=${options.startAt.toFixed(1)}`] : []),
       "--",
-      item.source
+      item.source,
     ];
   }
 
   private start(bin: string, args: string[]): Promise<ChildProcess> {
     return new Promise((resolve, reject) => {
-      const child = spawn(bin, args, { stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
+      const child = spawn(bin, args, {
+        stdio: ["ignore", "ignore", "pipe"],
+        windowsHide: true,
+      });
       child.once("spawn", () => resolve(child));
       child.once("error", reject);
     });
   }
 
-  async play(item: MediaItem, options: PlayOptions, finished: (error?: string) => void): Promise<void> {
+  async play(
+    item: MediaItem,
+    options: PlayOptions,
+    finished: (error?: string) => void,
+  ): Promise<void> {
     await this.stop();
     if (item.source.startsWith("-")) throw new Error("Invalid media source");
     let lastError: unknown;
@@ -109,14 +120,18 @@ export class ProcessOutput implements MediaOutput {
       child.once("exit", (code) => {
         if (this.child !== child) return; // stopped on purpose
         this.child = undefined;
-        finished(code === 0 ? undefined : stderr.trim() || `Player exited with code ${code}`);
+        finished(
+          code === 0
+            ? undefined
+            : stderr.trim() || `Player exited with code ${code}`,
+        );
       });
       return;
     }
     throw new Error(
       this.player === "auto"
         ? "No media player found. Install mpv or ffmpeg (ffplay), or set MEDIA_PLAYER."
-        : `Could not start ${this.player}: ${lastError instanceof Error ? lastError.message : lastError}`
+        : `Could not start ${this.player}: ${lastError instanceof Error ? lastError.message : lastError}`,
     );
   }
 
@@ -134,24 +149,31 @@ export class SatelliteOutput implements MediaOutput {
 
   constructor(
     readonly id: string,
-    private readonly events: EventBus
+    private readonly events: EventBus,
   ) {}
 
   get name(): string {
     return this.id;
   }
 
-  async play(item: MediaItem, options: PlayOptions, finished: (error?: string) => void): Promise<void> {
+  async play(
+    item: MediaItem,
+    options: PlayOptions,
+    finished: (error?: string) => void,
+  ): Promise<void> {
     this.finished = finished;
     this.events.publish("media.output", {
       device: this.id,
       action: "play",
       // Local files are streamed from the Core; the satellite adds its own address and token.
-      url: item.kind === "track" && item.trackId ? streamPath(item.trackId) : item.source,
+      url:
+        item.kind === "track" && item.trackId
+          ? streamPath(item.trackId)
+          : item.source,
       title: item.title,
       artist: item.artist ?? null,
       startAt: options.startAt,
-      volume: options.volume
+      volume: options.volume,
     });
   }
 
@@ -175,7 +197,13 @@ export interface PlayerOptions {
   random?: () => number;
 }
 
-const LOCAL_ALIASES = new Set(["here", "local", "this computer", "computer", "pc"]);
+const LOCAL_ALIASES = new Set([
+  "here",
+  "local",
+  "this computer",
+  "computer",
+  "pc",
+]);
 const ALL_ALIASES = new Set(["all", "everywhere", "every room", "all rooms"]);
 
 export class MediaPlayer {
@@ -201,10 +229,13 @@ export class MediaPlayer {
 
   constructor(
     private readonly events: EventBus,
-    private readonly options: PlayerOptions = {}
+    private readonly options: PlayerOptions = {},
   ) {
-    for (const output of options.outputs ?? []) this.outputs.set(output.id, output);
-    this.zoneIds = options.defaultZones?.length ? options.defaultZones : [...this.outputs.keys()].slice(0, 1);
+    for (const output of options.outputs ?? [])
+      this.outputs.set(output.id, output);
+    this.zoneIds = options.defaultZones?.length
+      ? options.defaultZones
+      : [...this.outputs.keys()].slice(0, 1);
   }
 
   // Outputs and zones
@@ -232,35 +263,46 @@ export class MediaPlayer {
       id: output.id,
       name: output.name,
       kind: output.kind,
-      selected: this.zoneIds.includes(output.id)
+      selected: this.zoneIds.includes(output.id),
     }));
   }
 
   private find(name: string): MediaOutput | undefined {
     const wanted = name.trim().toLowerCase();
-    if (LOCAL_ALIASES.has(wanted)) return [...this.outputs.values()].find((output) => output.kind === "local");
+    if (LOCAL_ALIASES.has(wanted))
+      return [...this.outputs.values()].find(
+        (output) => output.kind === "local",
+      );
     return [...this.outputs.values()].find(
-      (output) => output.id.toLowerCase() === wanted || output.name.toLowerCase() === wanted
+      (output) =>
+        output.id.toLowerCase() === wanted ||
+        output.name.toLowerCase() === wanted,
     );
   }
 
   resolveZones(names?: string[]): string[] {
     if (!names?.length) {
-      if (!this.zoneIds.length) throw new Error("There are no speakers to play on");
+      if (!this.zoneIds.length)
+        throw new Error("There are no speakers to play on");
       return this.zoneIds;
     }
-    if (names.some((name) => ALL_ALIASES.has(name.trim().toLowerCase()))) return [...this.outputs.keys()];
+    if (names.some((name) => ALL_ALIASES.has(name.trim().toLowerCase())))
+      return [...this.outputs.keys()];
     return [
       ...new Set(
         names.map((name) => {
           const output = this.find(name);
           if (!output) {
-            const known = [...this.outputs.values()].map((item) => item.name).join(", ") || "none";
-            throw new Error(`Unknown speaker "${name}". Known speakers: ${known}`);
+            const known =
+              [...this.outputs.values()].map((item) => item.name).join(", ") ||
+              "none";
+            throw new Error(
+              `Unknown speaker "${name}". Known speakers: ${known}`,
+            );
           }
           return output.id;
-        })
-      )
+        }),
+      ),
     ];
   }
 
@@ -275,11 +317,15 @@ export class MediaPlayer {
   // Queue
 
   current(): MediaItem | undefined {
-    return this.position >= 0 ? this.queue[this.order[this.position]] : undefined;
+    return this.position >= 0
+      ? this.queue[this.order[this.position]]
+      : undefined;
   }
 
   elapsed(): number {
-    return this.state === "playing" ? this.offset + (Date.now() - this.startedAt) / 1000 : this.offset;
+    return this.state === "playing"
+      ? this.offset + (Date.now() - this.startedAt) / 1000
+      : this.offset;
   }
 
   private shuffled(indices: number[]): number[] {
@@ -295,7 +341,10 @@ export class MediaPlayer {
   private reorder(keep: number): void {
     const all = this.queue.map((_, index) => index);
     if (this.shuffle) {
-      this.order = [keep, ...this.shuffled(all.filter((index) => index !== keep))];
+      this.order = [
+        keep,
+        ...this.shuffled(all.filter((index) => index !== keep)),
+      ];
       this.position = 0;
     } else {
       this.order = all;
@@ -303,20 +352,35 @@ export class MediaPlayer {
     }
   }
 
-  async play(items: MediaItem[], options: { zones?: string[]; startIndex?: number; shuffle?: boolean } = {}): Promise<void> {
+  async play(
+    items: MediaItem[],
+    options: { zones?: string[]; startIndex?: number; shuffle?: boolean } = {},
+  ): Promise<void> {
     if (!items.length) throw new Error("Nothing to play");
-    const zones = options.zones?.length ? this.resolveZones(options.zones) : undefined;
+    const zones = options.zones?.length
+      ? this.resolveZones(options.zones)
+      : undefined;
     await this.stopOutputs();
     if (zones) this.zoneIds = zones;
     if (options.shuffle !== undefined) this.shuffle = options.shuffle;
     this.queue = [...items];
-    const start = Math.min(Math.max(options.startIndex ?? (this.shuffle ? -1 : 0), -1), items.length - 1);
-    this.reorder(start < 0 ? Math.floor((this.options.random ?? Math.random)() * items.length) : start);
+    const start = Math.min(
+      Math.max(options.startIndex ?? (this.shuffle ? -1 : 0), -1),
+      items.length - 1,
+    );
+    this.reorder(
+      start < 0
+        ? Math.floor((this.options.random ?? Math.random)() * items.length)
+        : start,
+    );
     this.errors = 0;
     await this.startCurrent(0);
   }
 
-  async enqueue(items: MediaItem[], options: { next?: boolean } = {}): Promise<void> {
+  async enqueue(
+    items: MediaItem[],
+    options: { next?: boolean } = {},
+  ): Promise<void> {
     if (!items.length) return;
     if (!this.current()) return this.play(items);
     const first = this.queue.length;
@@ -377,7 +441,8 @@ export class MediaPlayer {
 
   async next(): Promise<void> {
     if (!this.current()) throw new Error("Nothing is queued");
-    if (this.position + 1 >= this.order.length && this.repeat !== "all") throw new Error("This is the last item in the queue");
+    if (this.position + 1 >= this.order.length && this.repeat !== "all")
+      throw new Error("This is the last item in the queue");
     await this.advance(false);
   }
 
@@ -387,12 +452,16 @@ export class MediaPlayer {
       await this.startCurrent(0);
       return;
     }
-    this.position = this.position > 0 ? this.position - 1 : this.order.length - 1;
+    this.position =
+      this.position > 0 ? this.position - 1 : this.order.length - 1;
     await this.startCurrent(0);
   }
 
   async jump(index: number): Promise<void> {
-    if (index < 0 || index >= this.order.length) throw new Error(`Queue position must be between 1 and ${this.order.length}`);
+    if (index < 0 || index >= this.order.length)
+      throw new Error(
+        `Queue position must be between 1 and ${this.order.length}`,
+      );
     this.position = index;
     await this.startCurrent(0);
   }
@@ -416,7 +485,14 @@ export class MediaPlayer {
     this.stopMetadata();
     const active = [...this.active];
     this.active.clear();
-    await Promise.all(active.map((id) => this.outputs.get(id)?.stop().catch(() => {})));
+    await Promise.all(
+      active.map((id) =>
+        this.outputs
+          .get(id)
+          ?.stop()
+          .catch(() => {}),
+      ),
+    );
   }
 
   private async startCurrent(startAt: number): Promise<void> {
@@ -433,11 +509,17 @@ export class MediaPlayer {
       const output = this.outputs.get(id);
       if (!output) continue;
       try {
-        await output.play(item, { startAt: seek, volume: this.volume }, (error) => this.finished(generation, id, error));
+        await output.play(
+          item,
+          { startAt: seek, volume: this.volume },
+          (error) => this.finished(generation, id, error),
+        );
         this.active.add(id);
         this.leader ??= id;
       } catch (error) {
-        failures.push(`${output.name}: ${error instanceof Error ? error.message : String(error)}`);
+        failures.push(
+          `${output.name}: ${error instanceof Error ? error.message : String(error)}`,
+        );
       }
     }
 
@@ -463,7 +545,10 @@ export class MediaPlayer {
       this.lastError = error;
       this.errors++;
       this.events.publish("media.error", { error, item: this.current() });
-      if (this.errors >= Math.max(1, this.queue.length) || this.current()?.kind === "radio") {
+      if (
+        this.errors >= Math.max(1, this.queue.length) ||
+        this.current()?.kind === "radio"
+      ) {
         void this.stop();
         return;
       }
@@ -471,14 +556,17 @@ export class MediaPlayer {
       this.errors = 0;
     }
     this.advance(true).catch((failure) => {
-      this.events.publish("media.error", { error: failure instanceof Error ? failure.message : String(failure) });
+      this.events.publish("media.error", {
+        error: failure instanceof Error ? failure.message : String(failure),
+      });
     });
   }
 
   // Radio "now playing"
 
   private startMetadata(item: MediaItem, generation: number): void {
-    const read = this.options.readMetadata ?? ((url: string) => readStreamInfo(url));
+    const read =
+      this.options.readMetadata ?? ((url: string) => readStreamInfo(url));
     const poll = async () => {
       try {
         const info = await read(item.source);
@@ -492,7 +580,10 @@ export class MediaPlayer {
       }
     };
     void poll();
-    this.metadataTimer = setInterval(poll, this.options.metadataIntervalMs ?? 20000);
+    this.metadataTimer = setInterval(
+      poll,
+      this.options.metadataIntervalMs ?? 20000,
+    );
     this.metadataTimer.unref?.();
   }
 
@@ -508,21 +599,30 @@ export class MediaPlayer {
     return {
       state: this.state,
       current: current
-        ? { ...current, source: current.kind === "track" ? undefined : current.source, position: this.position + 1 }
+        ? {
+            ...current,
+            source: current.kind === "track" ? undefined : current.source,
+            position: this.position + 1,
+          }
         : null,
-      nowPlaying: current ? this.streamTitle ?? [current.artist, current.title].filter(Boolean).join(" - ") : null,
+      nowPlaying: current
+        ? (this.streamTitle ??
+          [current.artist, current.title].filter(Boolean).join(" - "))
+        : null,
       elapsedSeconds: Math.round(this.elapsed()),
       shuffle: this.shuffle,
       repeat: this.repeat,
       volume: this.volume,
       zones: this.zoneIds,
       queueLength: this.order.length,
-      upNext: this.order.slice(this.position + 1, this.position + 21).map((index, offset) => ({
-        position: this.position + 2 + offset,
-        title: this.queue[index].title,
-        artist: this.queue[index].artist ?? null
-      })),
-      lastError: this.lastError ?? null
+      upNext: this.order
+        .slice(this.position + 1, this.position + 21)
+        .map((index, offset) => ({
+          position: this.position + 2 + offset,
+          title: this.queue[index].title,
+          artist: this.queue[index].artist ?? null,
+        })),
+      lastError: this.lastError ?? null,
     };
   }
 
@@ -533,7 +633,7 @@ export class MediaPlayer {
       kind: this.queue[index].kind,
       title: this.queue[index].title,
       artist: this.queue[index].artist ?? null,
-      album: this.queue[index].album ?? null
+      album: this.queue[index].album ?? null,
     }));
   }
 

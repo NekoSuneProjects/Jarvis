@@ -21,7 +21,9 @@ export function createProvider(settings: AiSettings): AiProvider {
 }
 
 /** The configured provider, wrapped in fallback routing when AI_FALLBACKS_JSON lists more. */
-export function createAiProvider(ai: AiSettings & { fallbacks: AiSettings[] } = config.ai): AiProvider {
+export function createAiProvider(
+  ai: AiSettings & { fallbacks: AiSettings[] } = config.ai,
+): AiProvider {
   const chain = [ai, ...ai.fallbacks].map(createProvider);
   return chain.length === 1 ? chain[0] : new FallbackProvider(chain);
 }

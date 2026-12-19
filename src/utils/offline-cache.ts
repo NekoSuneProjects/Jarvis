@@ -14,9 +14,10 @@ const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 export function isNetworkError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   if (error.name === "AbortError" || error.name === "TimeoutError") return true;
-  if (error instanceof TypeError && /fetch failed|network/i.test(error.message)) return true;
+  if (error instanceof TypeError && /fetch failed|network/i.test(error.message))
+    return true;
   return /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|EHOSTUNREACH|ENETUNREACH/.test(
-    `${error.message} ${String((error as { cause?: unknown }).cause ?? "")}`
+    `${error.message} ${String((error as { cause?: unknown }).cause ?? "")}`,
   );
 }
 
@@ -26,7 +27,10 @@ export function isNetworkError(error: unknown): boolean {
  */
 export class OfflineCache {
   private database?: JarvisDatabase;
-  private readonly memory = new Map<string, { value: unknown; cachedAt: string }>();
+  private readonly memory = new Map<
+    string,
+    { value: unknown; cachedAt: string }
+  >();
   private onChange?: (state: NetworkState) => void;
   network: NetworkState = "unknown";
 
@@ -44,10 +48,12 @@ export class OfflineCache {
   private read(key: string): { value: unknown; cachedAt: string } | undefined {
     const db = this.database?.db;
     if (!db) return this.memory.get(key);
-    const row = db.prepare("SELECT value_json,cached_at FROM offline_cache WHERE key=?").get(key) as
-      | { value_json: string; cached_at: string }
-      | undefined;
-    return row ? { value: JSON.parse(row.value_json), cachedAt: row.cached_at } : undefined;
+    const row = db
+      .prepare("SELECT value_json,cached_at FROM offline_cache WHERE key=?")
+      .get(key) as { value_json: string; cached_at: string } | undefined;
+    return row
+      ? { value: JSON.parse(row.value_json), cachedAt: row.cached_at }
+      : undefined;
   }
 
   private write(key: string, value: unknown) {
@@ -59,7 +65,7 @@ export class OfflineCache {
     }
     db.prepare(
       `INSERT INTO offline_cache (key,value_json,cached_at) VALUES (?,?,?)
-       ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, cached_at=excluded.cached_at`
+       ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, cached_at=excluded.cached_at`,
     ).run(key, JSON.stringify(value), cachedAt);
   }
 
@@ -76,16 +82,19 @@ export class OfflineCache {
     } catch (error) {
       if (isNetworkError(error)) this.setNetwork("offline");
       const cached = this.read(key);
-      if (!cached || Date.now() - Date.parse(cached.cachedAt) > MAX_AGE_MS) throw error;
+      if (!cached || Date.now() - Date.parse(cached.cachedAt) > MAX_AGE_MS)
+        throw error;
       const offline: StaleInfo = {
         stale: true,
         cachedAt: cached.cachedAt,
-        error: error instanceof Error ? error.message : String(error)
+        error: error instanceof Error ? error.message : String(error),
       };
       const value = cached.value;
-      return (value && typeof value === "object" && !Array.isArray(value)
-        ? { ...(value as object), offline }
-        : value) as T;
+      return (
+        value && typeof value === "object" && !Array.isArray(value)
+          ? { ...(value as object), offline }
+          : value
+      ) as T;
     }
   }
 }

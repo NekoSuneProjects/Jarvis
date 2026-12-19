@@ -15,7 +15,7 @@ const ENVIRONMENT = {
   PLEX_TOKEN: config.plex.token,
   KODI_PASSWORD: config.kodi.password,
   HUE_USERNAME: config.hue.username,
-  OMNIROUTE_API_KEY: config.search.omniroute.apiKey
+  OMNIROUTE_API_KEY: config.search.omniroute.apiKey,
 };
 
 export type CredentialName = keyof typeof ENVIRONMENT;
@@ -46,7 +46,9 @@ export class Credentials {
     } catch {
       if (!this.warned.has(name)) {
         this.warned.add(name);
-        console.warn(`Could not decrypt ${name}. Was JARVIS_SECRET_KEY or data/secrets.key changed?`);
+        console.warn(
+          `Could not decrypt ${name}. Was JARVIS_SECRET_KEY or data/secrets.key changed?`,
+        );
       }
       return undefined;
     }
@@ -55,5 +57,8 @@ export class Credentials {
 
 /** The vault name for a device's secret: deviceSecretName("SSH_PASSWORD", "nas") is SSH_PASSWORD_NAS. */
 export function deviceSecretName(prefix: string, name: string): string {
-  return `${prefix}_${name.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "")}`;
+  return `${prefix}_${name
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")}`;
 }

@@ -20,20 +20,20 @@ export function parseIcyMetadata(block: string): string | undefined {
 
 export async function readStreamInfo(
   url: string,
-  options: { timeoutMs?: number; fetchImpl?: typeof fetch } = {}
+  options: { timeoutMs?: number; fetchImpl?: typeof fetch } = {},
 ): Promise<StreamInfo> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 8000);
   try {
     const response = await (options.fetchImpl ?? fetch)(url, {
       headers: { "Icy-MetaData": "1", "user-agent": "NekoSuneJarvis/0.1" },
-      signal: controller.signal
+      signal: controller.signal,
     });
     if (!response.ok) throw new Error(`Stream HTTP ${response.status}`);
     const info: StreamInfo = {
       station: response.headers.get("icy-name")?.trim() || undefined,
       genre: response.headers.get("icy-genre")?.trim() || undefined,
-      bitrate: response.headers.get("icy-br")?.trim() || undefined
+      bitrate: response.headers.get("icy-br")?.trim() || undefined,
     };
     const interval = Number(response.headers.get("icy-metaint"));
     if (!interval || !response.body) return info;
@@ -47,7 +47,9 @@ export async function readStreamInfo(
           const length = buffered[interval] * 16;
           if (length === 0) return info;
           if (buffered.length >= interval + 1 + length) {
-            const block = new TextDecoder().decode(buffered.subarray(interval + 1, interval + 1 + length));
+            const block = new TextDecoder().decode(
+              buffered.subarray(interval + 1, interval + 1 + length),
+            );
             return { ...info, title: parseIcyMetadata(block) };
           }
         }

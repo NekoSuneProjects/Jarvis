@@ -11,11 +11,11 @@ const server = await createServer(ai);
 try {
   await server.listen({
     host: config.host,
-    port: config.port
+    port: config.port,
   });
 
   console.log(
-    `NekoSune Jarvis is running at http://${config.host}:${config.port}`
+    `NekoSune Jarvis is running at http://${config.host}:${config.port}`,
   );
 
   if (config.tray && process.platform === "win32") {
@@ -23,12 +23,16 @@ try {
       tray.stop();
       await server.close().catch(() => {});
       if (restart) {
-        spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], {
-          cwd: process.cwd(),
-          detached: true,
-          stdio: "ignore",
-          windowsHide: true
-        }).unref();
+        spawn(
+          process.execPath,
+          [...process.execArgv, ...process.argv.slice(1)],
+          {
+            cwd: process.cwd(),
+            detached: true,
+            stdio: "ignore",
+            windowsHide: true,
+          },
+        ).unref();
       }
       process.exit(0);
     };
@@ -37,11 +41,13 @@ try {
       iconPath: config.trayIcon || undefined,
       onOpen: config.trayOpen
         ? () => {
-            openUrl(config.trayOpen).catch((error) => console.warn(`Could not open ${config.trayOpen}: ${error}`));
+            openUrl(config.trayOpen).catch((error) =>
+              console.warn(`Could not open ${config.trayOpen}: ${error}`),
+            );
           }
         : undefined,
       onRestart: () => void exit(true),
-      onQuit: () => void exit(false)
+      onQuit: () => void exit(false),
     });
   }
 } catch (error) {

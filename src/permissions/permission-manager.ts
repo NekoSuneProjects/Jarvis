@@ -77,12 +77,20 @@ const DEFAULT_RULES: PermissionRule[] = [
   { capability: "system.startup", decision: "ask" },
   { capability: "ai.read", decision: "allow" },
   { capability: "ai.generate", decision: "ask" },
-  { capability: "ai.gateway", decision: "ask" }
+  { capability: "ai.gateway", decision: "ask" },
 ];
 
-const STRICTNESS: Record<PermissionDecision, number> = { allow: 0, ask: 1, deny: 2 };
+const STRICTNESS: Record<PermissionDecision, number> = {
+  allow: 0,
+  ask: 1,
+  deny: 2,
+};
 
-export const PERMISSION_DECISIONS: readonly PermissionDecision[] = ["allow", "ask", "deny"];
+export const PERMISSION_DECISIONS: readonly PermissionDecision[] = [
+  "allow",
+  "ask",
+  "deny",
+];
 
 export class PermissionManager {
   private readonly rules = new Map<string, PermissionDecision>();
@@ -90,15 +98,18 @@ export class PermissionManager {
    * Rules for one device. They only take effect when stricter than the global rule, so
    * a client that names a device can never gain a permission by doing so.
    */
-  private readonly deviceRules = new Map<string, Map<string, PermissionDecision>>();
+  private readonly deviceRules = new Map<
+    string,
+    Map<string, PermissionDecision>
+  >();
   /** Rules for single tools; they replace the capability rule for that tool. */
   private readonly toolRules = new Map<string, PermissionDecision>();
   private readonly oneTimeApprovals = new Set<string>();
-  private emergencyStopped=false;
+  private emergencyStopped = false;
 
   constructor(
     private readonly database?: JarvisDatabase,
-    rules: PermissionRule[] = DEFAULT_RULES
+    rules: PermissionRule[] = DEFAULT_RULES,
   ) {
     const saved = (this.database?.db
       .prepare("SELECT capability,decision FROM permission_settings")
@@ -110,7 +121,11 @@ export class PermissionManager {
 
     const deviceSaved = (this.database?.db
       .prepare("SELECT device_id,capability,decision FROM device_permissions")
-      .all() ?? []) as Array<{ device_id: string; capability: string; decision: PermissionDecision }>;
+      .all() ?? []) as Array<{
+      device_id: string;
+      capability: string;
+      decision: PermissionDecision;
+    }>;
     for (const row of deviceSaved) {
       this.deviceMap(row.device_id).set(row.capability, row.decision);
     }
@@ -128,7 +143,9 @@ export class PermissionManager {
   /** The decision for a capability; for a device, its own rule when that is stricter. */
   get(capability: string, deviceId?: string | null): PermissionDecision {
     const global = this.rules.get(capability) ?? "ask";
-    const own = deviceId ? this.deviceRules.get(deviceId)?.get(capability) : undefined;
+    const own = deviceId
+      ? this.deviceRules.get(deviceId)?.get(capability)
+      : undefined;
     return own && STRICTNESS[own] > STRICTNESS[global] ? own : global;
   }
 
@@ -140,7 +157,7 @@ export class PermissionManager {
          VALUES (?,?,?)
          ON CONFLICT(capability) DO UPDATE SET
            decision=excluded.decision,
-           updated_at=excluded.updated_at`
+           updated_at=excluded.updated_at`,
       )
       .run(capability, decision, new Date().toISOString());
   }
@@ -151,11 +168,17 @@ export class PermissionManager {
   }
 
   /** Sets or, with null, removes a device's rule for a capability. */
-  setForDevice(deviceId: string, capability: string, decision: PermissionDecision | null): void {
+  setForDevice(
+    deviceId: string,
+    capability: string,
+    decision: PermissionDecision | null,
+  ): void {
     if (decision === null) {
       this.deviceRules.get(deviceId)?.delete(capability);
       this.database?.db
-        .prepare("DELETE FROM device_permissions WHERE device_id=? AND capability=?")
+        .prepare(
+          "DELETE FROM device_permissions WHERE device_id=? AND capability=?",
+        )
         .run(deviceId, capability);
       return;
     }
@@ -166,45 +189,49 @@ export class PermissionManager {
          VALUES (?,?,?,?)
          ON CONFLICT(device_id,capability) DO UPDATE SET
            decision=excluded.decision,
-           updated_at=excluded.updated_at`
+           updated_at=excluded.updated_at`,
       )
       .run(deviceId, capability, decision, new Date().toISOString());
   }
 
   listForDevice(deviceId: string) {
-    return [...(this.deviceRules.get(deviceId) ?? new Map<string, PermissionDecision>())].map(
-      ([capability, decision]) => ({
-        capability,
-        decision,
-        effective: this.get(capability, deviceId)
-      })
-    );
+    return [
+      ...(this.deviceRules.get(deviceId) ??
+        new Map<string, PermissionDecision>()),
+    ].map(([capability, decision]) => ({
+      capability,
+      decision,
+      effective: this.get(capability, deviceId),
+    }));
   }
 
   list(): PermissionRule[] {
     return [...this.rules.entries()].map(([capability, decision]) => ({
       capability,
-      decision
+      decision,
     }));
   }
 
-  listToolRules(){
-    return [...this.toolRules.entries()].map(([tool,decision])=>({tool,decision}));
+  listToolRules() {
+    return [...this.toolRules.entries()].map(([tool, decision]) => ({
+      tool,
+      decision,
+    }));
   }
 
-  setTool(tool:string,decision:PermissionDecision){
-    this.toolRules.set(tool,decision);
+  setTool(tool: string, decision: PermissionDecision) {
+    this.toolRules.set(tool, decision);
   }
 
-  approveOnce(tool:string){
+  approveOnce(tool: string) {
     this.oneTimeApprovals.add(tool);
   }
 
-  setEmergencyStop(enabled:boolean){
-    this.emergencyStopped=enabled;
+  setEmergencyStop(enabled: boolean) {
+    this.emergencyStopped = enabled;
   }
 
-  get emergencyStop(){
+  get emergencyStop() {
     return this.emergencyStopped;
   }
 
@@ -212,32 +239,47 @@ export class PermissionManager {
    * The check for running a tool: the emergency stop, a one-time approval, the tool's own
    * rule if it has one, else its capability rule. A stricter device rule still applies.
    */
-  assertToolAllowed(tool:string,capability:string,approved=false,deviceId?:string|null):void{
-    const safeDuringEmergency=
-      capability==="assistant.chat" ||
-      capability==="assistant.local" ||
+  assertToolAllowed(
+    tool: string,
+    capability: string,
+    approved = false,
+    deviceId?: string | null,
+  ): void {
+    const safeDuringEmergency =
+      capability === "assistant.chat" ||
+      capability === "assistant.local" ||
       capability.endsWith(".read") ||
-      capability==="web.search";
-    if(this.emergencyStopped && !safeDuringEmergency){
+      capability === "web.search";
+    if (this.emergencyStopped && !safeDuringEmergency) {
       throw new Error(`Emergency stop active: ${tool}`);
     }
 
-    if(this.oneTimeApprovals.delete(tool)) return;
+    if (this.oneTimeApprovals.delete(tool)) return;
 
-    const toolRule=this.toolRules.get(tool);
-    let decision=this.get(capability,deviceId);
-    if(toolRule){
-      const device=deviceId?this.deviceRules.get(deviceId)?.get(capability):undefined;
-      decision=device && STRICTNESS[device]>STRICTNESS[toolRule]?device:toolRule;
+    const toolRule = this.toolRules.get(tool);
+    let decision = this.get(capability, deviceId);
+    if (toolRule) {
+      const device = deviceId
+        ? this.deviceRules.get(deviceId)?.get(capability)
+        : undefined;
+      decision =
+        device && STRICTNESS[device] > STRICTNESS[toolRule] ? device : toolRule;
     }
-    if(decision==="deny") throw new Error(`Permission denied: ${tool}`);
-    if(decision==="ask" && !approved) throw new ApprovalRequiredError(capability);
+    if (decision === "deny") throw new Error(`Permission denied: ${tool}`);
+    if (decision === "ask" && !approved)
+      throw new ApprovalRequiredError(capability);
   }
 
   /** `approved` satisfies an "ask" rule for one call. It never overrides "deny". */
-  assertAllowed(capability: string, approved = false, deviceId?: string | null): void {
+  assertAllowed(
+    capability: string,
+    approved = false,
+    deviceId?: string | null,
+  ): void {
     const decision = this.get(capability, deviceId);
-    if (decision === "deny") throw new Error(`Permission denied: ${capability}`);
-    if (decision === "ask" && !approved) throw new ApprovalRequiredError(capability);
+    if (decision === "deny")
+      throw new Error(`Permission denied: ${capability}`);
+    if (decision === "ask" && !approved)
+      throw new ApprovalRequiredError(capability);
   }
 }

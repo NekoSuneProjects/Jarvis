@@ -12,7 +12,7 @@ const NAME = /^[A-Za-z0-9_.-]+$/;
 export class LocalGit {
   constructor(
     private readonly root: string,
-    private readonly token: () => string
+    private readonly token: () => string,
   ) {}
 
   private auth(): Record<string, string> {
@@ -23,18 +23,26 @@ export class LocalGit {
       GIT_CONFIG_COUNT: "1",
       GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader",
       GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}`,
-      GIT_TERMINAL_PROMPT: "0"
+      GIT_TERMINAL_PROMPT: "0",
     };
   }
 
   private async git(args: string[], cwd?: string, timeoutMs = 120000) {
-    const result = await runProcess("git", args, { cwd, timeoutMs, env: this.auth() });
-    if (result.code !== 0) throw new Error((result.stderr || result.stdout).trim() || `git ${args[0]} failed`);
+    const result = await runProcess("git", args, {
+      cwd,
+      timeoutMs,
+      env: this.auth(),
+    });
+    if (result.code !== 0)
+      throw new Error(
+        (result.stderr || result.stdout).trim() || `git ${args[0]} failed`,
+      );
     return (result.stdout + result.stderr).trim();
   }
 
   dir(name: string): string {
-    if (!NAME.test(name) || name === "." || name === "..") throw new Error(`Invalid repository folder: ${name}`);
+    if (!NAME.test(name) || name === "." || name === "..")
+      throw new Error(`Invalid repository folder: ${name}`);
     return path.join(path.resolve(this.root), name);
   }
 
@@ -50,13 +58,18 @@ export class LocalGit {
 
   async list() {
     await fs.mkdir(path.resolve(this.root), { recursive: true });
-    const entries = await fs.readdir(path.resolve(this.root), { withFileTypes: true });
+    const entries = await fs.readdir(path.resolve(this.root), {
+      withFileTypes: true,
+    });
     const out = [];
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
       try {
         await fs.access(path.join(this.root, entry.name, ".git"));
-        out.push({ name: entry.name, path: path.join(path.resolve(this.root), entry.name) });
+        out.push({
+          name: entry.name,
+          path: path.join(path.resolve(this.root), entry.name),
+        });
       } catch {
         // not a repository
       }
@@ -64,8 +77,13 @@ export class LocalGit {
     return out;
   }
 
-  async clone(owner: string, repo: string, options: { folder?: string; branch?: string } = {}) {
-    if (!NAME.test(owner) || !NAME.test(repo)) throw new Error("Invalid owner or repository name");
+  async clone(
+    owner: string,
+    repo: string,
+    options: { folder?: string; branch?: string } = {},
+  ) {
+    if (!NAME.test(owner) || !NAME.test(repo))
+      throw new Error("Invalid owner or repository name");
     const folder = options.folder ?? repo;
     const dir = this.dir(folder);
     await fs.mkdir(path.resolve(this.root), { recursive: true });
@@ -85,7 +103,11 @@ export class LocalGit {
     const dir = await this.existing(name);
     const out = await this.git(["status", "--porcelain=v1", "--branch"], dir);
     const [branchLine, ...changes] = out.split(/\r?\n/);
-    return { folder: name, branch: branchLine?.replace(/^## /, "") ?? "", changes: changes.filter(Boolean) };
+    return {
+      folder: name,
+      branch: branchLine?.replace(/^## /, "") ?? "",
+      changes: changes.filter(Boolean),
+    };
   }
 
   async createBranch(name: string, branch: string) {
@@ -99,7 +121,8 @@ export class LocalGit {
     if (paths?.length) {
       for (const file of paths) {
         const resolved = path.resolve(dir, file);
-        if (!resolved.startsWith(dir + path.sep)) throw new Error(`Path is outside the repository: ${file}`);
+        if (!resolved.startsWith(dir + path.sep))
+          throw new Error(`Path is outside the repository: ${file}`);
       }
       await this.git(["add", "--", ...paths], dir);
     } else {
@@ -112,8 +135,16 @@ export class LocalGit {
 
   async push(name: string, branch?: string) {
     const dir = await this.existing(name);
-    const current = branch ?? (await this.git(["rev-parse", "--abbrev-ref", "HEAD"], dir));
+    const current =
+      branch ?? (await this.git(["rev-parse", "--abbrev-ref", "HEAD"], dir));
     if (current.startsWith("-")) throw new Error("Invalid branch name");
-    return { folder: name, branch: current, output: await this.git(["push", "--set-upstream", "origin", current], dir) };
+    return {
+      folder: name,
+      branch: current,
+      output: await this.git(
+        ["push", "--set-upstream", "origin", current],
+        dir,
+      ),
+    };
   }
 }

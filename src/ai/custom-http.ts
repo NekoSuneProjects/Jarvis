@@ -1,5 +1,11 @@
 import { settingsFor, type AiSettings } from "./settings.js";
-import type { AiProvider, AiProviderInfo, ChatMessage, ChatRequest, ChatResponse } from "./types.js";
+import type {
+  AiProvider,
+  AiProviderInfo,
+  ChatMessage,
+  ChatRequest,
+  ChatResponse,
+} from "./types.js";
 import { requestError, withSystemPrompt } from "./wire.js";
 
 const DEFAULT_TEMPLATE = '{"model":"{{model}}","prompt":"{{conversation}}"}';
@@ -11,7 +17,7 @@ const COMMON_PATHS = [
   "reply",
   "message.content",
   "choices.0.message.content",
-  "choices.0.text"
+  "choices.0.text",
 ];
 
 function lookup(value: unknown, path: string): unknown {
@@ -38,13 +44,16 @@ export class CustomHttpProvider implements AiProvider {
       kind: settings.provider,
       label: settings.label,
       baseUrl: settings.baseUrl,
-      model: settings.model
+      model: settings.model,
     };
   }
 
   private headers() {
-    const headers: Record<string, string> = { "content-type": "application/json" };
-    if (this.settings.apiKey) headers.authorization = `Bearer ${this.settings.apiKey}`;
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+    };
+    if (this.settings.apiKey)
+      headers.authorization = `Bearer ${this.settings.apiKey}`;
     return { ...headers, ...this.settings.headers };
   }
 
@@ -52,12 +61,15 @@ export class CustomHttpProvider implements AiProvider {
   body(request: ChatRequest): unknown {
     const model = request.model ?? this.settings.model;
     const options = settingsFor(this.settings, model);
-    const messages = withSystemPrompt(request.messages, options.systemPrompt).filter(
-      (message: ChatMessage) => message.role !== "tool"
-    );
+    const messages = withSystemPrompt(
+      request.messages,
+      options.systemPrompt,
+    ).filter((message: ChatMessage) => message.role !== "tool");
     const values: Record<string, string> = {
       model,
-      prompt: [...messages].reverse().find((message) => message.role === "user")?.content ?? "",
+      prompt:
+        [...messages].reverse().find((message) => message.role === "user")
+          ?.content ?? "",
       system: messages
         .filter((message) => message.role === "system")
         .map((message) => message.content)
@@ -65,25 +77,35 @@ export class CustomHttpProvider implements AiProvider {
       conversation: messages
         .map((message) => `${message.role}: ${message.content}`)
         .join("\n\n"),
-      temperature: String(request.temperature ?? options.temperature ?? 0.7)
+      temperature: String(request.temperature ?? options.temperature ?? 0.7),
     };
 
     const fill = (node: unknown): unknown => {
       if (typeof node === "string") {
         if (node === "{{messages}}") {
-          return messages.map((message) => ({ role: message.role, content: message.content }));
+          return messages.map((message) => ({
+            role: message.role,
+            content: message.content,
+          }));
         }
         if (node === "{{temperature}}") return Number(values.temperature);
-        return node.replace(/\{\{(\w+)\}\}/g, (match, key: string) => values[key] ?? match);
+        return node.replace(
+          /\{\{(\w+)\}\}/g,
+          (match, key: string) => values[key] ?? match,
+        );
       }
       if (Array.isArray(node)) return node.map(fill);
       if (node && typeof node === "object") {
-        return Object.fromEntries(Object.entries(node).map(([key, value]) => [key, fill(value)]));
+        return Object.fromEntries(
+          Object.entries(node).map(([key, value]) => [key, fill(value)]),
+        );
       }
       return node;
     };
 
-    return fill(JSON.parse(this.settings.custom.requestTemplate || DEFAULT_TEMPLATE));
+    return fill(
+      JSON.parse(this.settings.custom.requestTemplate || DEFAULT_TEMPLATE),
+    );
   }
 
   async chat(request: ChatRequest): Promise<ChatResponse> {
@@ -91,7 +113,7 @@ export class CustomHttpProvider implements AiProvider {
       method: "POST",
       headers: this.headers(),
       signal: AbortSignal.timeout(this.settings.timeoutMs),
-      body: JSON.stringify(this.body(request))
+      body: JSON.stringify(this.body(request)),
     });
     if (!response.ok) throw await requestError(response, "Custom AI request");
 
@@ -103,15 +125,19 @@ export class CustomHttpProvider implements AiProvider {
       // A plain-text reply is used as is.
     }
 
-    const paths = this.settings.custom.responsePath ? [this.settings.custom.responsePath] : COMMON_PATHS;
+    const paths = this.settings.custom.responsePath
+      ? [this.settings.custom.responsePath]
+      : COMMON_PATHS;
     const found =
       typeof data === "string"
         ? data
-        : paths.map((path) => lookup(data, path)).find((value) => typeof value === "string");
+        : paths
+            .map((path) => lookup(data, path))
+            .find((value) => typeof value === "string");
     const content = typeof found === "string" ? found.trim() : "";
     if (!content) {
       throw new Error(
-        `Custom AI response had no text at ${paths.join(", ")}. Set AI_CUSTOM_RESPONSE_PATH.`
+        `Custom AI response had no text at ${paths.join(", ")}. Set AI_CUSTOM_RESPONSE_PATH.`,
       );
     }
 
@@ -119,7 +145,7 @@ export class CustomHttpProvider implements AiProvider {
       content,
       model: request.model ?? this.settings.model,
       provider: this.id,
-      toolCalls: []
+      toolCalls: [],
     };
   }
 
@@ -128,12 +154,17 @@ export class CustomHttpProvider implements AiProvider {
       const response = await fetch(this.settings.baseUrl, {
         method: "HEAD",
         headers: this.headers(),
-        signal: AbortSignal.timeout(5000)
+        signal: AbortSignal.timeout(5000),
       });
       // Any answer short of a server error means the endpoint is reachable.
-      return response.status < 500 ? { ok: true } : { ok: false, detail: `HTTP ${response.status}` };
+      return response.status < 500
+        ? { ok: true }
+        : { ok: false, detail: `HTTP ${response.status}` };
     } catch (error) {
-      return { ok: false, detail: error instanceof Error ? error.message : "Unknown error" };
+      return {
+        ok: false,
+        detail: error instanceof Error ? error.message : "Unknown error",
+      };
     }
   }
 }

@@ -1,4 +1,9 @@
-import type { AiProvider, ChatRequest, ChatResponse, VisionImage } from "./types.js";
+import type {
+  AiProvider,
+  ChatRequest,
+  ChatResponse,
+  VisionImage,
+} from "./types.js";
 
 const describe = (provider: AiProvider, error: unknown) =>
   `${provider.info?.label ?? provider.id}: ${error instanceof Error ? error.message : String(error)}`;
@@ -8,7 +13,8 @@ export class FallbackProvider implements AiProvider {
   public readonly id: string;
 
   constructor(private readonly chain: AiProvider[]) {
-    if (chain.length === 0) throw new Error("A fallback chain needs at least one provider");
+    if (chain.length === 0)
+      throw new Error("A fallback chain needs at least one provider");
     this.id = chain[0].id;
   }
 
@@ -22,7 +28,7 @@ export class FallbackProvider implements AiProvider {
 
   private async attempt<T>(
     run: (provider: AiProvider) => Promise<T> | undefined,
-    canRetry: () => boolean = () => true
+    canRetry: () => boolean = () => true,
   ): Promise<{ value: T; failures: string[] }> {
     const failures: string[] = [];
     for (const provider of this.chain) {
@@ -45,7 +51,9 @@ export class FallbackProvider implements AiProvider {
   }
 
   async chat(request: ChatRequest) {
-    return this.tagged(await this.attempt((provider) => provider.chat(request)));
+    return this.tagged(
+      await this.attempt((provider) => provider.chat(request)),
+    );
   }
 
   /** Falls back only until text has been streamed, so a reply is never mixed from two models. */
@@ -64,16 +72,19 @@ export class FallbackProvider implements AiProvider {
                 if (response.content) forward(response.content);
                 return response;
               }),
-        () => !started
-      )
+        () => !started,
+      ),
     );
   }
 
   async health() {
-    const results = await Promise.all(this.chain.map((provider) => provider.health()));
+    const results = await Promise.all(
+      this.chain.map((provider) => provider.health()),
+    );
     const detail = results
-      .map((result, index) =>
-        `${this.chain[index].info?.label ?? this.chain[index].id}: ${result.ok ? "ok" : result.detail ?? "down"}`
+      .map(
+        (result, index) =>
+          `${this.chain[index].info?.label ?? this.chain[index].id}: ${result.ok ? "ok" : (result.detail ?? "down")}`,
       )
       .join("; ");
     return { ok: results.some((result) => result.ok), detail };
@@ -84,10 +95,16 @@ export class FallbackProvider implements AiProvider {
   }
 
   async embeddings(input: string | string[], model?: string) {
-    return (await this.attempt((provider) => provider.embeddings?.(input, model))).value;
+    return (
+      await this.attempt((provider) => provider.embeddings?.(input, model))
+    ).value;
   }
 
   async vision(prompt: string, images: VisionImage[], model?: string) {
-    return this.tagged(await this.attempt((provider) => provider.vision?.(prompt, images, model)));
+    return this.tagged(
+      await this.attempt((provider) =>
+        provider.vision?.(prompt, images, model),
+      ),
+    );
   }
 }

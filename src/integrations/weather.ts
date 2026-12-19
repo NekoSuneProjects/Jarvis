@@ -7,7 +7,11 @@ export interface WeatherUnits {
   precipitation: "mm" | "inch";
 }
 
-export const DEFAULT_UNITS: WeatherUnits = { temperature: "celsius", wind: "kmh", precipitation: "mm" };
+export const DEFAULT_UNITS: WeatherUnits = {
+  temperature: "celsius",
+  wind: "kmh",
+  precipitation: "mm",
+};
 
 export interface WeatherNow {
   latitude: number;
@@ -66,20 +70,22 @@ const CODES: Record<number, string> = {
   86: "heavy snow showers",
   95: "thunderstorm",
   96: "thunderstorm with hail",
-  99: "thunderstorm with heavy hail"
+  99: "thunderstorm with heavy hail",
 };
 
 export const describeCode = (code: number | null | undefined) =>
-  code === null || code === undefined ? null : CODES[code] ?? `code ${code}`;
+  code === null || code === undefined ? null : (CODES[code] ?? `code ${code}`);
 
 const DIRECTIONS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 export const compass = (degrees: number | null | undefined) =>
-  degrees === null || degrees === undefined ? null : DIRECTIONS[Math.round((((degrees % 360) + 360) % 360) / 45) % 8];
+  degrees === null || degrees === undefined
+    ? null
+    : DIRECTIONS[Math.round((((degrees % 360) + 360) % 360) / 45) % 8];
 
 const unitSymbols = (units: WeatherUnits) => ({
   temperature: units.temperature === "fahrenheit" ? "°F" : "°C",
   wind: { kmh: "km/h", mph: "mph", ms: "m/s", kn: "kn" }[units.wind],
-  precipitation: units.precipitation === "inch" ? "in" : "mm"
+  precipitation: units.precipitation === "inch" ? "in" : "mm",
 });
 
 export class WeatherIntegration {
@@ -95,20 +101,26 @@ export class WeatherIntegration {
   }
 
   private async get(url: URL): Promise<any> {
-    const response = await fetchWithRetry(url, { signal: AbortSignal.timeout(15000) });
+    const response = await fetchWithRetry(url, {
+      signal: AbortSignal.timeout(15000),
+    });
     if (!response.ok) throw new Error(`Weather HTTP ${response.status}`);
     return response.json();
   }
 
   /** Falls back to the last reading for the place (marked stale) when Open-Meteo is unreachable. */
-  async current(latitude: number, longitude: number, units: WeatherUnits = DEFAULT_UNITS): Promise<WeatherNow> {
+  async current(
+    latitude: number,
+    longitude: number,
+    units: WeatherUnits = DEFAULT_UNITS,
+  ): Promise<WeatherNow> {
     return offlineCache.wrap(
       `weather:${latitude.toFixed(2)},${longitude.toFixed(2)}:${units.temperature}:${units.wind}:${units.precipitation}`,
       async () => {
         const url = this.url(latitude, longitude, units);
         url.searchParams.set(
           "current",
-          "temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m,is_day"
+          "temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m,is_day",
         );
         const body = await this.get(url);
         const current = body.current ?? {};
@@ -126,9 +138,9 @@ export class WeatherIntegration {
           windDirection: compass(current.wind_direction_10m),
           isDay: current.is_day === undefined ? null : Boolean(current.is_day),
           timezone: body.timezone ?? "UTC",
-          units
+          units,
         };
-      }
+      },
     );
   }
 
@@ -136,7 +148,7 @@ export class WeatherIntegration {
   async forecast(
     latitude: number,
     longitude: number,
-    options: { hours?: number; days?: number; units?: WeatherUnits } = {}
+    options: { hours?: number; days?: number; units?: WeatherUnits } = {},
   ) {
     const units = options.units ?? DEFAULT_UNITS;
     const hours = Math.min(Math.max(options.hours ?? 24, 0), 168);
@@ -145,41 +157,51 @@ export class WeatherIntegration {
       `forecast:${latitude.toFixed(2)},${longitude.toFixed(2)}:${hours}:${days}:${units.temperature}:${units.wind}:${units.precipitation}`,
       async () => {
         const url = this.url(latitude, longitude, units);
-        url.searchParams.set("forecast_days", String(Math.max(days, Math.ceil((hours + 1) / 24) + 1)));
+        url.searchParams.set(
+          "forecast_days",
+          String(Math.max(days, Math.ceil((hours + 1) / 24) + 1)),
+        );
         url.searchParams.set(
           "daily",
-          "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant,sunrise,sunset,uv_index_max"
+          "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant,sunrise,sunset,uv_index_max",
         );
         if (hours > 0) {
           url.searchParams.set(
             "hourly",
-            "temperature_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m"
+            "temperature_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m",
           );
         }
         const body = await this.get(url);
         const hourly = body.hourly ?? { time: [] };
         const daily = body.daily ?? { time: [] };
-        const nowKey = (body.current_weather?.time as string | undefined) ?? hourNow(body.utc_offset_seconds ?? 0);
-        const firstHour = Math.max(0, (hourly.time as string[]).findIndex((time) => time >= nowKey));
+        const nowKey =
+          (body.current_weather?.time as string | undefined) ??
+          hourNow(body.utc_offset_seconds ?? 0);
+        const firstHour = Math.max(
+          0,
+          (hourly.time as string[]).findIndex((time) => time >= nowKey),
+        );
         return {
           latitude: body.latitude,
           longitude: body.longitude,
           timezone: body.timezone ?? "UTC",
           units: unitSymbols(units),
-          hourly: (hourly.time as string[]).slice(firstHour, firstHour + hours).map((time, offset) => {
-            const i = firstHour + offset;
-            return {
-              time,
-              temperature: hourly.temperature_2m?.[i] ?? null,
-              feelsLike: hourly.apparent_temperature?.[i] ?? null,
-              rainChance: hourly.precipitation_probability?.[i] ?? null,
-              precipitation: hourly.precipitation?.[i] ?? null,
-              conditions: describeCode(hourly.weather_code?.[i]),
-              windSpeed: hourly.wind_speed_10m?.[i] ?? null,
-              windGusts: hourly.wind_gusts_10m?.[i] ?? null,
-              windDirection: compass(hourly.wind_direction_10m?.[i])
-            };
-          }),
+          hourly: (hourly.time as string[])
+            .slice(firstHour, firstHour + hours)
+            .map((time, offset) => {
+              const i = firstHour + offset;
+              return {
+                time,
+                temperature: hourly.temperature_2m?.[i] ?? null,
+                feelsLike: hourly.apparent_temperature?.[i] ?? null,
+                rainChance: hourly.precipitation_probability?.[i] ?? null,
+                precipitation: hourly.precipitation?.[i] ?? null,
+                conditions: describeCode(hourly.weather_code?.[i]),
+                windSpeed: hourly.wind_speed_10m?.[i] ?? null,
+                windGusts: hourly.wind_gusts_10m?.[i] ?? null,
+                windDirection: compass(hourly.wind_direction_10m?.[i]),
+              };
+            }),
           daily: (daily.time as string[]).slice(0, days).map((date, i) => ({
             date,
             conditions: describeCode(daily.weather_code?.[i]),
@@ -192,10 +214,10 @@ export class WeatherIntegration {
             windDirection: compass(daily.wind_direction_10m_dominant?.[i]),
             sunrise: daily.sunrise?.[i] ?? null,
             sunset: daily.sunset?.[i] ?? null,
-            uvIndexMax: daily.uv_index_max?.[i] ?? null
-          }))
+            uvIndexMax: daily.uv_index_max?.[i] ?? null,
+          })),
         };
-      }
+      },
     );
   }
 
@@ -203,33 +225,53 @@ export class WeatherIntegration {
    * Active weather alerts. Open-Meteo has none, so this asks Environment Canada
    * and the US National Weather Service; elsewhere the list is empty.
    */
-  async alerts(latitude: number, longitude: number): Promise<{ alerts: WeatherAlert[]; coverage: string; errors: string[] }> {
+  async alerts(
+    latitude: number,
+    longitude: number,
+  ): Promise<{ alerts: WeatherAlert[]; coverage: string; errors: string[] }> {
     const errors: string[] = [];
     const [canada, usa] = await Promise.all([
       this.canadaAlerts(latitude, longitude).catch((error) => {
-        errors.push(`Environment Canada: ${error instanceof Error ? error.message : error}`);
+        errors.push(
+          `Environment Canada: ${error instanceof Error ? error.message : error}`,
+        );
         return [];
       }),
       this.usAlerts(latitude, longitude).catch((error) => {
         // Points outside the US are refused; that is not worth reporting.
-        if (!String(error).includes("HTTP 4")) errors.push(`NWS: ${error instanceof Error ? error.message : error}`);
+        if (!String(error).includes("HTTP 4"))
+          errors.push(`NWS: ${error instanceof Error ? error.message : error}`);
         return [];
-      })
+      }),
     ]);
-    return { alerts: [...canada, ...usa], coverage: "Canada (Environment Canada) and the United States (NWS)", errors };
+    return {
+      alerts: [...canada, ...usa],
+      coverage: "Canada (Environment Canada) and the United States (NWS)",
+      errors,
+    };
   }
 
-  private async canadaAlerts(latitude: number, longitude: number): Promise<WeatherAlert[]> {
+  private async canadaAlerts(
+    latitude: number,
+    longitude: number,
+  ): Promise<WeatherAlert[]> {
     if (latitude < 41 || longitude > -52 || longitude < -142) return [];
     const d = 0.02;
-    const url = new URL("https://api.weather.gc.ca/collections/weather-alerts/items");
+    const url = new URL(
+      "https://api.weather.gc.ca/collections/weather-alerts/items",
+    );
     url.searchParams.set("f", "json");
     url.searchParams.set("skipGeometry", "true");
     url.searchParams.set("limit", "50");
-    url.searchParams.set("bbox", [longitude - d, latitude - d, longitude + d, latitude + d].join(","));
+    url.searchParams.set(
+      "bbox",
+      [longitude - d, latitude - d, longitude + d, latitude + d].join(","),
+    );
     const response = await fetch(url, { signal: AbortSignal.timeout(15000) });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const body = (await response.json()) as { features?: Array<{ properties: any }> };
+    const body = (await response.json()) as {
+      features?: Array<{ properties: any }>;
+    };
     const seen = new Set<string>();
     const out: WeatherAlert[] = [];
     for (const { properties: p } of body.features ?? []) {
@@ -245,21 +287,29 @@ export class WeatherIntegration {
         starts: p.validity_datetime ?? p.publication_datetime ?? null,
         ends: p.event_end_datetime ?? p.expiration_datetime ?? null,
         description: p.alert_text_en ?? null,
-        url: "https://weather.gc.ca/warnings/index_e.html"
+        url: "https://weather.gc.ca/warnings/index_e.html",
       });
     }
     return out;
   }
 
-  private async usAlerts(latitude: number, longitude: number): Promise<WeatherAlert[]> {
+  private async usAlerts(
+    latitude: number,
+    longitude: number,
+  ): Promise<WeatherAlert[]> {
     if (latitude < 15 || longitude > -60) return [];
     const url = `https://api.weather.gov/alerts/active?point=${latitude.toFixed(4)},${longitude.toFixed(4)}`;
     const response = await fetch(url, {
-      headers: { "user-agent": "NekoSuneJarvis/0.1", accept: "application/geo+json" },
-      signal: AbortSignal.timeout(15000)
+      headers: {
+        "user-agent": "NekoSuneJarvis/0.1",
+        accept: "application/geo+json",
+      },
+      signal: AbortSignal.timeout(15000),
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const body = (await response.json()) as { features?: Array<{ properties: any }> };
+    const body = (await response.json()) as {
+      features?: Array<{ properties: any }>;
+    };
     return (body.features ?? []).map(({ properties: p }) => ({
       source: "US National Weather Service",
       title: p.headline ?? p.event ?? "Weather alert",
@@ -267,11 +317,11 @@ export class WeatherIntegration {
       area: p.areaDesc ?? null,
       starts: p.onset ?? p.effective ?? null,
       ends: p.ends ?? p.expires ?? null,
-      description: [p.description, p.instruction].filter(Boolean).join("\n\n") || null,
-      url: p["@id"] ?? null
+      description:
+        [p.description, p.instruction].filter(Boolean).join("\n\n") || null,
+      url: p["@id"] ?? null,
     }));
   }
-
 }
 
 /** The current hour as Open-Meteo writes local times ("2026-12-19T14:00"). */

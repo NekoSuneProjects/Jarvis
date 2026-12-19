@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { runProcess } from "../utils/process.js";
-import { audioSessions, getVolume, setAppAudio, setVolume } from "../windows/audio.js";
+import {
+  audioSessions,
+  getVolume,
+  setAppAudio,
+  setVolume,
+} from "../windows/audio.js";
 import { powershell, powershellJson } from "../windows/powershell.js";
 import { defineTool, type JarvisPlugin } from "./plugin-registry.js";
 
@@ -11,7 +16,11 @@ const TASK_FOLDER = "\\Jarvis\\";
 const quotePs = (value: string) => `'${value.replace(/'/g, "''")}'`;
 
 /** The command Windows runs at sign-in: a hidden PowerShell that starts the Core in its own folder. */
-export function startupCommand(cwd: string, execPath: string, args: string[]): string {
+export function startupCommand(
+  cwd: string,
+  execPath: string,
+  args: string[],
+): string {
   const run = [execPath, ...args].map(quotePs).join(" ");
   return `powershell.exe -NoProfile -WindowStyle Hidden -Command "Set-Location -LiteralPath ${quotePs(cwd)}; & ${run}"`;
 }
@@ -24,13 +33,18 @@ export function parseNetworks(text: string) {
     .slice(1)
     .map((block) => {
       const [ssid = ""] = block.split(/\r?\n/);
-      const signals = [...block.matchAll(/Signal\s*:\s*(\d+)%/g)].map((match) => Number(match[1]));
+      const signals = [...block.matchAll(/Signal\s*:\s*(\d+)%/g)].map((match) =>
+        Number(match[1]),
+      );
       return {
         ssid: ssid.trim() || "(hidden network)",
-        authentication: block.match(/Authentication\s*:\s*(.+)/)?.[1]?.trim() ?? null,
+        authentication:
+          block.match(/Authentication\s*:\s*(.+)/)?.[1]?.trim() ?? null,
         signal: signals.length ? Math.max(...signals) : null,
-        channel: block.match(/Channel\s*:\s*(\d+)/)?.[1] ? Number(block.match(/Channel\s*:\s*(\d+)/)![1]) : null,
-        accessPoints: signals.length
+        channel: block.match(/Channel\s*:\s*(\d+)/)?.[1]
+          ? Number(block.match(/Channel\s*:\s*(\d+)/)![1])
+          : null,
+        accessPoints: signals.length,
       };
     })
     .sort((a, b) => (b.signal ?? 0) - (a.signal ?? 0));
@@ -46,15 +60,21 @@ export function parseKeyValues(text: string): Record<string, string> {
 }
 
 async function netsh(args: string[]) {
-  const result = await runProcess("netsh", ["wlan", ...args], { timeoutMs: 20000 });
-  if (result.code !== 0) throw new Error((result.stdout + result.stderr).trim() || "netsh failed");
+  const result = await runProcess("netsh", ["wlan", ...args], {
+    timeoutMs: 20000,
+  });
+  if (result.code !== 0)
+    throw new Error((result.stdout + result.stderr).trim() || "netsh failed");
   return result.stdout;
 }
 
 // Windows radios (Bluetooth / Wi-Fi) through the WinRT Radio API.
-const RADIO_SCRIPT = String.raw`
+const RADIO_SCRIPT =
+  String.raw`
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
-$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation` + "`" + String.raw`1' })[0]
+$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation` +
+  "`" +
+  String.raw`1' })[0]
 function Await($operation, [Type]$type) { $task = $asTask.MakeGenericMethod($type).Invoke($null, @($operation)); $task.Wait(-1) | Out-Null; $task.Result }
 [Windows.Devices.Radios.Radio, Windows.System.Devices, ContentType = WindowsRuntime] | Out-Null
 [Windows.Devices.Radios.RadioAccessStatus, Windows.System.Devices, ContentType = WindowsRuntime] | Out-Null
@@ -73,7 +93,12 @@ foreach ($radio in $matching) {
 `;
 
 async function radio(kind: "Bluetooth" | "WiFi", on?: boolean) {
-  const out = await powershell(RADIO_SCRIPT, { env: { JARVIS_RADIO: kind, JARVIS_RADIO_STATE: on === undefined ? "" : on ? "On" : "Off" } });
+  const out = await powershell(RADIO_SCRIPT, {
+    env: {
+      JARVIS_RADIO: kind,
+      JARVIS_RADIO_STATE: on === undefined ? "" : on ? "On" : "Off",
+    },
+  });
   const parsed = out ? JSON.parse(out) : [];
   return Array.isArray(parsed) ? parsed : [parsed];
 }
@@ -110,7 +135,8 @@ export function createWindowsPlugin(): JarvisPlugin {
     id: "windows-system",
     name: "Windows",
     version: "0.1.0",
-    description: "Windows volume and per-app audio, services, Task Scheduler, Wi-Fi, Bluetooth, window layout and start at sign-in.",
+    description:
+      "Windows volume and per-app audio, services, Task Scheduler, Wi-Fi, Bluetooth, window layout and start at sign-in.",
     configured: () => onWindows,
     tools: [
       // Audio
@@ -120,37 +146,56 @@ export function createWindowsPlugin(): JarvisPlugin {
         capability: "system.audio",
         input: z.object({
           volume: z.number().min(0).max(100).optional(),
-          change: z.number().min(-100).max(100).optional().describe("Raise or lower by this much"),
-          muted: z.boolean().optional()
+          change: z
+            .number()
+            .min(-100)
+            .max(100)
+            .optional()
+            .describe("Raise or lower by this much"),
+          muted: z.boolean().optional(),
         }),
         async execute(value) {
-          if (value.volume === undefined && value.change === undefined && value.muted === undefined) return getVolume();
-          const volume = value.change !== undefined ? (await getVolume()).volume + value.change : value.volume;
+          if (
+            value.volume === undefined &&
+            value.change === undefined &&
+            value.muted === undefined
+          )
+            return getVolume();
+          const volume =
+            value.change !== undefined
+              ? (await getVolume()).volume + value.change
+              : value.volume;
           return setVolume({ volume, muted: value.muted });
-        }
+        },
       }),
       defineTool({
         name: "windows.audio.apps",
-        description: "List apps playing or able to play sound, with their own volume and mute (Windows volume mixer).",
+        description:
+          "List apps playing or able to play sound, with their own volume and mute (Windows volume mixer).",
         capability: "system.read",
         input: z.object({}),
         async execute() {
           return audioSessions();
-        }
+        },
       }),
       defineTool({
         name: "windows.audio.app",
-        description: "Set one app's volume or mute in the Windows volume mixer, such as Spotify or Discord.",
+        description:
+          "Set one app's volume or mute in the Windows volume mixer, such as Spotify or Discord.",
         capability: "system.audio",
         input: z.object({
-          app: z.string().min(1).describe("Process name such as spotify, or a pid"),
+          app: z
+            .string()
+            .min(1)
+            .describe("Process name such as spotify, or a pid"),
           volume: z.number().min(0).max(100).optional(),
-          muted: z.boolean().optional()
+          muted: z.boolean().optional(),
         }),
         async execute(value) {
-          if (value.volume === undefined && value.muted === undefined) throw new Error("Give a volume or muted");
+          if (value.volume === undefined && value.muted === undefined)
+            throw new Error("Give a volume or muted");
           return setAppAudio(value.app, value);
-        }
+        },
       }),
 
       // Services
@@ -161,40 +206,67 @@ export function createWindowsPlugin(): JarvisPlugin {
         input: z.object({
           query: z.string().optional(),
           status: z.enum(["running", "stopped", "all"]).default("all"),
-          limit: z.number().int().min(1).max(500).default(100)
+          limit: z.number().int().min(1).max(500).default(100),
         }),
         async execute(value) {
-          const rows = await powershellJson<{ name: string; displayName: string; status: string; startType: string }>(
-            "Get-Service | Select-Object @{n='name';e={$_.Name}}, @{n='displayName';e={$_.DisplayName}}, @{n='status';e={$_.Status.ToString()}}, @{n='startType';e={$_.StartType.ToString()}}"
+          const rows = await powershellJson<{
+            name: string;
+            displayName: string;
+            status: string;
+            startType: string;
+          }>(
+            "Get-Service | Select-Object @{n='name';e={$_.Name}}, @{n='displayName';e={$_.DisplayName}}, @{n='status';e={$_.Status.ToString()}}, @{n='startType';e={$_.StartType.ToString()}}",
           );
           const query = value.query?.toLowerCase();
           return rows
-            .filter((row) => !query || row.name.toLowerCase().includes(query) || row.displayName.toLowerCase().includes(query))
-            .filter((row) => value.status === "all" || row.status.toLowerCase() === value.status)
+            .filter(
+              (row) =>
+                !query ||
+                row.name.toLowerCase().includes(query) ||
+                row.displayName.toLowerCase().includes(query),
+            )
+            .filter(
+              (row) =>
+                value.status === "all" ||
+                row.status.toLowerCase() === value.status,
+            )
             .slice(0, value.limit);
-        }
+        },
       }),
       defineTool({
         name: "windows.service.control",
-        description: "Start, stop or restart a Windows service. Usually needs Jarvis to run as administrator.",
+        description:
+          "Start, stop or restart a Windows service. Usually needs Jarvis to run as administrator.",
         capability: "system.services",
-        input: z.object({ name: z.string().min(1), action: z.enum(["start", "stop", "restart"]) }),
+        input: z.object({
+          name: z.string().min(1),
+          action: z.enum(["start", "stop", "restart"]),
+        }),
         async execute(value) {
-          const verb = { start: "Start-Service", stop: "Stop-Service", restart: "Restart-Service" }[value.action];
+          const verb = {
+            start: "Start-Service",
+            stop: "Stop-Service",
+            restart: "Restart-Service",
+          }[value.action];
           const [row] = await powershellJson<{ name: string; status: string }>(
             `${verb} -Name $env:JARVIS_SERVICE; Get-Service -Name $env:JARVIS_SERVICE | Select-Object @{n='name';e={$_.Name}}, @{n='status';e={$_.Status.ToString()}}`,
-            { env: { JARVIS_SERVICE: value.name }, timeoutMs: 60000 }
+            { env: { JARVIS_SERVICE: value.name }, timeoutMs: 60000 },
           );
           return row;
-        }
+        },
       }),
 
       // Task Scheduler
       defineTool({
         name: "windows.tasks",
-        description: "List Windows Task Scheduler tasks with their state and last/next run. System tasks are hidden unless asked.",
+        description:
+          "List Windows Task Scheduler tasks with their state and last/next run. System tasks are hidden unless asked.",
         capability: "system.read",
-        input: z.object({ query: z.string().optional(), includeSystem: z.boolean().default(false), limit: z.number().int().min(1).max(200).default(50) }),
+        input: z.object({
+          query: z.string().optional(),
+          includeSystem: z.boolean().default(false),
+          limit: z.number().int().min(1).max(200).default(50),
+        }),
         async execute(value) {
           return powershellJson(
             String.raw`
@@ -204,44 +276,100 @@ export function createWindowsPlugin(): JarvisPlugin {
               $info = $task | Get-ScheduledTaskInfo -ErrorAction SilentlyContinue
               [pscustomobject]@{ name = $task.TaskName; path = $task.TaskPath; state = $task.State.ToString(); lastRun = if ($info -and $info.LastRunTime.Year -gt 2000) { $info.LastRunTime.ToString('o') } else { $null }; nextRun = if ($info -and $info.NextRunTime) { $info.NextRunTime.ToString('o') } else { $null }; lastResult = if ($info) { $info.LastTaskResult } else { $null }; description = $task.Description }
             }`,
-            { env: { JARVIS_SYSTEM: value.includeSystem ? "1" : "0", JARVIS_QUERY: value.query ?? "", JARVIS_LIMIT: String(value.limit) }, timeoutMs: 60000 }
+            {
+              env: {
+                JARVIS_SYSTEM: value.includeSystem ? "1" : "0",
+                JARVIS_QUERY: value.query ?? "",
+                JARVIS_LIMIT: String(value.limit),
+              },
+              timeoutMs: 60000,
+            },
           );
-        }
+        },
       }),
       defineTool({
         name: "windows.task.control",
         description: "Run, stop, enable or disable a Windows scheduled task.",
         capability: "system.tasks",
-        input: z.object({ name: z.string().min(1), path: z.string().optional().describe("Task folder such as \\Jarvis\\"), action: z.enum(["run", "stop", "enable", "disable"]) }),
+        input: z.object({
+          name: z.string().min(1),
+          path: z
+            .string()
+            .optional()
+            .describe("Task folder such as \\Jarvis\\"),
+          action: z.enum(["run", "stop", "enable", "disable"]),
+        }),
         async execute(value) {
-          const verb = { run: "Start-ScheduledTask", stop: "Stop-ScheduledTask", enable: "Enable-ScheduledTask", disable: "Disable-ScheduledTask" }[value.action];
+          const verb = {
+            run: "Start-ScheduledTask",
+            stop: "Stop-ScheduledTask",
+            enable: "Enable-ScheduledTask",
+            disable: "Disable-ScheduledTask",
+          }[value.action];
           await powershell(
             `$task = Get-ScheduledTask -TaskName $env:JARVIS_TASK ${value.path ? "-TaskPath $env:JARVIS_TASK_PATH" : ""} | Select-Object -First 1; if (-not $task) { throw "No scheduled task named $env:JARVIS_TASK" }; $task | ${verb} | Out-Null`,
-            { env: { JARVIS_TASK: value.name, JARVIS_TASK_PATH: value.path ?? "" } }
+            {
+              env: {
+                JARVIS_TASK: value.name,
+                JARVIS_TASK_PATH: value.path ?? "",
+              },
+            },
           );
           return { ok: true, task: value.name, action: value.action };
-        }
+        },
       }),
       defineTool({
         name: "windows.task.create",
-        description: "Create a scheduled task (in the \\Jarvis\\ folder) that runs a program once, daily, weekly or at sign-in.",
+        description:
+          "Create a scheduled task (in the \\Jarvis\\ folder) that runs a program once, daily, weekly or at sign-in.",
         capability: "system.tasks",
         input: z.object({
-          name: z.string().min(1).regex(/^[^\\/:*?"<>|]+$/, "Task names cannot contain \\ / : * ? \" < > |"),
-          program: z.string().min(1).describe("Program to run, such as notepad.exe or a full path"),
+          name: z
+            .string()
+            .min(1)
+            .regex(
+              /^[^\\/:*?"<>|]+$/,
+              'Task names cannot contain \\ / : * ? " < > |',
+            ),
+          program: z
+            .string()
+            .min(1)
+            .describe("Program to run, such as notepad.exe or a full path"),
           arguments: z.string().optional(),
           schedule: z.enum(["once", "daily", "weekly", "logon"]),
-          at: z.string().optional().describe("Time such as 07:30, or a date and time for once, such as 2026-12-24T09:00"),
-          days: z.array(z.enum(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"])).optional()
+          at: z
+            .string()
+            .optional()
+            .describe(
+              "Time such as 07:30, or a date and time for once, such as 2026-12-24T09:00",
+            ),
+          days: z
+            .array(
+              z.enum([
+                "Monday",
+                "Tuesday",
+                "Wednesday",
+                "Thursday",
+                "Friday",
+                "Saturday",
+                "Sunday",
+              ]),
+            )
+            .optional(),
         }),
         async execute(value) {
-          if (value.schedule !== "logon" && !value.at) throw new Error(`A ${value.schedule} task needs a time`);
-          if (value.schedule === "weekly" && !value.days?.length) throw new Error("A weekly task needs days");
+          if (value.schedule !== "logon" && !value.at)
+            throw new Error(`A ${value.schedule} task needs a time`);
+          if (value.schedule === "weekly" && !value.days?.length)
+            throw new Error("A weekly task needs days");
           const trigger = {
             once: "New-ScheduledTaskTrigger -Once -At ([datetime]$env:JARVIS_AT)",
-            daily: "New-ScheduledTaskTrigger -Daily -At ([datetime]$env:JARVIS_AT)",
-            weekly: "New-ScheduledTaskTrigger -Weekly -DaysOfWeek ($env:JARVIS_DAYS -split ',') -At ([datetime]$env:JARVIS_AT)",
-            logon: "New-ScheduledTaskTrigger -AtLogOn -User ($env:USERDOMAIN + '\\' + $env:USERNAME)"
+            daily:
+              "New-ScheduledTaskTrigger -Daily -At ([datetime]$env:JARVIS_AT)",
+            weekly:
+              "New-ScheduledTaskTrigger -Weekly -DaysOfWeek ($env:JARVIS_DAYS -split ',') -At ([datetime]$env:JARVIS_AT)",
+            logon:
+              "New-ScheduledTaskTrigger -AtLogOn -User ($env:USERDOMAIN + '\\' + $env:USERNAME)",
           }[value.schedule];
           const [task] = await powershellJson(
             `$action = if ($env:JARVIS_ARGS) { New-ScheduledTaskAction -Execute $env:JARVIS_PROGRAM -Argument $env:JARVIS_ARGS } else { New-ScheduledTaskAction -Execute $env:JARVIS_PROGRAM };
@@ -254,35 +382,44 @@ export function createWindowsPlugin(): JarvisPlugin {
                 JARVIS_PROGRAM: value.program,
                 JARVIS_ARGS: value.arguments ?? "",
                 JARVIS_AT: value.at ?? "",
-                JARVIS_DAYS: (value.days ?? []).join(",")
-              }
-            }
+                JARVIS_DAYS: (value.days ?? []).join(","),
+              },
+            },
           );
           return task;
-        }
+        },
       }),
       defineTool({
         name: "windows.task.delete",
-        description: "Delete a scheduled task that Jarvis created (tasks in the \\Jarvis\\ folder only).",
+        description:
+          "Delete a scheduled task that Jarvis created (tasks in the \\Jarvis\\ folder only).",
         capability: "system.tasks",
         input: z.object({ name: z.string().min(1) }),
         async execute(value) {
-          await powershell(`Unregister-ScheduledTask -TaskName $env:JARVIS_TASK -TaskPath '${TASK_FOLDER}' -Confirm:$false`, { env: { JARVIS_TASK: value.name } });
+          await powershell(
+            `Unregister-ScheduledTask -TaskName $env:JARVIS_TASK -TaskPath '${TASK_FOLDER}' -Confirm:$false`,
+            { env: { JARVIS_TASK: value.name } },
+          );
           return { ok: true };
-        }
+        },
       }),
 
       // Wi-Fi and Bluetooth
       defineTool({
         name: "windows.wifi",
-        description: "Wi-Fi status: the current connection, nearby networks and saved profiles.",
+        description:
+          "Wi-Fi status: the current connection, nearby networks and saved profiles.",
         capability: "system.read",
-        input: z.object({ scan: z.boolean().default(true).describe("Include nearby networks") }),
+        input: z.object({
+          scan: z.boolean().default(true).describe("Include nearby networks"),
+        }),
         async execute(value) {
           const [interfaces, profiles, networks] = await Promise.all([
             netsh(["show", "interfaces"]),
             netsh(["show", "profiles"]),
-            value.scan ? netsh(["show", "networks", "mode=bssid"]) : Promise.resolve("")
+            value.scan
+              ? netsh(["show", "networks", "mode=bssid"])
+              : Promise.resolve(""),
           ]);
           const current = parseKeyValues(interfaces);
           return {
@@ -291,49 +428,70 @@ export function createWindowsPlugin(): JarvisPlugin {
               ssid: current.ssid ?? null,
               signal: current.signal ?? null,
               radio: current["radio type"] ?? null,
-              receiveRateMbps: current["receive rate (mbps)"] ?? null
+              receiveRateMbps: current["receive rate (mbps)"] ?? null,
             },
-            profiles: [...profiles.matchAll(/All User Profile\s*:\s*(.+)/g)].map((match) => match[1].trim()),
-            networks: parseNetworks(networks)
+            profiles: [
+              ...profiles.matchAll(/All User Profile\s*:\s*(.+)/g),
+            ].map((match) => match[1].trim()),
+            networks: parseNetworks(networks),
           };
-        }
+        },
       }),
       defineTool({
         name: "windows.wifi.connect",
         description: "Connect to a saved Wi-Fi network, or disconnect Wi-Fi.",
         capability: "network.control",
-        input: z.object({ profile: z.string().optional().describe("Saved network name; leave out to disconnect") }),
+        input: z.object({
+          profile: z
+            .string()
+            .optional()
+            .describe("Saved network name; leave out to disconnect"),
+        }),
         async execute(value) {
-          const output = value.profile ? await netsh(["connect", `name=${value.profile}`]) : await netsh(["disconnect"]);
+          const output = value.profile
+            ? await netsh(["connect", `name=${value.profile}`])
+            : await netsh(["disconnect"]);
           return { ok: true, output: output.trim() };
-        }
+        },
       }),
       defineTool({
         name: "windows.radio",
         description: "Read or switch the Bluetooth or Wi-Fi radio on or off.",
         capability: "network.control",
-        input: z.object({ radio: z.enum(["bluetooth", "wifi"]), on: z.boolean().optional() }),
+        input: z.object({
+          radio: z.enum(["bluetooth", "wifi"]),
+          on: z.boolean().optional(),
+        }),
         async execute(value) {
-          return radio(value.radio === "bluetooth" ? "Bluetooth" : "WiFi", value.on);
-        }
+          return radio(
+            value.radio === "bluetooth" ? "Bluetooth" : "WiFi",
+            value.on,
+          );
+        },
       }),
       defineTool({
         name: "windows.bluetooth.devices",
-        description: "List paired Bluetooth devices and their Windows status (OK means ready to use).",
+        description:
+          "List paired Bluetooth devices and their Windows status (OK means ready to use).",
         capability: "system.read",
         input: z.object({}),
         async execute() {
-          const rows = await powershellJson<{ name: string; status: string; id: string }>(
-            "Get-PnpDevice -Class Bluetooth -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -and $_.InstanceId -like 'BTH*\\DEV_*' -and $_.InstanceId -notlike 'BTHLEDEVICE*' } | Select-Object @{n='name';e={$_.FriendlyName}}, @{n='status';e={$_.Status}}, @{n='id';e={$_.InstanceId}}"
+          const rows = await powershellJson<{
+            name: string;
+            status: string;
+            id: string;
+          }>(
+            "Get-PnpDevice -Class Bluetooth -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -and $_.InstanceId -like 'BTH*\\DEV_*' -and $_.InstanceId -notlike 'BTHLEDEVICE*' } | Select-Object @{n='name';e={$_.FriendlyName}}, @{n='status';e={$_.Status}}, @{n='id';e={$_.InstanceId}}",
           );
           return rows.map((row) => ({ name: row.name, status: row.status }));
-        }
+        },
       }),
 
       // Window layout
       defineTool({
         name: "windows.window.layout",
-        description: "List open windows with their position, size, monitor and whether they are minimized or maximized.",
+        description:
+          "List open windows with their position, size, monitor and whether they are minimized or maximized.",
         capability: "computer.window",
         input: z.object({}),
         async execute() {
@@ -347,18 +505,35 @@ export function createWindowsPlugin(): JarvisPlugin {
                 state = if ([JarvisWindow]::IsIconic($_.MainWindowHandle)) { 'minimized' } elseif ([JarvisWindow]::IsZoomed($_.MainWindowHandle)) { 'maximized' } else { 'normal' };
                 monitor = [array]::IndexOf($screens, $screen) + 1 }
             }`,
-            { env: { JARVIS_WINDOW_CS: WINDOW_CS } }
+            { env: { JARVIS_WINDOW_CS: WINDOW_CS } },
           );
-        }
+        },
       }),
       defineTool({
         name: "windows.window.snap",
-        description: "Arrange a window: left or right half, top or bottom half, a corner, centre, or maximize, optionally on another monitor.",
+        description:
+          "Arrange a window: left or right half, top or bottom half, a corner, centre, or maximize, optionally on another monitor.",
         capability: "computer.window",
         input: z.object({
           title: z.string().min(1),
-          position: z.enum(["left", "right", "top", "bottom", "top-left", "top-right", "bottom-left", "bottom-right", "center", "maximize"]),
-          monitor: z.number().int().min(1).optional().describe("Monitor number, starting at 1")
+          position: z.enum([
+            "left",
+            "right",
+            "top",
+            "bottom",
+            "top-left",
+            "top-right",
+            "bottom-left",
+            "bottom-right",
+            "center",
+            "maximize",
+          ]),
+          monitor: z
+            .number()
+            .int()
+            .min(1)
+            .optional()
+            .describe("Monitor number, starting at 1"),
         }),
         async execute(value) {
           await powershell(
@@ -388,12 +563,12 @@ export function createWindowsPlugin(): JarvisPlugin {
                 JARVIS_WINDOW_CS: WINDOW_CS,
                 JARVIS_WINDOW_TITLE: value.title,
                 JARVIS_POSITION: value.position,
-                JARVIS_MONITOR: value.monitor ? String(value.monitor) : ""
-              }
-            }
+                JARVIS_MONITOR: value.monitor ? String(value.monitor) : "",
+              },
+            },
           );
           return { ok: true, position: value.position };
-        }
+        },
       }),
       defineTool({
         name: "windows.window.move",
@@ -404,7 +579,7 @@ export function createWindowsPlugin(): JarvisPlugin {
           x: z.number().int().optional(),
           y: z.number().int().optional(),
           width: z.number().int().min(100).optional(),
-          height: z.number().int().min(100).optional()
+          height: z.number().int().min(100).optional(),
         }),
         async execute(value) {
           await powershell(
@@ -424,33 +599,44 @@ export function createWindowsPlugin(): JarvisPlugin {
                 JARVIS_X: value.x?.toString() ?? "",
                 JARVIS_Y: value.y?.toString() ?? "",
                 JARVIS_W: value.width?.toString() ?? "",
-                JARVIS_H: value.height?.toString() ?? ""
-              }
-            }
+                JARVIS_H: value.height?.toString() ?? "",
+              },
+            },
           );
           return { ok: true };
-        }
+        },
       }),
 
       // Start with Windows
       defineTool({
         name: "windows.startup",
-        description: "Read, turn on or turn off starting Jarvis automatically when you sign in to Windows.",
+        description:
+          "Read, turn on or turn off starting Jarvis automatically when you sign in to Windows.",
         capability: "system.startup",
         input: z.object({ enabled: z.boolean().optional() }),
         async execute(value) {
           if (value.enabled === true) {
-            const command = startupCommand(process.cwd(), process.execPath, [...process.execArgv, ...process.argv.slice(1)]);
-            await powershell(`New-ItemProperty -Path '${RUN_KEY}' -Name '${RUN_VALUE}' -Value $env:JARVIS_COMMAND -PropertyType String -Force | Out-Null`, {
-              env: { JARVIS_COMMAND: command }
-            });
+            const command = startupCommand(process.cwd(), process.execPath, [
+              ...process.execArgv,
+              ...process.argv.slice(1),
+            ]);
+            await powershell(
+              `New-ItemProperty -Path '${RUN_KEY}' -Name '${RUN_VALUE}' -Value $env:JARVIS_COMMAND -PropertyType String -Force | Out-Null`,
+              {
+                env: { JARVIS_COMMAND: command },
+              },
+            );
           } else if (value.enabled === false) {
-            await powershell(`Remove-ItemProperty -Path '${RUN_KEY}' -Name '${RUN_VALUE}' -ErrorAction SilentlyContinue`);
+            await powershell(
+              `Remove-ItemProperty -Path '${RUN_KEY}' -Name '${RUN_VALUE}' -ErrorAction SilentlyContinue`,
+            );
           }
-          const current = await powershell(`(Get-ItemProperty -Path '${RUN_KEY}' -Name '${RUN_VALUE}' -ErrorAction SilentlyContinue).'${RUN_VALUE}'`);
+          const current = await powershell(
+            `(Get-ItemProperty -Path '${RUN_KEY}' -Name '${RUN_VALUE}' -ErrorAction SilentlyContinue).'${RUN_VALUE}'`,
+          );
           return { enabled: Boolean(current), command: current || null };
-        }
-      })
-    ]
+        },
+      }),
+    ],
   };
 }

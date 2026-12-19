@@ -5,7 +5,10 @@ import { zodToJsonSchema } from "zod-to-json-schema";
 /** Jarvis Core's own version, checked against each plugin's "jarvis" range. */
 export const CORE_VERSION: string = (() => {
   try {
-    const raw = fs.readFileSync(new URL("../../package.json", import.meta.url), "utf8");
+    const raw = fs.readFileSync(
+      new URL("../../package.json", import.meta.url),
+      "utf8",
+    );
     return (JSON.parse(raw) as { version?: string }).version ?? "0.0.0";
   } catch {
     return "0.0.0";
@@ -16,7 +19,12 @@ const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
 export const pluginManifestSchema = z
   .object({
-    id: z.string().regex(/^[a-z0-9][a-z0-9._-]*$/, "lowercase letters, digits, dot, dash or underscore"),
+    id: z
+      .string()
+      .regex(
+        /^[a-z0-9][a-z0-9._-]*$/,
+        "lowercase letters, digits, dot, dash or underscore",
+      ),
     name: z.string().min(1),
     version: z.string().regex(VERSION, "a version like 1.2.3"),
     description: z.string().optional(),
@@ -39,24 +47,29 @@ export const pluginManifestSchema = z
           key: z.string().min(1),
           description: z.string().optional(),
           secret: z.boolean().default(false),
-          required: z.boolean().default(false)
-        })
+          required: z.boolean().default(false),
+        }),
       )
       .default([]),
     /** URL of a JSON file describing the latest release: {version, url, sha256}. */
-    updateUrl: z.string().url().optional()
+    updateUrl: z.string().url().optional(),
   })
   .strict();
 
 export type PluginManifest = z.infer<typeof pluginManifestSchema>;
 
-export const pluginManifestJsonSchema = zodToJsonSchema(pluginManifestSchema, "JarvisPluginManifest");
+export const pluginManifestJsonSchema = zodToJsonSchema(
+  pluginManifestSchema,
+  "JarvisPluginManifest",
+);
 
 type Version = [number, number, number];
 
 export function parseVersion(value: string): Version | undefined {
   const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(value.trim());
-  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : undefined;
+  return match
+    ? [Number(match[1]), Number(match[2]), Number(match[3])]
+    : undefined;
 }
 
 export function compareVersions(a: string, b: string): number {
@@ -69,7 +82,8 @@ export function compareVersions(a: string, b: string): number {
 }
 
 function satisfiesOne(version: Version, comparator: string): boolean {
-  if (comparator === "*" || comparator === "x" || comparator === "") return true;
+  if (comparator === "*" || comparator === "x" || comparator === "")
+    return true;
   const match = /^(\^|~|>=|<=|>|<|=)?\s*v?(\d+\.\d+\.\d+)/.exec(comparator);
   if (!match) throw new Error(`Unsupported version range: ${comparator}`);
   const operator = match[1] ?? "=";
@@ -105,13 +119,11 @@ function satisfiesOne(version: Version, comparator: string): boolean {
 export function satisfies(version: string, range: string): boolean {
   const parsed = parseVersion(version);
   if (!parsed) return false;
-  return range
-    .split("||")
-    .some((alternative) =>
-      alternative
-        .trim()
-        .replace(/(>=|<=|>|<|=|\^|~)\s+/g, "$1")
-        .split(/\s+/)
-        .every((comparator) => satisfiesOne(parsed, comparator))
-    );
+  return range.split("||").some((alternative) =>
+    alternative
+      .trim()
+      .replace(/(>=|<=|>|<|=|\^|~)\s+/g, "$1")
+      .split(/\s+/)
+      .every((comparator) => satisfiesOne(parsed, comparator)),
+  );
 }

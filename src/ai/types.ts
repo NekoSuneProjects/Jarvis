@@ -59,8 +59,8 @@ export interface EmbeddingResponse {
 }
 
 export interface VisionImage {
-  mimeType:string;
-  base64:string;
+  mimeType: string;
+  base64: string;
 }
 
 export interface AiProviderInfo {
@@ -75,11 +75,21 @@ export interface AiProvider {
   readonly info?: AiProviderInfo;
   chat(request: ChatRequest): Promise<ChatResponse>;
   /** Like chat, but calls onDelta with each piece of reply text as it arrives. */
-  chatStream?(request: ChatRequest, onDelta: (text: string) => void): Promise<ChatResponse>;
+  chatStream?(
+    request: ChatRequest,
+    onDelta: (text: string) => void,
+  ): Promise<ChatResponse>;
   health(): Promise<{ ok: boolean; detail?: string }>;
   models?(): Promise<AiModelInfo[]>;
-  embeddings?(input: string | string[], model?: string): Promise<EmbeddingResponse>;
-  vision?(prompt:string,images:VisionImage[],model?:string):Promise<ChatResponse>;
+  embeddings?(
+    input: string | string[],
+    model?: string,
+  ): Promise<EmbeddingResponse>;
+  vision?(
+    prompt: string,
+    images: VisionImage[],
+    model?: string,
+  ): Promise<ChatResponse>;
   /** The providers behind a fallback router, in order. */
   providers?(): AiProvider[];
 }

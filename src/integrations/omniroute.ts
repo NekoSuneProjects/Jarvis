@@ -27,7 +27,7 @@ const EXTENSIONS: Record<string, string> = {
   "audio/flac": "flac",
   "audio/aac": "aac",
   "video/mp4": "mp4",
-  "video/webm": "webm"
+  "video/webm": "webm",
 };
 
 export interface SavedFile {
@@ -49,7 +49,8 @@ export class OmniRouteClient {
   }
 
   private url(endpoint: string): string {
-    if (!this.connection.url) throw new Error("OMNIROUTE_URL is not configured");
+    if (!this.connection.url)
+      throw new Error("OMNIROUTE_URL is not configured");
     return `${omniRouteRoot(this.connection.url)}${endpoint}`;
   }
 
@@ -59,70 +60,132 @@ export class OmniRouteClient {
     return { authorization: `Bearer ${key}`, ...extra };
   }
 
-  private async send(endpoint: string, init: RequestInit, timeoutMs = 120000): Promise<Response> {
-    const response = await fetch(this.url(endpoint), { ...init, signal: AbortSignal.timeout(timeoutMs) });
+  private async send(
+    endpoint: string,
+    init: RequestInit,
+    timeoutMs = 120000,
+  ): Promise<Response> {
+    const response = await fetch(this.url(endpoint), {
+      ...init,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
     if (!response.ok) {
       const text = await response.text();
       let message = text.slice(0, 300);
       try {
         const body = JSON.parse(text);
-        message = body?.error?.message ?? body?.error ?? body?.message ?? message;
+        message =
+          body?.error?.message ?? body?.error ?? body?.message ?? message;
       } catch {
         // not JSON
       }
-      throw new Error(`OmniRoute HTTP ${response.status}: ${typeof message === "string" ? message : JSON.stringify(message)}`);
+      throw new Error(
+        `OmniRoute HTTP ${response.status}: ${typeof message === "string" ? message : JSON.stringify(message)}`,
+      );
     }
     return response;
   }
 
-  private async json(endpoint: string, body?: unknown, method = "POST", timeoutMs?: number): Promise<any> {
+  private async json(
+    endpoint: string,
+    body?: unknown,
+    method = "POST",
+    timeoutMs?: number,
+  ): Promise<any> {
     const response = await this.send(
       endpoint,
       {
         method,
-        headers: this.headers(body === undefined ? {} : { "content-type": "application/json" }),
-        body: body === undefined ? undefined : JSON.stringify(body)
+        headers: this.headers(
+          body === undefined ? {} : { "content-type": "application/json" },
+        ),
+        body: body === undefined ? undefined : JSON.stringify(body),
       },
-      timeoutMs
+      timeoutMs,
     );
     const text = await response.text();
     return text ? JSON.parse(text) : null;
   }
 
-  private async form(endpoint: string, fields: Record<string, string | number | undefined>, files: Record<string, string>) {
+  private async form(
+    endpoint: string,
+    fields: Record<string, string | number | undefined>,
+    files: Record<string, string>,
+  ) {
     const form = new FormData();
-    for (const [name, value] of Object.entries(fields)) if (value !== undefined && value !== "") form.set(name, String(value));
+    for (const [name, value] of Object.entries(fields))
+      if (value !== undefined && value !== "") form.set(name, String(value));
     for (const [name, relative] of Object.entries(files)) {
       const file = workspacePath(relative);
       form.set(name, new Blob([await fs.readFile(file)]), path.basename(file));
     }
-    return this.send(endpoint, { method: "POST", headers: this.headers(), body: form }, 300000);
+    return this.send(
+      endpoint,
+      { method: "POST", headers: this.headers(), body: form },
+      300000,
+    );
   }
 
   // Discovery
 
   async models(filter?: string) {
     const body = await this.json("/v1/models", undefined, "GET");
-    const list: any[] = Array.isArray(body?.data) ? body.data : Array.isArray(body) ? body : [];
+    const list: any[] = Array.isArray(body?.data)
+      ? body.data
+      : Array.isArray(body)
+        ? body
+        : [];
     const wanted = filter?.toLowerCase();
     return list
-      .map((model) => ({ id: String(model.id), ownedBy: model.owned_by ?? null, type: model.type ?? model.object_type ?? null }))
-      .filter((model) => !wanted || model.id.toLowerCase().includes(wanted) || String(model.type ?? "").toLowerCase().includes(wanted));
+      .map((model) => ({
+        id: String(model.id),
+        ownedBy: model.owned_by ?? null,
+        type: model.type ?? model.object_type ?? null,
+      }))
+      .filter(
+        (model) =>
+          !wanted ||
+          model.id.toLowerCase().includes(wanted) ||
+          String(model.type ?? "")
+            .toLowerCase()
+            .includes(wanted),
+      );
   }
 
   // Text
 
   async embeddings(model: string, input: string[]) {
     const body = await this.json("/v1/embeddings", { model, input });
-    const vectors: number[][] = (body?.data ?? []).map((item: any) => item.embedding);
-    return { model: body?.model ?? model, dimensions: vectors[0]?.length ?? 0, vectors, usage: body?.usage ?? null };
+    const vectors: number[][] = (body?.data ?? []).map(
+      (item: any) => item.embedding,
+    );
+    return {
+      model: body?.model ?? model,
+      dimensions: vectors[0]?.length ?? 0,
+      vectors,
+      usage: body?.usage ?? null,
+    };
   }
 
-  async rerank(model: string, query: string, documents: string[], topN?: number) {
-    const body = await this.json("/v1/rerank", { model, query, documents, top_n: topN });
+  async rerank(
+    model: string,
+    query: string,
+    documents: string[],
+    topN?: number,
+  ) {
+    const body = await this.json("/v1/rerank", {
+      model,
+      query,
+      documents,
+      top_n: topN,
+    });
     const results: any[] = body?.results ?? body?.data ?? [];
     return results
-      .map((item) => ({ index: item.index, score: item.relevance_score ?? item.score ?? null, document: documents[item.index] ?? item.document?.text ?? null }))
+      .map((item) => ({
+        index: item.index,
+        score: item.relevance_score ?? item.score ?? null,
+        document: documents[item.index] ?? item.document?.text ?? null,
+      }))
       .sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
   }
 
@@ -132,57 +195,107 @@ export class OmniRouteClient {
       flagged: Boolean(item.flagged),
       categories: Object.entries(item.categories ?? {})
         .filter(([, value]) => value)
-        .map(([name]) => name)
+        .map(([name]) => name),
     }));
   }
 
   // Media
 
-  async generateImage(options: { model: string; prompt: string; size?: string; n?: number }) {
+  async generateImage(options: {
+    model: string;
+    prompt: string;
+    size?: string;
+    n?: number;
+  }) {
     const body = await this.json(
       "/v1/images/generations",
-      { model: options.model, prompt: options.prompt, size: options.size, n: options.n ?? 1, response_format: "b64_json" },
+      {
+        model: options.model,
+        prompt: options.prompt,
+        size: options.size,
+        n: options.n ?? 1,
+        response_format: "b64_json",
+      },
       "POST",
-      300000
+      300000,
     );
     return this.saveFromJson(body, "images", "png");
   }
 
-  async editImage(options: { model: string; prompt: string; image: string; mask?: string; size?: string; n?: number }) {
+  async editImage(options: {
+    model: string;
+    prompt: string;
+    image: string;
+    mask?: string;
+    size?: string;
+    n?: number;
+  }) {
     const files: Record<string, string> = { image: options.image };
     if (options.mask) files.mask = options.mask;
     const response = await this.form(
       "/v1/images/edits",
-      { model: options.model, prompt: options.prompt, size: options.size, n: options.n ?? 1, response_format: "b64_json" },
-      files
+      {
+        model: options.model,
+        prompt: options.prompt,
+        size: options.size,
+        n: options.n ?? 1,
+        response_format: "b64_json",
+      },
+      files,
     );
     return this.saveFromJson(await response.json(), "images", "png");
   }
 
-  async transcribe(options: { model: string; file: string; language?: string; prompt?: string }) {
+  async transcribe(options: {
+    model: string;
+    file: string;
+    language?: string;
+    prompt?: string;
+  }) {
     const response = await this.form(
       "/v1/audio/transcriptions",
-      { model: options.model, language: options.language, prompt: options.prompt, response_format: "json" },
-      { file: options.file }
+      {
+        model: options.model,
+        language: options.language,
+        prompt: options.prompt,
+        response_format: "json",
+      },
+      { file: options.file },
     );
     const text = await response.text();
     try {
       const body = JSON.parse(text);
-      return { text: body.text ?? "", language: body.language ?? options.language ?? null, duration: body.duration ?? null };
+      return {
+        text: body.text ?? "",
+        language: body.language ?? options.language ?? null,
+        duration: body.duration ?? null,
+      };
     } catch {
       return { text, language: options.language ?? null, duration: null };
     }
   }
 
-  async speech(options: { model: string; input: string; voice?: string; format?: string; speed?: number }) {
+  async speech(options: {
+    model: string;
+    input: string;
+    voice?: string;
+    format?: string;
+    speed?: number;
+  }) {
     const response = await this.send(
       "/v1/audio/speech",
       {
         method: "POST",
         headers: this.headers({ "content-type": "application/json" }),
-        body: JSON.stringify({ model: options.model, input: options.input, voice: options.voice ?? "alloy", response_format: options.format ?? "mp3", speed: options.speed })
+        body: JSON.stringify({
+          model: options.model,
+          input: options.input,
+          voice: options.voice ?? "alloy",
+          response_format: options.format ?? "mp3",
+          speed: options.speed,
+        }),
       },
-      300000
+      300000,
     );
     return this.saveResponse(response, "speech", options.format ?? "mp3");
   }
@@ -191,25 +304,39 @@ export class OmniRouteClient {
   async generate(kind: "music" | "video", body: Record<string, unknown>) {
     const response = await this.send(
       kind === "music" ? "/v1/music/generations" : "/v1/videos/generations",
-      { method: "POST", headers: this.headers({ "content-type": "application/json" }), body: JSON.stringify(body) },
-      600000
+      {
+        method: "POST",
+        headers: this.headers({ "content-type": "application/json" }),
+        body: JSON.stringify(body),
+      },
+      600000,
     );
     return this.saveResponse(response, kind, kind === "music" ? "mp3" : "mp4");
   }
 
   /** Any other OmniRoute endpoint, such as /v1/batches, /v1/files or /v1/responses. */
-  async raw(method: "GET" | "POST" | "DELETE", endpoint: string, body?: unknown) {
-    if (!/^\/v1\/[A-Za-z0-9/_.-]*(\?[^#]*)?$/.test(endpoint) || endpoint.includes("..")) {
+  async raw(
+    method: "GET" | "POST" | "DELETE",
+    endpoint: string,
+    body?: unknown,
+  ) {
+    if (
+      !/^\/v1\/[A-Za-z0-9/_.-]*(\?[^#]*)?$/.test(endpoint) ||
+      endpoint.includes("..")
+    ) {
       throw new Error("The path must start with /v1/, such as /v1/batches");
     }
     const response = await this.send(endpoint, {
       method,
-      headers: this.headers(body === undefined ? {} : { "content-type": "application/json" }),
-      body: body === undefined ? undefined : JSON.stringify(body)
+      headers: this.headers(
+        body === undefined ? {} : { "content-type": "application/json" },
+      ),
+      body: body === undefined ? undefined : JSON.stringify(body),
     });
     const type = response.headers.get("content-type") ?? "";
     if (type.includes("json")) return response.json();
-    if (type.startsWith("text/")) return { text: (await response.text()).slice(0, 20000) };
+    if (type.startsWith("text/"))
+      return { text: (await response.text()).slice(0, 20000) };
     return this.saveResponse(response, "downloads", "bin");
   }
 
@@ -221,38 +348,93 @@ export class OmniRouteClient {
     return dir;
   }
 
-  private async write(kind: string, data: Buffer, extension: string, index = 0): Promise<SavedFile> {
+  private async write(
+    kind: string,
+    data: Buffer,
+    extension: string,
+    index = 0,
+  ): Promise<SavedFile> {
     const dir = await this.folder(kind);
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const file = path.join(dir, `${stamp}${index ? `-${index + 1}` : ""}.${extension}`);
+    const file = path.join(
+      dir,
+      `${stamp}${index ? `-${index + 1}` : ""}.${extension}`,
+    );
     await fs.writeFile(file, data);
-    return { path: path.relative(workspacePath("."), file).split(path.sep).join("/"), bytes: data.length };
+    return {
+      path: path.relative(workspacePath("."), file).split(path.sep).join("/"),
+      bytes: data.length,
+    };
   }
 
-  private async saveResponse(response: Response, kind: string, extension: string) {
-    const type = (response.headers.get("content-type") ?? "").split(";")[0].trim();
-    if (type.includes("json")) return this.saveFromJson(await response.json(), kind, extension);
+  private async saveResponse(
+    response: Response,
+    kind: string,
+    extension: string,
+  ) {
+    const type = (response.headers.get("content-type") ?? "")
+      .split(";")[0]
+      .trim();
+    if (type.includes("json"))
+      return this.saveFromJson(await response.json(), kind, extension);
     const data = Buffer.from(await response.arrayBuffer());
-    return { files: [await this.write(kind, data, EXTENSIONS[type] ?? extension)] };
+    return {
+      files: [await this.write(kind, data, EXTENSIONS[type] ?? extension)],
+    };
   }
 
   private async saveFromJson(body: any, kind: string, extension: string) {
-    const entries: any[] = Array.isArray(body?.data) ? body.data : Array.isArray(body?.output) ? body.output : body ? [body] : [];
+    const entries: any[] = Array.isArray(body?.data)
+      ? body.data
+      : Array.isArray(body?.output)
+        ? body.output
+        : body
+          ? [body]
+          : [];
     const files: SavedFile[] = [];
     for (const [index, entry] of entries.entries()) {
-      const base64 = entry?.b64_json ?? entry?.b64 ?? entry?.base64 ?? (typeof entry?.audio === "string" ? entry.audio : undefined) ?? entry?.audio?.data;
-      const url = entry?.url ?? entry?.audio_url ?? entry?.video_url ?? entry?.image_url;
+      const base64 =
+        entry?.b64_json ??
+        entry?.b64 ??
+        entry?.base64 ??
+        (typeof entry?.audio === "string" ? entry.audio : undefined) ??
+        entry?.audio?.data;
+      const url =
+        entry?.url ?? entry?.audio_url ?? entry?.video_url ?? entry?.image_url;
       let saved: SavedFile | undefined;
       if (typeof base64 === "string" && base64.length > 0) {
-        saved = await this.write(kind, Buffer.from(base64.replace(/^data:[^,]+,/, ""), "base64"), extension, index);
+        saved = await this.write(
+          kind,
+          Buffer.from(base64.replace(/^data:[^,]+,/, ""), "base64"),
+          extension,
+          index,
+        );
       } else if (typeof url === "string" && /^https?:\/\//.test(url)) {
         const sameServer = url.startsWith(omniRouteRoot(this.connection.url));
-        const download = await fetch(url, { headers: sameServer ? this.headers() : {}, signal: AbortSignal.timeout(300000) });
-        if (!download.ok) throw new Error(`Could not download the result (HTTP ${download.status})`);
-        const type = (download.headers.get("content-type") ?? "").split(";")[0].trim();
-        saved = await this.write(kind, Buffer.from(await download.arrayBuffer()), EXTENSIONS[type] ?? extension, index);
+        const download = await fetch(url, {
+          headers: sameServer ? this.headers() : {},
+          signal: AbortSignal.timeout(300000),
+        });
+        if (!download.ok)
+          throw new Error(
+            `Could not download the result (HTTP ${download.status})`,
+          );
+        const type = (download.headers.get("content-type") ?? "")
+          .split(";")[0]
+          .trim();
+        saved = await this.write(
+          kind,
+          Buffer.from(await download.arrayBuffer()),
+          EXTENSIONS[type] ?? extension,
+          index,
+        );
       }
-      if (saved) files.push(entry?.revised_prompt ? { ...saved, revisedPrompt: entry.revised_prompt } : saved);
+      if (saved)
+        files.push(
+          entry?.revised_prompt
+            ? { ...saved, revisedPrompt: entry.revised_prompt }
+            : saved,
+        );
     }
     // Nothing to save, as with a queued video job: hand back what the server said.
     return files.length ? { files } : { files, response: body };

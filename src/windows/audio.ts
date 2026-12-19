@@ -173,22 +173,32 @@ export interface AudioSession {
 }
 
 export async function getVolume(): Promise<{ volume: number; muted: boolean }> {
-  const out = await powershell(`${PRELUDE} [JarvisAudio]::Master()`, { env: { JARVIS_AUDIO_CS: CORE_AUDIO } });
+  const out = await powershell(`${PRELUDE} [JarvisAudio]::Master()`, {
+    env: { JARVIS_AUDIO_CS: CORE_AUDIO },
+  });
   const [volume, muted] = out.split("\t");
   return { volume: Number(volume), muted: muted === "1" };
 }
 
-export async function setVolume(change: { volume?: number; muted?: boolean }): Promise<{ volume: number; muted: boolean }> {
+export async function setVolume(change: {
+  volume?: number;
+  muted?: boolean;
+}): Promise<{ volume: number; muted: boolean }> {
   const steps = [];
-  if (change.volume !== undefined) steps.push("[JarvisAudio]::SetMaster([float]$env:JARVIS_VOLUME);");
-  if (change.muted !== undefined) steps.push("[JarvisAudio]::SetMute($env:JARVIS_MUTE -eq '1');");
-  const out = await powershell(`${PRELUDE} ${steps.join(" ")} [JarvisAudio]::Master()`, {
-    env: {
-      JARVIS_AUDIO_CS: CORE_AUDIO,
-      JARVIS_VOLUME: String(Math.min(100, Math.max(0, change.volume ?? 0))),
-      JARVIS_MUTE: change.muted ? "1" : "0"
-    }
-  });
+  if (change.volume !== undefined)
+    steps.push("[JarvisAudio]::SetMaster([float]$env:JARVIS_VOLUME);");
+  if (change.muted !== undefined)
+    steps.push("[JarvisAudio]::SetMute($env:JARVIS_MUTE -eq '1');");
+  const out = await powershell(
+    `${PRELUDE} ${steps.join(" ")} [JarvisAudio]::Master()`,
+    {
+      env: {
+        JARVIS_AUDIO_CS: CORE_AUDIO,
+        JARVIS_VOLUME: String(Math.min(100, Math.max(0, change.volume ?? 0))),
+        JARVIS_MUTE: change.muted ? "1" : "0",
+      },
+    },
+  );
   const [volume, muted] = out.split("\t");
   return { volume: Number(volume), muted: muted === "1" };
 }
@@ -202,7 +212,9 @@ export async function audioSessions(): Promise<AudioSession[]> {
       $process = if ($parts[0] -eq '0') { 'System sounds' } else { (Get-Process -Id ([int]$parts[0]) -ErrorAction SilentlyContinue).ProcessName }
       "$($parts[0])\`t$process\`t$($parts[1])\`t$($parts[2])\`t$($parts[3])"
     }`;
-  const out = await powershell(script, { env: { JARVIS_AUDIO_CS: CORE_AUDIO } });
+  const out = await powershell(script, {
+    env: { JARVIS_AUDIO_CS: CORE_AUDIO },
+  });
   return out
     .split(/\r?\n/)
     .filter(Boolean)
@@ -210,33 +222,66 @@ export async function audioSessions(): Promise<AudioSession[]> {
       const [pid, processName, volume, muted, name] = line.split("\t");
       // "@%SystemRoot%\...,-202" is a resource reference, not a readable name.
       const label = name && !name.startsWith("@") ? name : null;
-      return { pid: Number(pid), process: processName || null, name: label, volume: Number(volume), muted: muted === "1" };
+      return {
+        pid: Number(pid),
+        process: processName || null,
+        name: label,
+        volume: Number(volume),
+        muted: muted === "1",
+      };
     });
 }
 
 /** Sets volume or mute for every audio session of an app, matched by process name or pid. */
-export async function setAppAudio(app: string, change: { volume?: number; muted?: boolean }) {
+export async function setAppAudio(
+  app: string,
+  change: { volume?: number; muted?: boolean },
+) {
   const sessions = await audioSessions();
-  const wanted = app.trim().toLowerCase().replace(/\.exe$/, "");
+  const wanted = app
+    .trim()
+    .toLowerCase()
+    .replace(/\.exe$/, "");
   const matches = sessions.filter(
-    (session) => String(session.pid) === wanted || session.process?.toLowerCase() === wanted || session.name?.toLowerCase() === wanted
+    (session) =>
+      String(session.pid) === wanted ||
+      session.process?.toLowerCase() === wanted ||
+      session.name?.toLowerCase() === wanted,
   );
   const fuzzy = matches.length
     ? matches
-    : sessions.filter((session) => session.process?.toLowerCase().includes(wanted) || session.name?.toLowerCase().includes(wanted));
+    : sessions.filter(
+        (session) =>
+          session.process?.toLowerCase().includes(wanted) ||
+          session.name?.toLowerCase().includes(wanted),
+      );
   if (!fuzzy.length) {
-    const playing = [...new Set(sessions.map((session) => session.process).filter(Boolean))].join(", ") || "none";
-    throw new Error(`No app called "${app}" is using audio. Apps with audio: ${playing}`);
+    const playing =
+      [
+        ...new Set(sessions.map((session) => session.process).filter(Boolean)),
+      ].join(", ") || "none";
+    throw new Error(
+      `No app called "${app}" is using audio. Apps with audio: ${playing}`,
+    );
   }
   for (const pid of new Set(fuzzy.map((session) => session.pid))) {
-    await powershell(`${PRELUDE} [JarvisAudio]::SetApp([uint32]$env:JARVIS_PID, [float]$env:JARVIS_VOLUME, [int]$env:JARVIS_MUTE) | Out-Null`, {
-      env: {
-        JARVIS_AUDIO_CS: CORE_AUDIO,
-        JARVIS_PID: String(pid),
-        JARVIS_VOLUME: change.volume === undefined ? "-1" : String(Math.min(100, Math.max(0, change.volume))),
-        JARVIS_MUTE: change.muted === undefined ? "-1" : change.muted ? "1" : "0"
-      }
-    });
+    await powershell(
+      `${PRELUDE} [JarvisAudio]::SetApp([uint32]$env:JARVIS_PID, [float]$env:JARVIS_VOLUME, [int]$env:JARVIS_MUTE) | Out-Null`,
+      {
+        env: {
+          JARVIS_AUDIO_CS: CORE_AUDIO,
+          JARVIS_PID: String(pid),
+          JARVIS_VOLUME:
+            change.volume === undefined
+              ? "-1"
+              : String(Math.min(100, Math.max(0, change.volume))),
+          JARVIS_MUTE:
+            change.muted === undefined ? "-1" : change.muted ? "1" : "0",
+        },
+      },
+    );
   }
-  return (await audioSessions()).filter((session) => fuzzy.some((match) => match.pid === session.pid));
+  return (await audioSessions()).filter((session) =>
+    fuzzy.some((match) => match.pid === session.pid),
+  );
 }

@@ -32,18 +32,29 @@ export class WebSearch implements SearchBackend {
   private order(options: SearchOptions): SearchBackend[] {
     const ready = this.backends.filter((backend) => backend.configured);
     if (!options.categories) return ready;
-    return [...ready.filter((backend) => backend.id === "searxng"), ...ready.filter((backend) => backend.id !== "searxng")];
+    return [
+      ...ready.filter((backend) => backend.id === "searxng"),
+      ...ready.filter((backend) => backend.id !== "searxng"),
+    ];
   }
 
-  async search(query: string, options: SearchOptions = {}): Promise<SearxResult[]> {
+  async search(
+    query: string,
+    options: SearchOptions = {},
+  ): Promise<SearxResult[]> {
     const backends = this.order(options);
-    if (!backends.length) throw new Error("No web search is configured. Set SEARXNG_URL, or OMNIROUTE_URL and OMNIROUTE_API_KEY.");
+    if (!backends.length)
+      throw new Error(
+        "No web search is configured. Set SEARXNG_URL, or OMNIROUTE_URL and OMNIROUTE_API_KEY.",
+      );
     const failures: string[] = [];
     for (const backend of backends) {
       try {
         return await backend.search(query, options);
       } catch (error) {
-        failures.push(`${backend.id}: ${error instanceof Error ? error.message : String(error)}`);
+        failures.push(
+          `${backend.id}: ${error instanceof Error ? error.message : String(error)}`,
+        );
       }
     }
     throw new Error(`Web search failed. ${failures.join("; ")}`);

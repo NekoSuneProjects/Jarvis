@@ -26,7 +26,11 @@ export interface RoutineResume {
 
 export type ApprovalDecision = "once" | "always" | "deny";
 
-export const APPROVAL_DECISIONS: readonly ApprovalDecision[] = ["once", "always", "deny"];
+export const APPROVAL_DECISIONS: readonly ApprovalDecision[] = [
+  "once",
+  "always",
+  "deny",
+];
 
 /**
  * Holds tool calls that are waiting for a person to approve them.
@@ -56,7 +60,7 @@ export class ApprovalManager {
         item.actor === details.actor &&
         item.conversationId === conversationId &&
         item.deviceId === deviceId &&
-        isDeepStrictEqual(item.input, details.input)
+        isDeepStrictEqual(item.input, details.input),
     );
     if (existing) return existing;
 
@@ -72,7 +76,7 @@ export class ApprovalManager {
       deviceId,
       ...(details.resume ? { resume: structuredClone(details.resume) } : {}),
       createdAt: new Date(createdAt).toISOString(),
-      expiresAt: new Date(createdAt + this.ttlMs).toISOString()
+      expiresAt: new Date(createdAt + this.ttlMs).toISOString(),
     };
     this.pending.set(request.id, request);
     return request;

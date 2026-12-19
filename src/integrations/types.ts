@@ -1,4 +1,5 @@
-export type IntegrationState = "disabled" | "disconnected" | "connecting" | "connected" | "error";
+export type IntegrationState =
+  "disabled" | "disconnected" | "connecting" | "connected" | "error";
 
 export interface IntegrationHealth {
   ok: boolean;
