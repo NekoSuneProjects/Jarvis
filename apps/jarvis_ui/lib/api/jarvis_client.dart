@@ -46,6 +46,37 @@ class JarvisClient {
     return (_json(response)['integrations'] as List<dynamic>? ?? []);
   }
 
+  Future<Map<String, dynamic>> reconnectIntegration(String id) async {
+    final response = await http.post(
+      _uri('/api/v1/integrations/$id/reconnect'),
+      headers: _headers,
+    );
+    return _json(response);
+  }
+
+  Future<List<dynamic>> integrationLogs(String id, {int limit = 20}) async {
+    final response = await http.get(
+      _uri('/api/v1/integrations/$id/logs?limit=$limit'),
+      headers: _headers,
+    );
+    return (_json(response)['logs'] as List<dynamic>? ?? []);
+  }
+
+  Future<Map<String, dynamic>> mediaStatus() async {
+    final response = await http.get(_uri('/api/v1/media/status'), headers: _headers);
+    return _json(response);
+  }
+
+  /// [action] is `pause`, `resume`, `stop`, `next` or `previous`.
+  Future<Map<String, dynamic>> mediaAction(String action) async {
+    final response = await http.post(
+      _uri('/api/v1/media/$action'),
+      headers: _jsonHeaders,
+      body: '{}',
+    );
+    return _json(response);
+  }
+
   Future<List<dynamic>> timers() async {
     final response = await http.get(_uri('/api/v1/timers'), headers: _headers);
     return (_json(response)['timers'] as List<dynamic>? ?? []);

@@ -28,15 +28,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
   List<dynamic> devices = [];
   List<dynamic> approvals = [];
   List<dynamic> accounts = [];
+  Map<String, dynamic>? media;
 
   JarvisState state = JarvisState.idle;
   StreamSubscription<dynamic>? eventSubscription;
+  Timer? eventsRetry;
+  bool eventsLive = false;
   String? error;
 
   @override
   void initState() {
     super.initState();
     _refresh();
+    _loadMedia();
     _connectEvents();
   }
 
@@ -67,8 +71,27 @@ class _DashboardScreenState extends State<DashboardScreen> {
         error = null;
       });
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) {
+        setState(() {
+          health = null;
+          error = e.toString();
+        });
+      }
     }
+  }
+
+  /// Marks the live connection as lost and tries again in a few seconds.
+  void _eventsLost() {
+    if (!mounted) return;
+    setState(() => eventsLive = false);
+    eventsRetry?.cancel();
+    eventsRetry = Timer(const Duration(seconds: 3), () {
+      if (!mounted) return;
+      eventSubscription?.cancel();
+      _connectEvents();
+      setState(() {});
+      _refresh();
+    });
   }
 
   void _connectEvents() {
@@ -85,7 +108,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
               type.startsWith('device.') ||
               type.startsWith('approval.') ||
               type.startsWith('oauth.') ||
-              type.startsWith('routine.')) {
+              type.startsWith('routine.') ||
+              type.startsWith('integration.state') ||
+              type.startsWith('plugin.') ||
+              type.startsWith('network.')) {
             _refresh();
           }
           if (!mounted) return;
@@ -94,12 +120,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
             if (type == 'voice.thinking') state = JarvisState.thinking;
             if (type == 'voice.speaking') state = JarvisState.speaking;
             if (type == 'voice.idle') state = JarvisState.idle;
+            if (type == 'media.state' && event['payload'] is Map<String, dynamic>) {
+              media = {...?media, ...event['payload'] as Map<String, dynamic>};
+            }
           });
         },
         onError: (Object e) {
           if (mounted) setState(() => error = 'Event stream: $e');
+          _eventsLost();
         },
+        onDone: _eventsLost,
       );
+      eventsLive = true;
     } catch (e) {
       error = e.toString();
     }
@@ -187,6 +219,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   void dispose() {
     eventSubscription?.cancel();
+    eventsRetry?.cancel();
     input.dispose();
     super.dispose();
   }
@@ -392,24 +425,172 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  Color _stateColor(String? state) {
+    switch (state) {
+      case 'connected':
+        return const Color(0xFF57FF9A);
+      case 'connecting':
+        return Colors.amberAccent;
+      case 'error':
+        return Colors.redAccent;
+      case 'disabled':
+        return Colors.grey;
+      default:
+        return Colors.orangeAccent;
+    }
+  }
+
+  String _integrationDetail(dynamic item) {
+    final state = item['state']?.toString() ?? 'unknown';
+    final parts = <String>[item['mock'] == true ? '$state (mock)' : state];
+    final lastError = item['lastError'];
+    if (lastError != null && state != 'connected') parts.add(lastError.toString());
+    final nextRetry = DateTime.tryParse(item['nextRetryAt']?.toString() ?? '');
+    if (nextRetry != null) {
+      parts.add('retry at ${TimeOfDay.fromDateTime(nextRetry.toLocal()).format(context)}');
+    }
+    return parts.join(' · ');
+  }
+
+  Future<void> _loadMedia() async {
+    try {
+      final status = await widget.client.mediaStatus();
+      if (mounted) setState(() => media = status);
+    } catch (_) {
+      // A Core without the music player has nothing to show.
+    }
+  }
+
+  Future<void> _mediaAction(String action) async {
+    try {
+      final status = await widget.client.mediaAction(action);
+      if (mounted) setState(() => media = status);
+    } catch (e) {
+      if (mounted) setState(() => error = e.toString());
+    }
+  }
+
+  Widget _nowPlaying() {
+    final current = media?['current'] as Map<String, dynamic>?;
+    if (current == null) return const SizedBox.shrink();
+    final playing = media?['state'] == 'playing';
+    final title = media?['nowPlaying']?.toString() ?? current['title']?.toString() ?? '';
+    final zones = (media?['zones'] as List<dynamic>? ?? []).join(', ');
+    final detail = [
+      if (current['kind'] == 'radio') current['title'].toString(),
+      if (zones.isNotEmpty) 'on $zones',
+      if (media?['state'] == 'paused') 'paused',
+    ].join(' · ');
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('NOW PLAYING', style: TextStyle(letterSpacing: 1.5)),
+          const SizedBox(height: 6),
+          Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
+          if (detail.isNotEmpty)
+            Text(
+              detail,
+              style: const TextStyle(color: Colors.white54, fontSize: 12),
+            ),
+          Row(
+            children: [
+              IconButton(
+                tooltip: 'Previous',
+                icon: const Icon(Icons.skip_previous),
+                onPressed: () => _mediaAction('previous'),
+              ),
+              IconButton(
+                tooltip: playing ? 'Pause' : 'Play',
+                icon: Icon(playing ? Icons.pause : Icons.play_arrow),
+                onPressed: () => _mediaAction(playing ? 'pause' : 'resume'),
+              ),
+              IconButton(
+                tooltip: 'Next',
+                icon: const Icon(Icons.skip_next),
+                onPressed: () => _mediaAction('next'),
+              ),
+              IconButton(
+                tooltip: 'Stop',
+                icon: const Icon(Icons.stop),
+                onPressed: () => _mediaAction('stop'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _reconnect(dynamic item) async {
+    try {
+      await widget.client.reconnectIntegration(item['id'].toString());
+      await _refresh();
+    } catch (e) {
+      if (mounted) setState(() => error = e.toString());
+    }
+  }
+
+  Widget _statusRow(String title, String detail, String state) {
+    return ListTile(
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(Icons.circle, size: 10, color: _stateColor(state)),
+      title: Text(title),
+      subtitle: Text(detail, maxLines: 2, overflow: TextOverflow.ellipsis),
+    );
+  }
+
   Widget _statusPanel() {
+    final ai = health?['ai'] as Map<String, dynamic>?;
     return _panel(
       title: 'INTEGRATIONS',
       child: ListView(
         children: [
+          _statusRow(
+            'Jarvis Core',
+            health == null ? 'not reachable' : 'connected',
+            health == null ? 'error' : 'connected',
+          ),
+          _statusRow(
+            'Live updates',
+            eventsLive ? 'connected' : 'reconnecting…',
+            eventsLive ? 'connected' : 'connecting',
+          ),
+          if (ai != null)
+            _statusRow(
+              'AI · ${ai['provider']}',
+              ai['ok'] == true
+                  ? (ai['model']?.toString() ?? 'ok')
+                  : (ai['detail']?.toString() ?? 'not responding'),
+              ai['ok'] == true ? 'connected' : 'error',
+            ),
+          if (health?['network'] == 'offline')
+            _statusRow('Internet', 'offline: using cached answers', 'error'),
+          const SizedBox(height: 8),
           for (final item in integrations)
             ListTile(
               dense: true,
               contentPadding: EdgeInsets.zero,
-              title: Text(item['name']?.toString() ?? item['id'].toString()),
-              subtitle: Text(item['state']?.toString() ?? 'unknown'),
-              trailing: Icon(
+              leading: Icon(
                 Icons.circle,
                 size: 10,
-                color: item['state'] == 'connected'
-                    ? const Color(0xFF57FF9A)
-                    : Colors.orangeAccent,
+                color: _stateColor(item['state']?.toString()),
               ),
+              title: Text(item['name']?.toString() ?? item['id'].toString()),
+              subtitle: Text(
+                _integrationDetail(item),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: item['state'] == 'disabled'
+                  ? null
+                  : IconButton(
+                      tooltip: 'Reconnect',
+                      icon: const Icon(Icons.sync, size: 18),
+                      onPressed: () => _reconnect(item),
+                    ),
             ),
           const SizedBox(height: 12),
           const Text('ACCOUNTS', style: TextStyle(letterSpacing: 1.5)),
@@ -468,6 +649,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       title: 'ASSISTANT',
       child: ListView(
         children: [
+          _nowPlaying(),
           section('TIMERS', timers),
           section('ALARMS', alarms),
           section('REMINDERS', reminders),

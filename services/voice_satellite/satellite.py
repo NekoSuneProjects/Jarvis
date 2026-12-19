@@ -5,7 +5,8 @@ NekoSune Jarvis lightweight voice satellite.
 CPU-oriented pipeline:
   microphone -> sherpa-onnx keyword spotter -> Silero VAD -> SenseVoice -> Jarvis Core -> speaker
 
-It also speaks alarms, timers, reminders and announcements sent by the Core.
+It also speaks alarms, timers, reminders and announcements sent by the Core,
+and plays music and radio the Core sends to it (with mpv or ffplay).
 
 Models are not bundled. Pass local model paths on the command line.
 """
@@ -17,7 +18,9 @@ import io
 import json
 import os
 import queue
+import shutil
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -57,6 +60,11 @@ def args() -> argparse.Namespace:
     parser.add_argument("--device", type=int, default=None, help="Microphone index")
     parser.add_argument("--output-device", type=int, default=None, help="Speaker index")
     parser.add_argument("--mute", action="store_true", help="Never play audio")
+    parser.add_argument(
+        "--player",
+        default="auto",
+        help="Music and radio player: auto, mpv, ffplay or a path to one of them",
+    )
     parser.add_argument("--num-threads", type=int, default=2)
 
     parser.add_argument("--kws-tokens", type=existing_file, required=True)
@@ -143,6 +151,97 @@ def speak(
         post(cfg, "/api/v1/satellite/state", {"state": "idle"})
 
 
+class MediaPlayer:
+    """Plays music and radio the Core sends here, and says when a track ends."""
+
+    def __init__(self, cfg: argparse.Namespace) -> None:
+        self.cfg = cfg
+        self.lock = threading.Lock()
+        self.process: subprocess.Popen | None = None
+        self.generation = 0
+
+    def binary(self) -> str | None:
+        if self.cfg.player != "auto":
+            return self.cfg.player
+        return shutil.which("mpv") or shutil.which("ffplay")
+
+    def command(self, payload: dict) -> None:
+        action = payload.get("action")
+        if action == "play":
+            self.play(payload)
+        elif action == "stop":
+            self.stop()
+
+    def arguments(self, binary: str, url: str, payload: dict) -> list[str]:
+        volume = str(int(payload.get("volume") or 70))
+        start = float(payload.get("startAt") or 0)
+        # Local files are streamed from the Core, which wants the API token.
+        token = self.cfg.api_token if url.startswith(self.cfg.core_url.rstrip("/")) else ""
+        if Path(binary).name.lower().startswith("ffplay"):
+            args = [binary, "-nodisp", "-autoexit", "-loglevel", "error", "-volume", volume]
+            if start > 0:
+                args += ["-ss", f"{start:.1f}"]
+            if token:
+                args += ["-headers", f"Authorization: Bearer {token}\r\n"]
+            return args + ["-i", url]
+        args = [binary, "--no-video", "--really-quiet", f"--volume={volume}"]
+        if start > 0:
+            args.append(f"--start={start:.1f}")
+        if token:
+            args.append(f"--http-header-fields=Authorization: Bearer {token}")
+        return args + ["--", url]
+
+    def play(self, payload: dict) -> None:
+        self.stop()
+        url = str(payload.get("url") or "")
+        if url.startswith("/"):
+            url = self.cfg.core_url.rstrip("/") + url
+        binary = self.binary()
+        if self.cfg.mute or not binary or not url.startswith(("http://", "https://")):
+            reason = "muted" if self.cfg.mute else "no player (install mpv or ffplay)" if not binary else "bad URL"
+            post(self.cfg, "/api/v1/satellite/media", {"event": "error", "error": reason})
+            return
+        with self.lock:
+            self.generation += 1
+            generation = self.generation
+            self.process = subprocess.Popen(
+                self.arguments(binary, url, payload),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+            )
+            process = self.process
+        print(json.dumps({"type": "media.play", "title": payload.get("title")}), flush=True)
+        threading.Thread(target=self.wait, args=(process, generation), daemon=True).start()
+
+    def wait(self, process: subprocess.Popen, generation: int) -> None:
+        code = process.wait()
+        error = (process.stderr.read() if process.stderr else b"").decode(errors="replace")[-300:]
+        with self.lock:
+            if generation != self.generation:
+                return  # stopped or replaced on purpose
+            self.process = None
+        event = {"event": "ended"} if code == 0 else {"event": "error", "error": error.strip() or f"exit {code}"}
+        post(self.cfg, "/api/v1/satellite/media", event)
+
+    def stop(self) -> None:
+        with self.lock:
+            self.generation += 1
+            process, self.process = self.process, None
+        if process and process.poll() is None:
+            process.terminate()
+
+
+def read_media_command(cfg: argparse.Namespace, raw: str) -> dict | None:
+    """Return a media command in a Core event if it is meant for this satellite."""
+    event = json.loads(raw)
+    if event.get("type") != "media.output":
+        return None
+    payload = event.get("payload") or {}
+    device = str(payload.get("device") or "")
+    return payload if device.strip().casefold() == cfg.name.strip().casefold() else None
+
+
 def read_announcement(cfg: argparse.Namespace, raw: str) -> dict | None:
     """Return the announcement in a Core event if it is meant for this satellite."""
     event = json.loads(raw)
@@ -155,12 +254,18 @@ def read_announcement(cfg: argparse.Namespace, raw: str) -> dict | None:
     return payload
 
 
-def listen_for_announcements(cfg: argparse.Namespace, announcements: queue.Queue) -> None:
+def listen_for_announcements(
+    cfg: argparse.Namespace, announcements: queue.Queue, media: MediaPlayer
+) -> None:
     """Follow the Core's event stream, reconnecting whenever it drops."""
     # http -> ws and https -> wss
     url = "ws" + cfg.core_url.rstrip("/")[4:] + "/api/v1/events"
 
     def on_message(_socket, raw) -> None:
+        command = read_media_command(cfg, raw)
+        if command:
+            media.command(command)
+            return
         announcement = read_announcement(cfg, raw)
         if announcement:
             announcements.put(announcement)
@@ -244,9 +349,12 @@ def main() -> int:
     kws_stream = kws.create_stream()
 
     announcements: queue.Queue = queue.Queue()
+    media = MediaPlayer(cfg)
     threading.Thread(
-        target=listen_for_announcements, args=(cfg, announcements), daemon=True
+        target=listen_for_announcements, args=(cfg, announcements, media), daemon=True
     ).start()
+    # Tells the Core this satellite exists, so it can be chosen as a speaker.
+    post(cfg, "/api/v1/satellite/state", {"state": "idle"})
 
     state = "wake"
     last_wake = 0.0

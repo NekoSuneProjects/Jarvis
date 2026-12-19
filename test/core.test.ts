@@ -24,6 +24,11 @@ const { AlertService } = await import("../src/assistant/alerts.js");
 const { EventBus } = await import("../src/events/event-bus.js");
 const { speakable } = await import("../src/voice/speech.js");
 const { OpenAiCompatibleProvider } = await import("../src/ai/openai-compatible.js");
+const { OllamaProvider } = await import("../src/ai/ollama.js");
+const { AnthropicProvider } = await import("../src/ai/anthropic.js");
+const { CustomHttpProvider } = await import("../src/ai/custom-http.js");
+const { FallbackProvider } = await import("../src/ai/fallback.js");
+const { resolveAiSettings, settingsFor } = await import("../src/ai/settings.js");
 
 let nextCalls: AiToolCall[] = [];
 let lastRequest: ChatRequest | undefined;
@@ -364,4 +369,507 @@ test("window titles cannot run PowerShell", { skip: process.platform !== "win32"
   });
   assert.equal(status, 500);
   assert.equal(fs.existsSync(marker), false);
+});
+
+const sseBody = (lines: string[]) =>
+  new Response(lines.join("\n") + "\n", { headers: { "content-type": "text/event-stream" } });
+
+const toolMessages = (): ChatRequest => ({
+  messages: [
+    { role: "system", content: "You are Jarvis." },
+    { role: "user", content: "check docker" },
+    {
+      role: "assistant",
+      content: "",
+      toolCalls: [
+        { id: "call_a", name: "docker.ps", arguments: {} },
+        { id: "call_b", name: "docker.images", arguments: {} }
+      ]
+    },
+    { role: "tool", toolCallId: "call_a", content: JSON.stringify({ ok: true, result: [] }) },
+    { role: "tool", toolCallId: "call_b", content: JSON.stringify({ ok: false, error: "boom" }) }
+  ],
+  tools: [{ name: "docker.ps", description: "List containers", parameters: { type: "object", properties: {} } }]
+});
+
+test("provider presets fill in URLs and require what cloud services need", () => {
+  const groq = resolveAiSettings({ provider: "groq", model: "m", apiKeyEnv: "TEST_KEY" }, { TEST_KEY: "k" });
+  assert.equal(groq.baseUrl, "https://api.groq.com/openai/v1");
+  assert.equal(groq.apiKey, "k");
+  assert.throws(() => resolveAiSettings({ provider: "groq", model: "m" }), /API key/);
+  assert.throws(() => resolveAiSettings({ provider: "openai", apiKey: "k" }), /model name/);
+  assert.throws(() => resolveAiSettings({ provider: "custom-http" }), /base URL/);
+  assert.equal(resolveAiSettings({ provider: "lmstudio" }).baseUrl, "http://127.0.0.1:1234/v1");
+  assert.equal(resolveAiSettings({ provider: "anthropic" }).model, "claude-opus-5-5");
+
+  const ollama = resolveAiSettings({
+    provider: "ollama",
+    contextLength: 4096,
+    modelSettings: { "qwen*": { contextLength: 8192 }, "qwen2.5:3b": { temperature: 0.2 } }
+  });
+  assert.equal(settingsFor(ollama, "qwen2.5:3b").temperature, 0.2);
+  assert.equal(settingsFor(ollama, "qwen2.5:3b").contextLength, 4096);
+  assert.equal(settingsFor(ollama, "qwen3:8b").contextLength, 8192);
+});
+
+test("Ollama chats natively with the model's context length", async () => {
+  const provider = new OllamaProvider(
+    resolveAiSettings({
+      provider: "ollama",
+      modelSettings: { "qwen2.5:3b": { contextLength: 8192, systemPrompt: "Be brief." } }
+    })
+  );
+  let url = "";
+  let sent: any;
+  await withFetch(
+    (requestUrl, init) => {
+      url = requestUrl;
+      sent = JSON.parse(String(init.body));
+      return Response.json({
+        model: "qwen2.5:3b",
+        message: { content: "", tool_calls: [{ function: { name: "docker__ps", arguments: { all: true } } }] },
+        done: true
+      });
+    },
+    async () => {
+      const reply = await provider.chat(toolMessages());
+      assert.equal(reply.toolCalls[0].name, "docker.ps");
+      assert.deepEqual(reply.toolCalls[0].arguments, { all: true });
+    }
+  );
+  assert.equal(url, "http://127.0.0.1:11434/api/chat");
+  assert.equal(sent.options.num_ctx, 8192);
+  assert.equal(sent.messages[0].content, "You are Jarvis.\n\nBe brief.");
+  assert.equal(sent.messages[3].tool_name, "docker__ps");
+
+  const deltas: string[] = [];
+  await withFetch(
+    () =>
+      new Response(
+        [
+          JSON.stringify({ model: "qwen2.5:3b", message: { content: "Hel" }, done: false }),
+          JSON.stringify({ message: { content: "lo" }, done: false }),
+          JSON.stringify({ message: { content: "" }, done: true })
+        ].join("\n")
+      ),
+    async () => {
+      const reply = await provider.chatStream({ messages: [{ role: "user", content: "hi" }] }, (text) =>
+        deltas.push(text)
+      );
+      assert.equal(reply.content, "Hello");
+    }
+  );
+  assert.deepEqual(deltas, ["Hel", "lo"]);
+});
+
+test("OpenAI-compatible streaming joins text and tool call pieces", async () => {
+  const provider = new OpenAiCompatibleProvider(resolveAiSettings({ provider: "lmstudio", model: "local" }));
+  const deltas: string[] = [];
+  await withFetch(
+    () =>
+      sseBody([
+        'data: {"model":"local","choices":[{"delta":{"content":"On it"}}]}',
+        "",
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"docker__ps","arguments":"{\\"al"}}]}}]}',
+        "",
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"l\\":true}"}}]}}]}',
+        "",
+        "data: [DONE]"
+      ]),
+    async () => {
+      const reply = await provider.chatStream(toolMessages(), (text) => deltas.push(text));
+      assert.equal(reply.content, "On it");
+      assert.equal(reply.toolCalls[0].id, "call_1");
+      assert.equal(reply.toolCalls[0].name, "docker.ps");
+      assert.deepEqual(reply.toolCalls[0].arguments, { all: true });
+    }
+  );
+  assert.deepEqual(deltas, ["On it"]);
+});
+
+test("Anthropic gets tool results in one message and its turns replayed", async () => {
+  const provider = new AnthropicProvider(resolveAiSettings({ provider: "anthropic", apiKey: "test-key" }));
+  let sent: any;
+  let headers: Headers | undefined;
+  const event = (type: string, data: object) => [`event: ${type}`, `data: ${JSON.stringify({ type, ...data })}`, ""];
+  const deltas: string[] = [];
+
+  await withFetch(
+    (_url, init) => {
+      sent = JSON.parse(String(init.body));
+      headers = new Headers(init.headers);
+      return sseBody([
+        ...event("message_start", {
+          message: {
+            id: "msg_1", type: "message", role: "assistant", model: "claude-opus-5-5", content: [],
+            stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 }
+          }
+        }),
+        ...event("content_block_start", { index: 0, content_block: { type: "text", text: "" } }),
+        ...event("content_block_delta", { index: 0, delta: { type: "text_delta", text: "Checking" } }),
+        ...event("content_block_stop", { index: 0 }),
+        ...event("content_block_start", {
+          index: 1, content_block: { type: "tool_use", id: "toolu_1", name: "docker__ps", input: {} }
+        }),
+        ...event("content_block_delta", { index: 1, delta: { type: "input_json_delta", partial_json: '{"all":true}' } }),
+        ...event("content_block_stop", { index: 1 }),
+        ...event("message_delta", { delta: { stop_reason: "tool_use", stop_sequence: null }, usage: { output_tokens: 5 } }),
+        ...event("message_stop", {})
+      ]);
+    },
+    async () => {
+      const reply = await provider.chatStream(toolMessages(), (text) => deltas.push(text));
+      assert.equal(reply.content, "Checking");
+      assert.equal(reply.toolCalls[0].name, "docker.ps");
+      assert.deepEqual(reply.toolCalls[0].arguments, { all: true });
+      assert.equal((reply.providerData?.content as unknown[]).length, 2);
+
+      // A turn this provider produced goes back exactly as it came.
+      const next = toolMessages();
+      next.messages[2] = { ...next.messages[2], providerData: reply.providerData };
+      await provider.chat(next).catch(() => undefined);
+      assert.deepEqual(sent.messages[1].content, reply.providerData?.content);
+    }
+  );
+
+  assert.deepEqual(deltas, ["Checking"]);
+  assert.equal(sent.system, "You are Jarvis.");
+  assert.equal(sent.tools[0].name, "docker__ps");
+  assert.equal(sent.temperature, undefined);
+  assert.equal(sent.fallbacks, "default");
+  assert.equal(sent.thinking.block_binding.prefix_mismatch_behavior, "drop_block");
+  assert.match(headers?.get("anthropic-beta") ?? "", /thinking-binding-controls-2026-08-01/);
+  const results = sent.messages[2];
+  assert.equal(results.role, "user");
+  assert.deepEqual(results.content.map((block: any) => block.tool_use_id), ["call_a", "call_b"]);
+  assert.equal(results.content[1].is_error, true);
+});
+
+test("custom HTTP fills its template and reads the reply path", async () => {
+  const provider = new CustomHttpProvider(
+    resolveAiSettings({
+      provider: "custom-http",
+      baseUrl: "http://127.0.0.1:9999/generate",
+      model: "house-model",
+      requestTemplate: '{"model":"{{model}}","input":"{{messages}}","t":"{{temperature}}","q":"Q: {{prompt}}"}',
+      responsePath: "data.0.text"
+    })
+  );
+  let sent: any;
+  await withFetch(
+    (_url, init) => {
+      sent = JSON.parse(String(init.body));
+      return Response.json({ data: [{ text: " hi there " }] });
+    },
+    async () => {
+      const reply = await provider.chat({ messages: [{ role: "user", content: "hello" }] });
+      assert.equal(reply.content, "hi there");
+    }
+  );
+  assert.deepEqual(sent, {
+    model: "house-model",
+    input: [{ role: "user", content: "hello" }],
+    t: 0.7,
+    q: "Q: hello"
+  });
+});
+
+test("fallback routing moves on until a provider answers", async () => {
+  const failing: AiProvider = {
+    id: "down",
+    async chat() {
+      throw new Error("connection refused");
+    },
+    async chatStream(_request, onDelta) {
+      onDelta("partial");
+      throw new Error("dropped");
+    },
+    async health() {
+      return { ok: false, detail: "down" };
+    }
+  };
+  const router = new FallbackProvider([failing, ai]);
+  const reply = await router.chat({ messages: [{ role: "user", content: "hi" }] });
+  assert.equal(reply.provider, "fake");
+  assert.match(reply.fallbackFrom?.[0] ?? "", /connection refused/);
+  assert.equal((await router.health()).ok, true);
+  // Once text has streamed, a failure is reported rather than mixing two replies.
+  await assert.rejects(router.chatStream({ messages: [{ role: "user", content: "hi" }] }, () => {}), /dropped/);
+});
+
+test("chat streams as server-sent events and providers can be tested", async () => {
+  const response = await app.inject({ method: "POST", url: "/api/v1/chat/stream", payload: { message: "hello" } });
+  assert.equal(response.statusCode, 200);
+  assert.match(response.headers["content-type"] as string, /text\/event-stream/);
+  assert.match(response.body, /event: delta\ndata: \{"text":"done","step":0\}/);
+  assert.match(response.body, /event: done\ndata: .*"conversationId"/);
+
+  const test = await post("/api/v1/ai/test", {});
+  assert.equal(test.body.ok, true);
+  assert.equal(test.body.results[0].chat.text, "done");
+  const providers = await app.inject({ url: "/api/v1/ai/providers" });
+  assert.ok(providers.json().presets.some((preset: { id: string }) => preset.id === "anthropic"));
+});
+
+async function until(check: () => boolean | Promise<boolean>, ms = 3000) {
+  const end = Date.now() + ms;
+  while (!(await check())) {
+    if (Date.now() > end) throw new Error("Timed out waiting");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+test("device rules can only make a capability stricter", async () => {
+  await setPermission("utility.read", "allow");
+  const setRule = async (decision: string | null) =>
+    (
+      await app.inject({
+        method: "PATCH",
+        url: "/api/v1/devices/kitchen-pi/permissions/utility.read",
+        payload: { decision }
+      })
+    ).json();
+
+  assert.equal((await setRule("deny")).effective, "deny");
+  nextCalls = [{ id: "d1", name: "utility.time", arguments: {} }];
+  const kitchen = await post("/api/v1/chat", { message: "what time is it", deviceId: "kitchen-pi" });
+  assert.equal(kitchen.body.trace[0].ok, false);
+  assert.match(kitchen.body.trace[0].error, /Permission denied/);
+
+  nextCalls = [{ id: "d2", name: "utility.time", arguments: {} }];
+  const desk = await post("/api/v1/chat", { message: "what time is it", deviceId: "desk" });
+  assert.equal(desk.body.trace[0].ok, true);
+
+  // A device rule cannot loosen the global one.
+  await setPermission("utility.read", "ask");
+  assert.equal((await setRule("allow")).effective, "ask");
+  const rules = (await app.inject({ url: "/api/v1/devices/kitchen-pi/permissions" })).json().rules;
+  assert.deepEqual(rules, [{ capability: "utility.read", decision: "allow", effective: "ask" }]);
+  await setRule(null);
+  await setPermission("utility.read", "allow");
+});
+
+test("a routine waits for approval, then carries on", async () => {
+  await setPermission("files.write", "ask");
+  const created = await post("/api/v1/routines", {
+    name: "note it",
+    actions: [
+      { type: "tool", tool: "files.write_text", input: { path: "routine-note.txt", content: "from a routine" } },
+      { type: "tool", tool: "notifications.send", input: { title: "routine done", body: "ok" } }
+    ]
+  });
+  const id = created.body.routine.id;
+  const notificationTitles = async () =>
+    ((await app.inject({ url: "/api/v1/notifications" })).json().notifications as Array<{ title: string }>).map(
+      (item) => item.title
+    );
+
+  const first = await post(`/api/v1/routines/${id}/run`, {});
+  assert.equal(first.body.result.waiting, true);
+  assert.equal(fs.existsSync(workspaceFile("routine-note.txt")), false);
+  assert.ok((await notificationTitles()).includes('Routine "note it" needs approval'));
+  assert.equal((await post(`/api/v1/routines/${id}/run`, {})).status, 400);
+
+  const approved = await post(`/api/v1/approvals/${first.body.result.approval.id}`, { decision: "once" });
+  assert.equal(approved.body.routineResumed, true);
+  assert.equal(fs.readFileSync(workspaceFile("routine-note.txt"), "utf8"), "from a routine");
+  await until(async () => (await notificationTitles()).includes("routine done"));
+
+  // A denied step stops the routine and frees it to run again.
+  const second = await post(`/api/v1/routines/${id}/run`, {});
+  await post(`/api/v1/approvals/${second.body.result.approval.id}`, { decision: "deny" });
+  await until(async () => (await post(`/api/v1/routines/${id}/run`, {})).body.result?.waiting === true);
+});
+
+test("plugins declare dependencies and manifests", async () => {
+  const { PluginRegistry } = await import("../src/plugins/plugin-registry.js");
+  const { JarvisDatabase } = await import("../src/storage/database.js");
+  const { satisfies, pluginManifestSchema } = await import("../src/plugins/manifest.js");
+
+  assert.ok(satisfies("1.4.2", "^1.2.0"));
+  assert.ok(!satisfies("2.0.0", "^1.2.0"));
+  assert.ok(satisfies("0.2.5", "~0.2.1"));
+  assert.ok(!satisfies("0.3.0", "^0.2.0"));
+  assert.ok(satisfies("1.0.0", ">=0.9.0 <2.0.0"));
+  assert.ok(satisfies("3.1.0", "^1.0.0 || ^3.0.0"));
+
+  const database = new JarvisDatabase();
+  const registry = new PluginRegistry(database);
+  const ping = { name: "test.ping", description: "", capability: "test.read", execute: async () => "pong" };
+  registry.register({ id: "test-base", name: "Base", version: "1.2.0", tools: [] });
+  registry.register({ id: "test-addon", name: "Addon", version: "0.1.0", tools: [ping], dependencies: { "test-base": "^1.0.0" } });
+  registry.register({
+    id: "test-picky",
+    name: "Picky",
+    version: "0.1.0",
+    tools: [],
+    dependencies: { "test-base": "^2.0.0", "test-missing": "*" }
+  });
+
+  assert.equal(registry.isEnabled("test-addon"), true);
+  assert.deepEqual(registry.problems("test-picky"), ["needs test-base ^2.0.0, found 1.2.0", "needs plugin test-missing *"]);
+  assert.deepEqual(registry.setEnabled("test-base", false).affected, ["test-addon"]);
+  assert.equal(registry.isEnabled("test-addon"), false);
+  assert.deepEqual(registry.tools(), []);
+  assert.throws(() => registry.setEnabled("test-picky", true), /Cannot enable test-picky/);
+  registry.setEnabled("test-base", true);
+  assert.throws(
+    () =>
+      registry.register({
+        id: "test-future",
+        name: "Future",
+        version: "1.0.0",
+        tools: [],
+        manifest: pluginManifestSchema.parse({ id: "test-future", name: "Future", version: "1.0.0", jarvis: ">=99.0.0" })
+      }),
+    /needs Jarvis >=99.0.0/
+  );
+  database.close();
+
+  const schema = (await app.inject({ url: "/api/v1/plugins/manifest-schema" })).json();
+  assert.ok(schema.definitions.JarvisPluginManifest);
+  const manifest = (await app.inject({ url: "/api/v1/plugins/weather/manifest" })).json();
+  assert.equal(manifest.id, "weather");
+  assert.ok(manifest.capabilities.includes("weather.read"));
+});
+
+test("external plugins load from a folder and update from a verified zip", async () => {
+  const { createHash } = await import("node:crypto");
+  const JSZip = (await import("jszip")).default;
+  const { loadExternalPlugins, checkForUpdate, installUpdate } = await import("../src/plugins/external.js");
+
+  const root = path.join(temp, "plugins");
+  const folder = path.join(root, "greeter");
+  fs.mkdirSync(folder, { recursive: true });
+  const manifest = (version: string) =>
+    JSON.stringify({
+      id: "greeter",
+      name: "Greeter",
+      version,
+      main: "index.mjs",
+      capabilities: ["greeter.read"],
+      updateUrl: "http://plugins.test/greeter.json"
+    });
+  const code = (greeting: string) =>
+    `export function createPlugin() { return { tools: [{ name: "greeter.hello", description: "Say hello", capability: "greeter.read", execute: async () => "${greeting}" }] }; }`;
+  fs.writeFileSync(path.join(folder, "jarvis-plugin.json"), manifest("1.0.0"));
+  fs.writeFileSync(path.join(folder, "index.mjs"), code("hello"));
+  fs.mkdirSync(path.join(root, "broken"));
+  fs.writeFileSync(path.join(root, "broken", "jarvis-plugin.json"), JSON.stringify({ id: "Bad Id" }));
+
+  const loaded = await loadExternalPlugins(root, {});
+  assert.equal(loaded.plugins.length, 1);
+  assert.equal(loaded.errors.length, 1);
+  const [plugin] = loaded.plugins;
+  assert.equal(await plugin.tools[0].execute({}), "hello");
+
+  const zip = new JSZip();
+  zip.file("greeter/jarvis-plugin.json", manifest("1.1.0"));
+  zip.file("greeter/index.mjs", code("hello again"));
+  const bytes = await zip.generateAsync({ type: "nodebuffer" });
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+
+  await withFetch(
+    (url) =>
+      url.endsWith("greeter.json")
+        ? Response.json({ version: "1.1.0", url: "http://plugins.test/greeter-1.1.0.zip", sha256 })
+        : new Response(bytes),
+    async () => {
+      const update = await checkForUpdate(plugin);
+      assert.equal(update.available, true);
+      await assert.rejects(installUpdate(plugin, { ...update.release!, sha256: "0".repeat(64) }), /sha256/);
+      assert.equal((await installUpdate(plugin, update.release!)).to, "1.1.0");
+    }
+  );
+
+  const reloaded = await loadExternalPlugins(root, {});
+  assert.equal(reloaded.plugins[0].version, "1.1.0");
+  assert.equal(await reloaded.plugins[0].tools[0].execute({}), "hello again");
+  assert.ok(fs.readdirSync(root).some((name) => name.startsWith(".greeter.backup-")));
+});
+
+test("webhook sources are managed through the API", async () => {
+  const created = await post("/api/v1/webhooks/sources", { name: "ci" });
+  assert.equal(created.status, 200);
+  const send = (secret: string) =>
+    app.inject({
+      method: "POST",
+      url: "/api/v1/webhooks/in/ci",
+      headers: { "x-jarvis-webhook-secret": secret },
+      payload: { build: "green" }
+    });
+  assert.equal((await send("wrong")).statusCode, 401);
+  assert.equal((await send(created.body.secret)).statusCode, 202);
+  assert.equal((await post("/api/v1/secrets", { name: "webhook.in.ci", value: "x" })).status, 400);
+  const sources = (await app.inject({ url: "/api/v1/webhooks/sources" })).json().sources;
+  assert.ok(sources.some((source: { name: string }) => source.name === "ci"));
+});
+
+test("integration status, logs and capabilities are reported", async () => {
+  const list = (await app.inject({ url: "/api/v1/integrations" })).json().integrations;
+  const homeAssistant = list.find((item: { id: string }) => item.id === "home-assistant");
+  assert.equal(homeAssistant.state, "disabled");
+  assert.equal(homeAssistant.mock, false);
+
+  assert.equal((await post("/api/v1/integrations/home-assistant/reconnect", {})).body.ok, true);
+  const logs = (await app.inject({ url: "/api/v1/integrations/home-assistant/logs" })).json().logs;
+  assert.ok(logs.some((entry: { message: string }) => entry.message === "Reconnect requested"));
+
+  const capabilities = (await app.inject({ url: "/api/v1/capabilities" })).json().capabilities;
+  const weather = capabilities.find((item: { capability: string }) => item.capability === "weather.read");
+  assert.ok(weather.tools.includes("weather.current"));
+  assert.equal(weather.available, true);
+  const smartHome = capabilities.find((item: { capability: string }) => item.capability === "smart-home.control");
+  assert.ok(smartHome.integrations.includes("home-assistant"));
+});
+
+test("SSH, Shelly and Tasmota passwords come from the vault first", async () => {
+  const { SshIntegration } = await import("../src/integrations/ssh.js");
+  const { TasmotaIntegration } = await import("../src/integrations/lan-smart-home.js");
+  const { deviceSecretName } = await import("../src/security/credentials.js");
+
+  assert.equal(deviceSecretName("SSH_PASSWORD", "nas-box"), "SSH_PASSWORD_NAS_BOX");
+  const vault: Record<string, string> = { SSH_PASSWORD_NAS: "from-vault" };
+  const ssh = new SshIntegration(
+    {
+      nas: { host: "10.0.0.2", username: "pi", password: "from-env" },
+      pi: { host: "10.0.0.3", username: "pi", password: "from-env" }
+    },
+    (alias, kind) => (kind === "password" ? vault[deviceSecretName("SSH_PASSWORD", alias)] ?? "" : "")
+  );
+  assert.deepEqual(ssh.listHosts().map((host) => host.passwordSource), ["vault", "env"]);
+
+  let url = "";
+  const tasmota = new TasmotaIntegration(
+    { desk: { url: "http://10.0.0.9", username: "admin", password: "env-pass" } },
+    () => "vault-pass"
+  );
+  await withFetch(
+    (requestUrl) => {
+      url = requestUrl;
+      return Response.json({ POWER: "ON" });
+    },
+    async () => {
+      await tasmota.power("desk", true);
+    }
+  );
+  assert.match(url, /password=vault-pass/);
+  assert.equal(tasmota.list()[0].passwordSource, "vault");
+});
+
+test("satellites become speakers and the media routes answer", async () => {
+  await post("/api/v1/satellite/state", { state: "idle", deviceId: "kitchen" });
+  const status = (await app.inject({ url: "/api/v1/media/status" })).json();
+  assert.equal(status.state, "stopped");
+  assert.ok(status.speakers.some((speaker: { id: string; kind: string }) => speaker.id === "kitchen" && speaker.kind === "satellite"));
+  assert.ok(status.speakers.some((speaker: { id: string }) => speaker.id === "core"));
+
+  assert.equal((await post("/api/v1/media/pause", {})).status, 200, "pausing nothing is fine");
+  const next = await post("/api/v1/media/next", {});
+  assert.equal(next.status, 400);
+  assert.match(next.body.error, /Nothing is queued/);
+  assert.equal((await post("/api/v1/media/explode", {})).status, 404);
+  assert.equal((await post("/api/v1/satellite/media", { event: "ended" })).status, 400);
+  assert.equal((await post("/api/v1/satellite/media", { deviceId: "kitchen", event: "ended" })).body.ok, true);
+  assert.equal((await app.inject({ url: "/api/v1/media/tracks/nope/stream" })).statusCode, 404);
 });

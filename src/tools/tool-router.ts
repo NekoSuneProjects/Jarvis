@@ -2,6 +2,14 @@ import type { AiToolDefinition } from "../ai/types.js";
 import type { JarvisTool, PluginRegistry } from "../plugins/plugin-registry.js";
 import { PermissionManager } from "../permissions/permission-manager.js";
 
+export interface ToolExecution {
+  tool: string;
+  pluginId: string;
+  ok: boolean;
+  ms: number;
+  error?: string;
+}
+
 interface RegisteredTool {
   tool:JarvisTool;
   pluginId:string;
@@ -9,6 +17,8 @@ interface RegisteredTool {
 
 export class ToolRouter {
   private readonly tools = new Map<string, RegisteredTool>();
+  /** Called after every tool run, for logging. */
+  onExecuted?: (execution: ToolExecution) => void;
 
   constructor(
     private readonly permissions: PermissionManager,
@@ -45,10 +55,10 @@ export class ToolRouter {
     );
   }
 
-  aiDefinitions(): AiToolDefinition[] {
+  aiDefinitions(deviceId?: string | null): AiToolDefinition[] {
     return this.enabledEntries()
       .filter(({tool,pluginId}) =>
-        this.permissions.get(tool.capability) !== "deny" &&
+        this.permissions.get(tool.capability, deviceId) !== "deny" &&
         (this.plugins.get(pluginId)?.configured?.(tool) ?? true)
       )
       .map(({tool}) => ({
@@ -65,7 +75,7 @@ export class ToolRouter {
   async execute(
     name: string,
     input: unknown,
-    options: { approved?: boolean } = {}
+    options: { approved?: boolean; deviceId?: string | null } = {}
   ): Promise<unknown> {
     const registered = this.tools.get(name);
 
@@ -77,7 +87,21 @@ export class ToolRouter {
       throw new Error(`Plugin disabled: ${registered.pluginId}`);
     }
 
-    this.permissions.assertAllowed(registered.tool.capability, options.approved);
-    return registered.tool.execute(input);
+    this.permissions.assertAllowed(registered.tool.capability, options.approved, options.deviceId);
+    const started = Date.now();
+    try {
+      const result = await registered.tool.execute(input);
+      this.onExecuted?.({ tool: name, pluginId: registered.pluginId, ok: true, ms: Date.now() - started });
+      return result;
+    } catch (error) {
+      this.onExecuted?.({
+        tool: name,
+        pluginId: registered.pluginId,
+        ok: false,
+        ms: Date.now() - started,
+        error: error instanceof Error ? error.message : String(error)
+      });
+      throw error;
+    }
   }
 }

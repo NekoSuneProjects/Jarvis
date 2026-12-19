@@ -11,6 +11,8 @@ It uses sherpa-onnx for:
 
 Replies are spoken through the Core's text-to-speech. The satellite also chimes and speaks when an alarm, timer or reminder goes off, and when something is announced.
 
+It can play music and radio too ("play jazz radio in the bedroom"). Install [mpv](https://mpv.io) or ffmpeg's `ffplay` on the satellite for that. Several satellites can play the same thing at once; they start together but are not sample-synced.
+
 No GPU is required.
 
 ## Install
@@ -57,6 +59,7 @@ The Core needs one of these:
 - `--name bedroom`: the name used to announce to this satellite. Defaults to the computer's name.
 - `--device` and `--output-device`: microphone and speaker. List them with `python -m sounddevice`.
 - `--mute`: never play audio.
+- `--player`: `auto` (mpv, then ffplay), `mpv`, `ffplay`, or a path to one of them.
 
 Announce from anywhere (leave out `device` for every satellite):
 

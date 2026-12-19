@@ -63,11 +63,31 @@ const DEFAULT_RULES: PermissionRule[] = [
   { capability: "files.write", decision: "ask" },
   { capability: "files.delete", decision: "deny" },
   { capability: "system.shell", decision: "ask" },
-  { capability: "system.admin", decision: "deny" }
+  { capability: "system.admin", decision: "deny" },
+  { capability: "plugins.read", decision: "allow" },
+  { capability: "plugins.manage", decision: "ask" },
+  { capability: "news.read", decision: "allow" },
+  { capability: "news.settings", decision: "allow" },
+  { capability: "weather.settings", decision: "allow" },
+  { capability: "network.read", decision: "allow" },
+  { capability: "network.control", decision: "ask" },
+  { capability: "system.audio", decision: "allow" },
+  { capability: "system.services", decision: "ask" },
+  { capability: "system.tasks", decision: "ask" },
+  { capability: "system.startup", decision: "ask" }
 ];
+
+const STRICTNESS: Record<PermissionDecision, number> = { allow: 0, ask: 1, deny: 2 };
+
+export const PERMISSION_DECISIONS: readonly PermissionDecision[] = ["allow", "ask", "deny"];
 
 export class PermissionManager {
   private readonly rules = new Map<string, PermissionDecision>();
+  /**
+   * Rules for one device. They only take effect when stricter than the global rule, so
+   * a client that names a device can never gain a permission by doing so.
+   */
+  private readonly deviceRules = new Map<string, Map<string, PermissionDecision>>();
 
   constructor(
     private readonly database?: JarvisDatabase,
@@ -80,10 +100,29 @@ export class PermissionManager {
     for (const rule of [...rules, ...saved]) {
       this.rules.set(rule.capability, rule.decision);
     }
+
+    const deviceSaved = (this.database?.db
+      .prepare("SELECT device_id,capability,decision FROM device_permissions")
+      .all() ?? []) as Array<{ device_id: string; capability: string; decision: PermissionDecision }>;
+    for (const row of deviceSaved) {
+      this.deviceMap(row.device_id).set(row.capability, row.decision);
+    }
   }
 
-  get(capability: string): PermissionDecision {
-    return this.rules.get(capability) ?? "ask";
+  private deviceMap(deviceId: string) {
+    let map = this.deviceRules.get(deviceId);
+    if (!map) {
+      map = new Map();
+      this.deviceRules.set(deviceId, map);
+    }
+    return map;
+  }
+
+  /** The decision for a capability; for a device, its own rule when that is stricter. */
+  get(capability: string, deviceId?: string | null): PermissionDecision {
+    const global = this.rules.get(capability) ?? "ask";
+    const own = deviceId ? this.deviceRules.get(deviceId)?.get(capability) : undefined;
+    return own && STRICTNESS[own] > STRICTNESS[global] ? own : global;
   }
 
   set(capability: string, decision: PermissionDecision): void {
@@ -99,6 +138,42 @@ export class PermissionManager {
       .run(capability, decision, new Date().toISOString());
   }
 
+  /** A starting rule for a capability nothing has set yet, such as one a plugin brings. */
+  setDefault(capability: string, decision: PermissionDecision): void {
+    if (!this.rules.has(capability)) this.rules.set(capability, decision);
+  }
+
+  /** Sets or, with null, removes a device's rule for a capability. */
+  setForDevice(deviceId: string, capability: string, decision: PermissionDecision | null): void {
+    if (decision === null) {
+      this.deviceRules.get(deviceId)?.delete(capability);
+      this.database?.db
+        .prepare("DELETE FROM device_permissions WHERE device_id=? AND capability=?")
+        .run(deviceId, capability);
+      return;
+    }
+    this.deviceMap(deviceId).set(capability, decision);
+    this.database?.db
+      .prepare(
+        `INSERT INTO device_permissions (device_id,capability,decision,updated_at)
+         VALUES (?,?,?,?)
+         ON CONFLICT(device_id,capability) DO UPDATE SET
+           decision=excluded.decision,
+           updated_at=excluded.updated_at`
+      )
+      .run(deviceId, capability, decision, new Date().toISOString());
+  }
+
+  listForDevice(deviceId: string) {
+    return [...(this.deviceRules.get(deviceId) ?? new Map<string, PermissionDecision>())].map(
+      ([capability, decision]) => ({
+        capability,
+        decision,
+        effective: this.get(capability, deviceId)
+      })
+    );
+  }
+
   list(): PermissionRule[] {
     return [...this.rules.entries()].map(([capability, decision]) => ({
       capability,
@@ -107,8 +182,8 @@ export class PermissionManager {
   }
 
   /** `approved` satisfies an "ask" rule for one call. It never overrides "deny". */
-  assertAllowed(capability: string, approved = false): void {
-    const decision = this.get(capability);
+  assertAllowed(capability: string, approved = false, deviceId?: string | null): void {
+    const decision = this.get(capability, deviceId);
     if (decision === "deny") throw new Error(`Permission denied: ${capability}`);
     if (decision === "ask" && !approved) throw new ApprovalRequiredError(capability);
   }

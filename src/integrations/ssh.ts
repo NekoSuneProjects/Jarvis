@@ -10,7 +10,11 @@ export interface SshHostConfig {
 }
 
 export class SshIntegration {
-  constructor(private readonly hosts:Record<string,SshHostConfig>){}
+  constructor(
+    private readonly hosts:Record<string,SshHostConfig>,
+    /** Vault lookup by host alias; a vault value wins over a password in SSH_HOSTS_JSON. */
+    private readonly secret:(alias:string,kind:"password"|"passphrase")=>string=()=>""
+  ){}
 
   listHosts(){
     return Object.entries(this.hosts).map(([name,host])=>({
@@ -18,19 +22,23 @@ export class SshIntegration {
       host:host.host,
       port:host.port ?? 22,
       username:host.username,
-      auth:host.privateKeyPath?"key":host.password?"password":"agent/none"
+      auth:host.privateKeyPath?"key":(this.secret(name,"password")||host.password)?"password":"agent/none",
+      passwordSource:this.secret(name,"password")?"vault":host.password?"env":"none"
     }));
   }
 
   private async connectionConfig(name:string){
     const host=this.hosts[name];
     if(!host) throw new Error(`Unknown SSH host: ${name}`);
+    const password=this.secret(name,"password") || host.password;
+    const passphrase=this.secret(name,"passphrase");
     return {
       host:host.host,
       port:host.port ?? 22,
       username:host.username,
-      ...(host.password?{password:host.password}:{}),
-      ...(host.privateKeyPath?{privateKey:await fs.readFile(host.privateKeyPath)}:{})
+      ...(password?{password}:{}),
+      ...(host.privateKeyPath?{privateKey:await fs.readFile(host.privateKeyPath)}:{}),
+      ...(passphrase?{passphrase}:{})
     };
   }
 

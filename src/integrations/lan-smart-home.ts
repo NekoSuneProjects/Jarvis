@@ -11,6 +11,10 @@ function basicHeaders(device:NamedHttpDevice):Record<string,string>{
   };
 }
 
+function passwordSource(device:NamedHttpDevice,vaultValue:string){
+  return vaultValue?"vault":device.password?"env":"none";
+}
+
 export class HueIntegration {
   constructor(private readonly baseUrl:string,private readonly username:()=>string){}
 
@@ -53,16 +57,24 @@ export class HueIntegration {
 }
 
 export class ShellyIntegration {
-  constructor(private readonly devices:Record<string,NamedHttpDevice>){}
+  constructor(
+    private readonly devices:Record<string,NamedHttpDevice>,
+    /** Vault lookup by device name; a vault value wins over a password in .env. */
+    private readonly secret:(name:string)=>string=()=>""
+  ){}
 
   list(){
-    return Object.entries(this.devices).map(([name,device])=>({name,url:device.url}));
+    return Object.entries(this.devices).map(([name,device])=>({
+      name,
+      url:device.url,
+      passwordSource:passwordSource(device,this.secret(name))
+    }));
   }
 
-  private device(name:string){
+  private device(name:string):NamedHttpDevice{
     const device=this.devices[name];
     if(!device) throw new Error(`Unknown Shelly device: ${name}`);
-    return device;
+    return {...device,password:this.secret(name) || device.password};
   }
 
   async rpc(name:string,method:string,params:Record<string,unknown>={}){
@@ -92,16 +104,24 @@ export class ShellyIntegration {
 }
 
 export class TasmotaIntegration {
-  constructor(private readonly devices:Record<string,NamedHttpDevice>){}
+  constructor(
+    private readonly devices:Record<string,NamedHttpDevice>,
+    /** Vault lookup by device name; a vault value wins over a password in .env. */
+    private readonly secret:(name:string)=>string=()=>""
+  ){}
 
   list(){
-    return Object.entries(this.devices).map(([name,device])=>({name,url:device.url}));
+    return Object.entries(this.devices).map(([name,device])=>({
+      name,
+      url:device.url,
+      passwordSource:passwordSource(device,this.secret(name))
+    }));
   }
 
-  private device(name:string){
+  private device(name:string):NamedHttpDevice{
     const device=this.devices[name];
     if(!device) throw new Error(`Unknown Tasmota device: ${name}`);
-    return device;
+    return {...device,password:this.secret(name) || device.password};
   }
 
   async command(name:string,command:string){

@@ -1,0 +1,804 @@
+# NekoSune Jarvis — Done
+
+Completed items moved out of `TODO.md`, kept under the same headings.
+
+---
+
+# Current Implementation Progress
+
+Implemented in the repository so far:
+
+- [x] TypeScript Jarvis Core
+- [x] Environment configuration and validation
+- [x] Ollama / OpenAI-compatible chat endpoint
+- [x] Permission manager
+- [x] Plugin registry and permission-aware tool router
+- [x] SQLite persistence
+- [x] WebSocket event stream
+- [x] Local notes, lists, timers, alarms and reminders
+- [x] Local scheduler for timer/alarm/reminder events
+- [x] Integration manager and health/status reporting
+- [x] Home Assistant REST integration
+- [x] MQTT publish/subscribe integration
+- [x] SearXNG web search integration
+- [x] Open-Meteo current weather integration
+- [x] Spotify search/basic playback controls
+- [x] Sandboxed local text file tools
+- [x] Docker list/log/start/stop/restart tools
+- [x] Wake-on-LAN tool
+- [x] Piper CPU TTS provider
+- [x] GitHub Actions TypeScript CI
+- [x] Cross-platform desktop URL/app launch tools
+- [x] Clipboard and desktop screenshot tools
+- [x] Playwright Chromium browser automation
+- [x] Google Gmail/Calendar/Drive token-based REST tools
+- [x] Discord bot-mode REST tools
+- [x] GitHub PAT REST tools
+- [x] Manual multi-action routine engine
+- [x] Flutter cross-platform HUD client
+- [x] Animated Jarvis orb and responsive dashboard
+- [x] Flutter chat/API client and WebSocket event client
+- [x] OpenAI-compatible native function/tool calling loop
+- [x] Persistent conversation history
+- [x] Explicit SQLite long-term memory tools
+- [x] sherpa-onnx CPU wake-word + VAD + SenseVoice satellite
+- [x] Secure device pairing and heartbeat registry
+- [x] Zero-dependency Node remote agent
+- [x] Remote agent command queue and result reporting
+- [x] PDF/DOCX/XLSX/PPTX generation tools
+- [x] Jellyfin/Plex/Kodi media tools
+- [x] Internet radio search tools
+- [x] Local music scanning and metadata search
+- [x] Event/time/MQTT/voice/webhook routine triggers
+- [x] Persistent notification center and notification tools
+- [x] Home Assistant AI tool integration
+- [x] MQTT AI publish/subscribe tools
+- [x] Calculator/unit conversion/time utilities
+- [x] Place geocoding and weather-by-place
+- [x] No-key YouTube search through SearXNG
+- [x] Flutter persistent conversations, devices and notification panels
+- [x] SSH saved-host command integration
+- [x] Docker images/stats/inspect and Compose controls
+- [x] Cross-platform systeminformation monitoring suite
+- [x] Playwright tabs/forms/uploads/download capture
+- [x] Permission-gated mouse/keyboard/window automation
+- [x] Protected local shell, process kill and system power controls
+- [x] Recursive workspace file search/copy/move/delete
+- [x] RRULE recurring alarms/reminders and timer pause/resume/add/cancel
+- [x] Edge TTS online no-key fallback beside Piper
+- [x] mDNS/Bonjour + SSDP/UPnP discovery and Jarvis LAN advertisement
+- [x] Native desktop notification delivery with persistent fallback
+- [x] Optional bearer-token Core API protection for LAN clients
+- [x] Flutter REST/WebSocket API-token support
+- [x] Approval-gated local shell and process termination
+- [x] AI model discovery and embeddings APIs
+- [x] Expanded Spotify queue/library/device/playlist controls
+- [x] Expanded Gmail/Calendar/Drive management tools
+- [x] AES-256-GCM encrypted local secret vault
+- [x] Persistent plugin enable/disable with execution enforcement
+- [x] Searchable sensitive-action audit log API
+- [x] Android ADB device/app/input/screenshot tools
+- [x] Direct LAN Hue/Shelly/Tasmota integrations
+- [x] Workspace-safe multimodal vision endpoint
+- [x] Safe-method HTTP retry/rate-limit handling
+- [x] News/image/video/site/date-filtered SearXNG search tools
+- [x] PDF/DOCX reading and search tools
+- [x] XLSX reading and cell/formula editing
+- [x] PPTX text extraction
+- [x] Approval flow for "ask" permissions (allow once / always allow / deny) in Core and Flutter
+- [x] Permission decisions saved across restarts
+- [x] Core test suite (`npm test`)
+- [x] Voice satellite API-token support
+
+> Checked items below mean the implementation exists in code. Items may still need UI, platform testing, OAuth setup, richer error handling, or end-to-end tests before the overall integration is considered production-ready.
+
+---
+
+# Core Integration Framework
+
+- [x] Create shared integration interface
+- [x] Add integration enable/disable toggle
+- [x] Add per-integration permissions
+- [x] Add OAuth token storage foundation
+- [x] Add API key storage foundation
+- [x] Add encrypted secrets storage
+- [x] Add refresh-token support (untested against real providers)
+- [x] Add integration health checks
+- [x] Add rate-limit handling foundation
+- [x] Add retry handling
+- [x] Add timeout handling
+- [x] Add audit logs for sensitive actions
+- [x] Add integration versioning
+- [x] Use the encrypted secret vault for integration credentials (`.env` is the fallback)
+- [x] Add parameter schemas to every AI tool
+- [x] Offer the AI only relevant, configured tools per message
+- [x] Add WebSocket event support
+- [x] Create plugin manifest format
+- [x] Add per-device permissions
+- [x] Add connection status UI
+- [x] Add reconnect support
+- [x] Add integration logs
+- [x] Add integration capability discovery
+- [x] Add plugin dependency system
+- [x] Add plugin update system
+- [x] Add integration test framework
+- [x] Move SSH, Shelly and Tasmota passwords into the vault
+- [x] Run approval requests for routine actions
+- [x] Add mock integration mode for development
+- [x] Add offline fallback support where possible
+- [x] Add webhook event support
+- [x] Add scheduled polling support
+- [x] Add background event queue
+- [x] Add integration error notifications
+
+---
+
+# AI Providers
+
+## Ollama
+
+- [x] Add Ollama-compatible endpoint setting
+- [x] Add custom base URL
+- [x] Add model selection
+- [x] Add model auto-discovery
+- [x] Add chat completion support
+- [x] Add tool calling support
+- [x] Add vision model support
+- [x] Add embeddings support
+- [x] Add connection test
+- [x] Add timeout / reconnect handling
+- [x] Add temperature setting
+- [x] Add system prompt setting
+- [x] Add streaming responses
+- [x] Add per-model settings
+- [x] Add context length setting
+
+## OpenAI-Compatible APIs
+
+- [x] Add generic OpenAI-compatible provider
+- [x] Add endpoint setting
+- [x] Add API key setting
+- [x] Add model selection foundation
+- [x] Add tool calls
+- [x] Add vision
+- [x] Add streaming
+- [x] Add embeddings
+- [x] Add provider presets
+- [x] Add connection test
+
+## Future AI Providers
+
+- [x] Anthropic-compatible provider
+- [x] Gemini provider (through Google's OpenAI-compatible endpoint)
+- [x] Groq provider
+- [x] OpenRouter provider
+- [x] Local llama.cpp provider
+- [x] LM Studio provider
+- [x] Custom HTTP AI provider
+- [x] Multi-provider fallback routing
+
+---
+
+# Voice Integrations
+
+## Piper
+
+- [x] Add Piper TTS provider
+- [x] Add speed control
+- [x] Add pitch control where supported
+
+## Edge TTS
+
+- [x] Add Edge TTS provider
+- [x] Add voice list
+- [x] Add locale selection foundation
+- [x] Add online/offline detection
+
+---
+
+# Search / Web Integrations
+
+## SearXNG
+
+- [x] Add SearXNG endpoint
+- [x] Add search query tool
+- [x] Add categories
+- [x] Add safe-search setting
+- [x] Add result count setting
+- [x] Add language setting
+- [x] Add timeout handling
+
+## General Web Search
+
+- [x] Add news search
+- [x] Add image search
+- [x] Add video search
+- [x] Add site-specific search
+- [x] Add date-filtered search
+
+## Playwright
+
+- [x] Add browser launch
+- [x] Add Chromium support
+- [x] Add open URL
+- [x] Add webpage reading
+- [x] Add click
+- [x] Add typing
+- [x] Add form filling
+- [x] Add tab control
+- [x] Add downloads
+- [x] Add uploads
+- [x] Add page screenshots
+- [x] Add browser action confirmation for sensitive actions
+
+---
+
+# Google Integrations
+
+## Gmail
+
+- [x] Add Google OAuth (untested, see "Last" stage)
+- [x] Add Gmail connection
+- [x] Read inbox foundation
+- [x] Search email
+- [x] Read email thread
+- [x] Draft email
+- [x] Reply to email foundation
+- [x] Send email
+- [x] Mark read/unread
+- [x] Archive email
+- [x] Delete email
+- [x] Apply labels
+- [x] Create labels
+- [x] Approval before sending
+
+## Google Calendar
+
+- [x] Read calendars
+- [x] List events
+- [x] Read event details
+- [x] Create event
+- [x] Update event
+- [x] Delete event
+- [x] Find free time
+- [x] Multiple calendar support
+
+## Google Drive
+
+- [x] Browse files
+- [x] Search files
+- [x] Download files
+- [x] Upload files
+- [x] Create folders
+- [x] Move files
+- [x] Rename files
+- [x] Delete files
+
+---
+
+# Spotify
+
+- [x] Add Spotify OAuth (untested, see "Last" stage)
+- [x] Read current playback
+- [x] Play
+- [x] Pause
+- [x] Resume
+- [x] Next track
+- [x] Previous track
+- [x] Seek
+- [x] Volume control
+- [x] Search tracks
+- [x] Search artists
+- [x] Search albums
+- [x] Search playlists
+- [x] Play playlist
+- [x] Queue track
+- [x] Read queue
+- [x] Read liked songs
+- [x] Like track
+- [x] Unlike track
+- [x] Create playlist
+- [x] Add track to playlist
+- [x] Remove track from playlist
+- [x] Select playback device
+- [x] Transfer playback
+- [x] Read recently played
+- [x] Read user library foundation
+
+---
+
+# YouTube
+
+- [x] Pause
+- [x] Resume
+- [x] Volume
+
+---
+
+# YouTube Music
+
+- [x] Search artists
+- [x] Search albums
+
+---
+
+# Jellyfin
+
+- [x] Add Jellyfin server URL
+- [x] Add API token
+- [x] Search movies
+- [x] Search shows
+- [x] Search music
+- [x] Stop playback
+- [x] Server health check foundation
+
+---
+
+# Plex
+
+- [x] Plex authentication
+- [x] Browse libraries
+- [x] Search media
+
+---
+
+# Kodi
+
+- [x] Add Kodi JSON-RPC endpoint
+- [x] Authentication
+- [x] Device discovery foundation
+
+---
+
+# Chromecast / Google Cast
+
+- [x] Device discovery foundation
+
+---
+
+# Internet Radio
+
+- [x] Search stations
+- [x] Station metadata
+- [x] Save favourites
+- [x] Play stream URL
+- [x] Current track metadata
+- [x] Country filtering
+- [x] Genre filtering
+- [x] Custom stream URL support
+
+---
+
+# Local Music
+
+- [x] Scan local music folders
+- [x] Read metadata
+- [x] Search tracks
+- [x] Album art
+- [x] Search artists
+- [x] Search albums
+- [x] Create local playlists
+- [x] Shuffle
+- [x] Repeat
+- [x] Queue
+- [x] Multi-room playback
+
+---
+
+# Discord
+
+- [x] Read current user
+- [x] Read server list
+- [x] Read channels
+- [x] Read recent messages
+- [x] Send message
+- [x] Approval before sending
+- [x] Bot-token mode
+
+---
+
+# GitHub
+
+- [x] GitHub OAuth / PAT support
+- [x] List repositories
+- [x] Read repository
+- [x] Read issues
+- [x] Create issue
+- [x] Read pull requests
+- [x] Read Actions runs
+- [x] Permission confirmations for write actions
+- [x] Search repositories
+- [x] Clone repository
+- [x] Pull repository
+- [x] Update issue
+- [x] Comment on issue
+- [x] Create pull request
+- [x] Review pull request
+- [x] Read build logs
+- [x] Re-run workflow
+- [x] Read releases
+- [x] Create release
+- [x] Read branches
+- [x] Create branch
+- [x] Commit files
+- [x] Push changes
+
+---
+
+# Home Assistant
+
+- [x] Add Home Assistant URL
+- [x] Add long-lived access token
+- [x] Read entities
+- [x] Turn entity on/off
+- [x] Trigger service calls
+
+---
+
+# MQTT
+
+- [x] Add MQTT broker settings
+- [x] Username/password
+- [x] Subscribe topics
+- [x] Publish topics
+- [x] Retained messages
+- [x] QoS support
+- [x] Trigger Jarvis routine from MQTT
+- [x] MQTT permissions
+
+---
+
+# Matter
+
+- [x] Windows support
+
+---
+
+# Zigbee
+
+- [x] Battery information
+
+---
+
+# Philips Hue
+
+- [x] Brightness
+
+---
+
+# Tasmota
+
+- [x] Power control
+
+---
+
+# Shelly
+
+- [x] Shelly foundation discovery
+
+---
+
+# Smart TVs
+
+## Android TV / Google TV
+
+- [x] ADB support
+- [x] Open app
+- [x] Input navigation
+- [x] Text input
+- [x] Read current app
+
+---
+
+# Windows Integration
+
+- [x] Application launcher
+- [x] Process manager
+- [x] Mouse control
+- [x] Keyboard control
+- [x] Clipboard
+- [x] Screenshots
+- [x] Window manager
+- [x] Audio volume
+- [x] Per-app audio control
+- [x] PowerShell
+- [x] CMD
+- [x] Services
+- [x] Task Scheduler
+- [x] Notifications
+- [x] Battery
+- [x] CPU
+- [x] RAM
+- [x] GPU
+- [x] Disk
+- [x] Network
+- [x] Wi-Fi
+- [x] Bluetooth
+- [x] Shutdown
+- [x] Restart
+- [x] Sleep
+- [x] Lock
+- [x] Wake-on-LAN sender
+- [x] Windows startup support
+- [x] Tray integration
+
+---
+
+# Raspberry Pi
+
+- [x] Wake word
+- [x] Local STT
+- [x] Local TTS foundation
+- [x] Remote AI fallback
+
+---
+
+# macOS
+
+- [x] Flutter macOS project scaffold
+
+---
+
+# Android
+
+- [x] Flutter Android app scaffold
+- [x] Assistant chat
+- [x] Device status foundation
+
+---
+
+# Docker
+
+- [x] List containers
+- [x] Read container status
+- [x] Start container
+- [x] Stop container
+- [x] Restart container
+- [x] Read logs
+- [x] Inspect container
+- [x] Read stats
+- [x] List images
+- [x] Pull image
+- [x] Docker Compose support
+- [x] Start stack
+- [x] Stop stack
+- [x] Restart stack
+- [x] Update stack foundation
+- [x] Confirmation for destructive commands
+- [x] Remove container
+- [x] Remove image
+- [x] List Compose stacks
+- [x] Remote Docker support
+
+---
+
+# SSH
+
+- [x] SSH connection manager
+- [x] Password auth
+- [x] SSH key auth
+- [x] Saved hosts
+- [x] Run command
+- [x] Permission prompts
+
+---
+
+# Remote Jarvis Agents
+
+- [x] Agent pairing
+- [x] Device identity
+- [x] Windows agent foundation
+- [x] Linux agent foundation
+- [x] Raspberry Pi agent foundation
+- [x] macOS agent foundation
+- [x] Heartbeat
+- [x] Device online/offline state foundation
+- [x] Remote commands
+- [x] Remote system stats
+- [x] Remote app launching
+- [x] Device revoke
+- [x] Audit log
+
+---
+
+# Notifications
+
+- [x] Smart-home notifications foundation
+- [x] Jarvis notification summary foundation
+
+---
+
+# Weather
+
+- [x] Weather provider interface
+- [x] Current conditions
+- [x] Temperature
+- [x] Feels-like temperature
+- [x] Hourly forecast
+- [x] Daily forecast
+- [x] Rain probability
+- [x] Wind
+- [x] Sunrise
+- [x] Sunset
+- [x] Weather alerts
+- [x] Multiple saved locations
+- [x] Home location setting
+- [x] Unit preference
+
+---
+
+# News
+
+- [x] General news search
+- [x] Technology news
+- [x] Gaming news
+- [x] Local news
+- [x] Custom topics
+- [x] Daily briefing
+- [x] Source citations
+- [x] Avoid duplicate stories
+- [x] Read-aloud mode
+- [x] User-defined blocked sources
+- [x] User-defined favourite sources
+
+---
+
+# Maps / Directions
+
+- [x] Search places
+
+---
+
+# Alarms
+
+- [x] One-time alarms
+- [x] TTS alarm
+
+---
+
+# Timers
+
+- [x] Multiple timers
+- [x] Named timers
+- [x] Pause timer
+- [x] Resume timer
+- [x] Cancel timer
+- [x] Timer notifications
+- [x] Timer TTS
+
+---
+
+# Reminders
+
+- [x] Time reminder
+- [x] Date reminder
+- [x] Recurring reminder
+- [x] Read reminder aloud
+
+---
+
+# Notes
+
+- [x] Create note
+- [x] Delete note
+
+---
+
+# Lists
+
+- [x] Shopping list
+- [x] Todo list
+- [x] Custom lists
+- [x] Add item
+- [x] Check item
+- [x] Clear checked
+
+---
+
+# Routines
+
+- [x] Routine editor
+- [x] Voice trigger
+- [x] Time trigger
+- [x] Webhook trigger
+- [x] MQTT trigger
+- [x] Multiple actions
+- [x] Delays
+- [x] Conditions
+- [x] Enable / disable
+- [x] Manual run
+
+---
+
+# IF / THEN Automation Engine
+
+- [x] Trigger system
+- [x] Condition system
+- [x] Action system
+- [x] Webhooks
+- [x] Loop prevention
+
+---
+
+# Announcements
+
+- [x] Announce to one room
+- [x] Announce everywhere
+- [x] TTS announcements
+- [x] Chime sound
+- [x] Routine announcement
+
+---
+
+# Device Discovery
+
+- [x] Hue foundation bridge discovery
+- [x] Shelly foundation discovery
+
+---
+
+# Wake-on-LAN
+
+- [x] Add device MAC address
+- [x] Add broadcast address
+- [x] Send magic packet
+
+---
+
+# File Integrations
+
+## PDF
+
+- [x] Create PDF
+- [x] Read PDF
+- [x] Search PDF
+
+## DOCX
+
+- [x] Create DOCX
+- [x] Read DOCX
+- [x] Search DOCX
+
+## XLSX
+
+- [x] Create XLSX
+- [x] Read XLSX
+- [x] Edit cells
+- [x] Formulas
+- [x] Multiple sheets foundation
+
+## PPTX
+
+- [x] Create PPTX
+- [x] Read PPTX
+
+## General Files
+
+- [x] TXT
+- [x] JSON
+- [x] File search
+
+---
+
+# System Monitoring
+
+- [x] CPU usage
+- [x] CPU temperature
+- [x] RAM usage
+- [x] GPU usage
+- [x] GPU VRAM
+- [x] GPU temperature
+- [x] Disk usage
+- [x] Network upload
+- [x] Network download
+- [x] Wi-Fi information
+- [x] Running processes
+- [x] Uptime
+
+---
+
+# Recommended Integration Order
+
+## Stage 5
+
+- [x] Tasmota foundation

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { config } from "../config.js";
 import { SshIntegration, type SshHostConfig } from "../integrations/ssh.js";
+import { deviceSecretName, type Credentials } from "../security/credentials.js";
 import type { JarvisPlugin } from "./plugin-registry.js";
 
 function loadHosts():Record<string,SshHostConfig>{
@@ -12,8 +13,18 @@ function loadHosts():Record<string,SshHostConfig>{
   }
 }
 
-export function createSshPlugin():JarvisPlugin{
-  const ssh=new SshIntegration(loadHosts());
+export function createSshPlugin(credentials?:Credentials):JarvisPlugin{
+  const hosts=loadHosts();
+  const secret=(alias:string,kind:"password"|"passphrase")=>
+    credentials?.named(deviceSecretName(kind==="password"?"SSH_PASSWORD":"SSH_PASSPHRASE",alias)) ?? "";
+  for(const [alias,host] of Object.entries(hosts)){
+    if(host.password && !secret(alias,"password")){
+      console.warn(
+        `SSH host ${alias} has its password in SSH_HOSTS_JSON. Store it in the vault as ${deviceSecretName("SSH_PASSWORD",alias)} and remove it from .env.`
+      );
+    }
+  }
+  const ssh=new SshIntegration(hosts,secret);
   return {
     id:"ssh",
     name:"SSH",

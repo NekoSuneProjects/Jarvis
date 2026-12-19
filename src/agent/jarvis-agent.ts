@@ -25,7 +25,13 @@ export class JarvisAgent {
     private readonly approvals: ApprovalManager
   ) {}
 
-  async chat(messages: ChatMessage[], conversationId: string | null = null) {
+  /** onDelta, when given, receives reply text as it streams; step counts model calls in the tool loop. */
+  async chat(
+    messages: ChatMessage[],
+    conversationId: string | null = null,
+    onDelta?: (text: string, step: number) => void,
+    context: { deviceId?: string | null } = {}
+  ) {
     const working: ChatMessage[] = [
       {
         role: "system",
@@ -38,7 +44,7 @@ export class JarvisAgent {
       ...messages
     ];
 
-    const available = this.tools.aiDefinitions();
+    const available = this.tools.aiDefinitions(context.deviceId);
     // Recent messages too, so a follow-up like "now turn it off" keeps its tools.
     const recentText = messages
       .filter((message) => message.role === "user")
@@ -55,13 +61,20 @@ export class JarvisAgent {
     const trace: Array<{ tool: string; ok: boolean; error?: string }> = [];
 
     for (let step = 0; step < 8; step++) {
-      const response = await this.ai.chat({
+      const request = {
         messages: working,
         tools:
           offered.size < available.length
             ? [...offered.values(), FIND_TOOLS]
             : [...offered.values()]
-      });
+      };
+      const response =
+        onDelta && this.ai.chatStream
+          ? await this.ai.chatStream(request, (text) => onDelta(text, step))
+          : await this.ai.chat(request);
+      if (onDelta && !this.ai.chatStream && response.content) {
+        onDelta(response.content, step);
+      }
 
       if (response.toolCalls.length === 0) {
         this.events.publish("voice.idle", {});
@@ -69,6 +82,7 @@ export class JarvisAgent {
           content: response.content,
           model: response.model,
           provider: response.provider,
+          ...(response.fallbackFrom ? { fallbackFrom: response.fallbackFrom } : {}),
           trace,
           approvals: [...pendingApprovals.values()]
         };
@@ -77,7 +91,8 @@ export class JarvisAgent {
       working.push({
         role: "assistant",
         content: response.content,
-        toolCalls: response.toolCalls
+        toolCalls: response.toolCalls,
+        providerData: response.providerData
       });
 
       for (const call of response.toolCalls) {
@@ -102,7 +117,9 @@ export class JarvisAgent {
         });
 
         try {
-          const result = await this.tools.execute(call.name, call.arguments);
+          const result = await this.tools.execute(call.name, call.arguments, {
+            deviceId: context.deviceId
+          });
           trace.push({ tool: call.name, ok: true });
           this.store.audit("agent", `tool:${call.name}`, call.arguments);
           this.events.publish("tool.completed", {
@@ -126,6 +143,7 @@ export class JarvisAgent {
               capability: error.capability,
               input: call.arguments,
               actor: "agent",
+              deviceId: context.deviceId ?? null,
               conversationId
             });
             approvalId = approval.id;

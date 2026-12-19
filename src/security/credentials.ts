@@ -29,6 +29,11 @@ export class Credentials {
     return this.stored(name) || ENVIRONMENT[name];
   }
 
+  /** A vault secret with a name of its own, such as SSH_PASSWORD_NAS, else `fallback`. */
+  named(name: string, fallback = ""): string {
+    return this.stored(name) || fallback;
+  }
+
   /** A lookup that is repeated on every use, so vault changes apply without a restart. */
   source(name: CredentialName): () => string {
     return () => this.get(name);
@@ -45,4 +50,9 @@ export class Credentials {
       return undefined;
     }
   }
+}
+
+/** The vault name for a device's secret: deviceSecretName("SSH_PASSWORD", "nas") is SSH_PASSWORD_NAS. */
+export function deviceSecretName(prefix: string, name: string): string {
+  return `${prefix}_${name.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "")}`;
 }

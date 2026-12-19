@@ -1,4 +1,10 @@
-import type { JarvisIntegration, IntegrationHealth, IntegrationState } from "./types.js";
+import type {
+  JarvisIntegration,
+  IntegrationDiscovery,
+  IntegrationHealth,
+  IntegrationState
+} from "./types.js";
+import { offlineCache } from "../utils/offline-cache.js";
 
 export interface HomeAssistantOptions {
   baseUrl: string;
@@ -9,6 +15,7 @@ export class HomeAssistantIntegration implements JarvisIntegration {
   readonly id = "home-assistant";
   readonly name = "Home Assistant";
   readonly capabilities = ["smart-home.read", "smart-home.control"];
+  readonly mock: boolean = false;
   state: IntegrationState = "disconnected";
 
   constructor(private readonly options: HomeAssistantOptions) {}
@@ -20,7 +27,7 @@ export class HomeAssistantIntegration implements JarvisIntegration {
     };
   }
 
-  private async request(path:string, init:RequestInit={}) {
+  protected async request(path:string, init:RequestInit={}): Promise<any> {
     const response = await fetch(`${this.options.baseUrl.replace(/\/$/,"")}${path}`, {
       ...init,
       headers: { ...this.headers(), ...(init.headers ?? {}) }
@@ -53,12 +60,35 @@ export class HomeAssistantIntegration implements JarvisIntegration {
     }
   }
 
+  /** The service domains Home Assistant offers, such as light, climate or media_player. */
+  async discover(): Promise<IntegrationDiscovery> {
+    const services = (await this.request("/api/services")) as Array<{
+      domain: string;
+      services?: Record<string, unknown>;
+    }>;
+    const states = (await this.request("/api/states")) as unknown[];
+    const domains = services.map((item) => item.domain).sort();
+    return {
+      capabilities: domains.map((domain) => `home-assistant.${domain}`),
+      detail: {
+        domains,
+        services: services.reduce((count, item) => count + Object.keys(item.services ?? {}).length, 0),
+        entities: Array.isArray(states) ? states.length : 0
+      }
+    };
+  }
+
+  // Reads fall back to the last answer while Home Assistant cannot be reached.
   async states() {
-    return this.request("/api/states");
+    return offlineCache.wrap(`home-assistant:${this.options.baseUrl}:states`, () =>
+      this.request("/api/states")
+    );
   }
 
   async entityState(entityId:string) {
-    return this.request(`/api/states/${encodeURIComponent(entityId)}`);
+    return offlineCache.wrap(`home-assistant:${this.options.baseUrl}:state:${entityId}`, () =>
+      this.request(`/api/states/${encodeURIComponent(entityId)}`)
+    );
   }
 
   async callService(domain:string, service:string, data:Record<string,unknown>={}) {

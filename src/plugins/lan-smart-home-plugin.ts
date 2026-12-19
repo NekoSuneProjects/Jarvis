@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { config } from "../config.js";
-import type { Credentials } from "../security/credentials.js";
+import { deviceSecretName, type Credentials } from "../security/credentials.js";
 import {
   HueIntegration,
   ShellyIntegration,
@@ -18,10 +18,31 @@ function parseDevices(value:string):Record<string,NamedHttpDevice>{
   }
 }
 
+function warnPlaintext(
+  label:string,
+  variable:string,
+  prefix:string,
+  devices:Record<string,NamedHttpDevice>,
+  vault:(name:string)=>string
+){
+  for(const [name,device] of Object.entries(devices)){
+    if(device.password && !vault(name)){
+      console.warn(
+        `${label} device ${name} has its password in ${variable}. Store it in the vault as ${deviceSecretName(prefix,name)} and remove it from .env.`
+      );
+    }
+  }
+}
+
 export function createLanSmartHomePlugin(credentials:Credentials):JarvisPlugin{
   const hue=new HueIntegration(config.hue.url,credentials.source("HUE_USERNAME"));
-  const shelly=new ShellyIntegration(parseDevices(config.shellyDevicesJson));
-  const tasmota=new TasmotaIntegration(parseDevices(config.tasmotaDevicesJson));
+  const vaultPassword=(prefix:string)=>(name:string)=>credentials.named(deviceSecretName(prefix,name));
+  const shellyDevices=parseDevices(config.shellyDevicesJson);
+  const tasmotaDevices=parseDevices(config.tasmotaDevicesJson);
+  warnPlaintext("Shelly","SHELLY_DEVICES_JSON","SHELLY_PASSWORD",shellyDevices,vaultPassword("SHELLY_PASSWORD"));
+  warnPlaintext("Tasmota","TASMOTA_DEVICES_JSON","TASMOTA_PASSWORD",tasmotaDevices,vaultPassword("TASMOTA_PASSWORD"));
+  const shelly=new ShellyIntegration(shellyDevices,vaultPassword("SHELLY_PASSWORD"));
+  const tasmota=new TasmotaIntegration(tasmotaDevices,vaultPassword("TASMOTA_PASSWORD"));
 
   return {
     id:"lan-smart-home",

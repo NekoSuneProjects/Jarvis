@@ -8,8 +8,20 @@ export interface ApprovalRequest {
   input: unknown;
   actor: string;
   conversationId: string | null;
+  /** The device the request came from, so the approved call runs under its rules. */
+  deviceId: string | null;
+  /** Set when a routine is paused waiting for this approval. */
+  resume?: RoutineResume;
   createdAt: string;
   expiresAt: string;
+}
+
+export interface RoutineResume {
+  kind: "routine";
+  routineId: number;
+  /** The action that is waiting; the routine continues after it. */
+  step: number;
+  context: unknown;
 }
 
 export type ApprovalDecision = "once" | "always" | "deny";
@@ -31,8 +43,11 @@ export class ApprovalManager {
     input: unknown;
     actor: string;
     conversationId?: string | null;
+    deviceId?: string | null;
+    resume?: RoutineResume;
   }): ApprovalRequest {
     const conversationId = details.conversationId ?? null;
+    const deviceId = details.deviceId ?? null;
 
     // Models often retry a blocked call; reuse the request instead of stacking duplicates.
     const existing = this.list().find(
@@ -40,6 +55,7 @@ export class ApprovalManager {
         item.tool === details.tool &&
         item.actor === details.actor &&
         item.conversationId === conversationId &&
+        item.deviceId === deviceId &&
         isDeepStrictEqual(item.input, details.input)
     );
     if (existing) return existing;
@@ -53,6 +69,8 @@ export class ApprovalManager {
       input: structuredClone(details.input),
       actor: details.actor,
       conversationId,
+      deviceId,
+      ...(details.resume ? { resume: structuredClone(details.resume) } : {}),
       createdAt: new Date(createdAt).toISOString(),
       expiresAt: new Date(createdAt + this.ttlMs).toISOString()
     };
