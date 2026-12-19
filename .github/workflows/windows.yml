@@ -1,6 +1,7 @@
 name: Windows Build
 
 on:
+  pull_request:
   workflow_dispatch:
     inputs:
       build_type:
@@ -55,7 +56,7 @@ on:
         default: true
         type: boolean
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: windows-build-${{ github.ref }}
@@ -74,6 +75,7 @@ jobs:
 
     env:
       JARVIS_BASE_URL: ${{ github.event.inputs.jarvis_base_url || 'http://127.0.0.1:3000' }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
       BUILD_TYPE: ${{ github.event.inputs.build_type || 'release' }}
       PIPER_VOICE: ${{ github.event.inputs.piper_voice || 'en_GB-jarvis-medium' }}
       PIPER_PRELOAD: ${{ github.event.inputs.preload_piper_model || 'false' }}
@@ -102,7 +104,7 @@ jobs:
           }
 
       - name: Install core dependencies
-        run: npm install
+        run: npm ci
 
       - name: Typecheck core
         run: npm run typecheck
@@ -121,13 +123,6 @@ jobs:
 
       - name: Enable Windows desktop
         run: flutter config --enable-windows-desktop
-
-      - name: Generate Windows runner files
-        working-directory: apps/jarvis_ui
-        run: |
-          if (-not (Test-Path "windows")) {
-            flutter create --platforms=windows --project-name nekosune_jarvis_ui .
-          }
 
       - name: Install Flutter dependencies
         working-directory: apps/jarvis_ui
@@ -149,27 +144,8 @@ jobs:
       - name: Prepare standalone Windows package
         if: github.event_name != 'workflow_dispatch' || inputs.build_portable || inputs.build_installer
         run: |
-          $configuration = if ($env:BUILD_TYPE -eq "debug") { "Debug" } else { "Release" }
-          $uiBuild = Join-Path "apps/jarvis_ui/build/windows/x64/runner" $configuration
-          if (-not (Test-Path $uiBuild)) {
-            throw "Flutter Windows output was not found at $uiBuild"
-          }
-
-          New-Item -ItemType Directory -Force -Path "package/ui" | Out-Null
-          New-Item -ItemType Directory -Force -Path "package/core" | Out-Null
-          New-Item -ItemType Directory -Force -Path "package/runtime" | Out-Null
-          New-Item -ItemType Directory -Force -Path "package/logs" | Out-Null
-
-          Copy-Item "$uiBuild/*" "package/ui/" -Recurse -Force
-          Copy-Item "dist" "package/core/dist" -Recurse -Force
-          Copy-Item "node_modules" "package/core/node_modules" -Recurse -Force
-          Copy-Item "package.json" "package/core/package.json" -Force
-          if (Test-Path ".env.example") {
-            Copy-Item ".env.example" "package/core/.env.example" -Force
-          }
-
-          $nodeExe = (Get-Command node.exe).Source
-          Copy-Item $nodeExe "package/runtime/node.exe" -Force
+          ./packaging/windows/stage.ps1 -Configuration $env:BUILD_TYPE
+          Copy-Item node_modules package/core/node_modules -Recurse
 
           if ($env:PIPER_PRELOAD -eq "true") {
             $voiceDir = "package/core/data/models/piper/$env:PIPER_VOICE"
@@ -185,47 +161,20 @@ jobs:
             Invoke-WebRequest $jsonUrl -OutFile "$voiceDir/$env:PIPER_VOICE.onnx.json"
           }
 
-          @'
-          @echo off
-          setlocal
-          set "JARVIS_ROOT=%~dp0"
-          if not exist "%JARVIS_ROOT%core\.env" (
-            if exist "%JARVIS_ROOT%core\.env.example" copy /Y "%JARVIS_ROOT%core\.env.example" "%JARVIS_ROOT%core\.env" >nul
-          )
-          if not exist "%JARVIS_ROOT%logs" mkdir "%JARVIS_ROOT%logs"
-          start "NekoSune Jarvis Core" /min /D "%JARVIS_ROOT%core" cmd /c ""%JARVIS_ROOT%runtime\node.exe" "dist\index.js" >> "%JARVIS_ROOT%logs\core.log" 2>&1"
-          powershell -NoProfile -Command "$ok=$false; 1..20 | %% { try { $r=Invoke-WebRequest -UseBasicParsing -TimeoutSec 1 http://127.0.0.1:3000/health; if($r.StatusCode -eq 200){$ok=$true;break} } catch {}; Start-Sleep -Milliseconds 500 }; if(-not $ok){exit 1}"
-          if errorlevel 1 (
-            echo Jarvis Core health check failed. See logs\core.log
-            exit /b 1
-          )
-          start "" "%JARVIS_ROOT%ui\nekosune_jarvis_ui.exe"
-          endlocal
-          '@ | Set-Content -Path "package/Start NekoSune Jarvis.cmd" -Encoding ascii
-
-          @'
-          @echo off
-          powershell -NoProfile -Command "try { Invoke-WebRequest -UseBasicParsing -Method POST -TimeoutSec 3 http://127.0.0.1:3000/api/v1/system/shutdown | Out-Null } catch {}"
-          timeout /t 2 /nobreak >nul
-          taskkill /FI "WINDOWTITLE eq NekoSune Jarvis Core" /T /F >nul 2>&1
-          exit /b 0
-          '@ | Set-Content -Path "package/Stop NekoSune Jarvis.cmd" -Encoding ascii
-
-          if ("${{ github.event_name }}" -ne "workflow_dispatch" -or "${{ inputs.build_portable }}" -eq "true") {
-            Compress-Archive -Path "package/*" -DestinationPath "NekoSune-Jarvis-Windows-${{ github.run_number }}.zip" -Force
-          }
-
-      - name: Smoke-test Windows executable startup
+      - name: Smoke-test packaged core, setup API and Windows UI
+        if: github.event_name != 'workflow_dispatch' || inputs.build_portable || inputs.build_installer
+        timeout-minutes: 3
         run: |
-          $configuration = if ($env:BUILD_TYPE -eq "debug") { "Debug" } else { "Release" }
-          $exe = Join-Path "apps/jarvis_ui/build/windows/x64/runner/$configuration" "nekosune_jarvis_ui.exe"
-          if (-not (Test-Path $exe)) { throw "Windows executable missing: $exe" }
-          $process = Start-Process $exe -PassThru
-          Start-Sleep -Seconds 3
-          if ($process.HasExited -and $process.ExitCode -ne 0) {
-            throw "Windows executable exited with code $($process.ExitCode)"
+          $app = Start-Process -FilePath ".\package\NekoSune Jarvis.exe" -ArgumentList '--smoke-test' -WindowStyle Hidden -Wait -PassThru
+          if ($app.ExitCode -ne 0) {
+            Get-Content package/logs/core.log -ErrorAction SilentlyContinue
+            throw "Packaged startup failed"
           }
-          if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
+
+      - name: Create portable archive
+        if: github.event_name != 'workflow_dispatch' || inputs.build_portable
+        run: |
+          [IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path package).Path, (Join-Path $PWD "NekoSune-Jarvis-Windows-${{ github.run_number }}.zip"))
 
       - name: Install Inno Setup
         if: github.event_name != 'workflow_dispatch' || inputs.build_installer
@@ -237,49 +186,13 @@ jobs:
           $versionLine = Select-String -Path "apps/jarvis_ui/pubspec.yaml" -Pattern '^version:\s*([^+\s]+)'
           $appVersion = if ($versionLine) { $versionLine.Matches[0].Groups[1].Value } else { "0.1.0" }
 
-          @"
-          [Setup]
-          AppId={{7D2765E4-3D71-4D8D-8D61-9D652A47D71A}
-          AppName=NekoSune Jarvis
-          AppVersion=$appVersion
-          AppPublisher=NekoSuneProjects
-          DefaultDirName={autopf}\NekoSune Jarvis
-          DefaultGroupName=NekoSune Jarvis
-          DisableProgramGroupPage=yes
-          OutputDir=installer
-          OutputBaseFilename=NekoSune-Jarvis-Setup
-          Compression=lzma2
-          SolidCompression=yes
-          WizardStyle=modern
-          ArchitecturesAllowed=x64compatible
-          ArchitecturesInstallIn64BitMode=x64compatible
-          UninstallDisplayIcon={app}\ui\nekosune_jarvis_ui.exe
-
-          [Files]
-          Source: "package\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-
-          [Icons]
-          Name: "{autoprograms}\NekoSune Jarvis"; Filename: "{app}\Start NekoSune Jarvis.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\ui\nekosune_jarvis_ui.exe"
-          Name: "{autodesktop}\NekoSune Jarvis"; Filename: "{app}\Start NekoSune Jarvis.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\ui\nekosune_jarvis_ui.exe"; Tasks: desktopicon
-          Name: "{autoprograms}\NekoSune Jarvis Logs"; Filename: "explorer.exe"; Parameters: """{app}\logs"""
-          Name: "{autoprograms}\NekoSune Jarvis Settings"; Filename: "notepad.exe"; Parameters: """{app}\core\.env"""
-
-          [Tasks]
-          Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"
-          Name: "cleanupmodels"; Description: "Remove cached Piper voice models during uninstall"; GroupDescription: "Uninstall cleanup:"; Flags: unchecked
-
-          [UninstallDelete]
-          Type: filesandordirs; Name: "{app}\core\data\models"; Tasks: cleanupmodels
-
-          [Run]
-          Filename: "{app}\Start NekoSune Jarvis.cmd"; Description: "Launch NekoSune Jarvis"; Flags: nowait postinstall skipifsilent
-          "@ | Set-Content -Path "jarvis.iss" -Encoding utf8
-
+          Copy-Item packaging/windows/jarvis.iss jarvis.iss
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             $iscc = "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
           }
-          & $iscc "jarvis.iss"
+          & $iscc "/DAppVersion=$appVersion" "jarvis.iss"
+          if ($LASTEXITCODE) { throw "Installer compilation failed" }
           if (-not (Test-Path "installer/NekoSune-Jarvis-Setup.exe")) {
             throw "Inno Setup did not create installer/NekoSune-Jarvis-Setup.exe"
           }
@@ -327,15 +240,25 @@ jobs:
       - name: Validate manual release settings
         if: github.event_name == 'workflow_dispatch' && inputs.publish_release
         run: |
-          if ([string]::IsNullOrWhiteSpace("${{ inputs.release_tag }}")) {
+          if ([string]::IsNullOrWhiteSpace($env:RELEASE_TAG)) {
             throw "release_tag is required when Publish outputs to GitHub Releases is enabled."
           }
-          if (-not "${{ inputs.release_tag }}".StartsWith("v")) {
+          if (-not $env:RELEASE_TAG.StartsWith("v")) {
             throw "release_tag must start with v, for example v0.1.0."
           }
 
+  publish:
+    needs: build-windows
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: NekoSune-Jarvis-Windows-*
+          merge-multiple: true
       - name: Publish GitHub Release
-        if: inputs.publish_release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.release_tag }}
@@ -343,5 +266,5 @@ jobs:
           generate_release_notes: true
           fail_on_unmatched_files: false
           files: |
-            installer/NekoSune-Jarvis-Setup.exe
+            NekoSune-Jarvis-Setup.exe
             NekoSune-Jarvis-Windows-${{ github.run_number }}.zip

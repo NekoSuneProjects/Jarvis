@@ -1,5 +1,21 @@
 # NekoSune Jarvis
 
+## Test on Windows x64
+
+Open the **Windows Build** run for the pull request. Download and extract the **NekoSune-Jarvis-Windows-Setup** artifact, then run `NekoSune-Jarvis-Setup.exe`. Artifacts expire after one day. For a portable test, extract the entire portable archive and start `NekoSune Jarvis.exe` at its root.
+
+The launcher starts the bundled core on `127.0.0.1:3000` and closes it when the window exits. Stop any development server using that port first. The default chat configuration expects Ollama with `qwen2.5:3b`. You can change providers in `core\.env` and restart Jarvis. Piper speech requires a Piper executable and voice model. Check `logs\core.log` if startup fails.
+
+To build locally, install Node.js 22 x64, Flutter stable, Visual Studio with Desktop development with C++, and Inno Setup 6. From the repository root, run the following in PowerShell.
+
+```powershell
+.\packaging\windows\build.ps1
+```
+
+The script refreshes dependencies, compiles the core and UI, checks startup, and writes the installer and portable folder under `build-windows\<timestamp>\`. Keep the portable folder together. Once used, it can contain private settings and data.
+
+## Overview
+
 A cross-platform, self-hosted **Jarvis-style AI assistant** designed to combine the best parts of a desktop AI agent, Alexa, Google Home, smart-home automation, computer control, voice interaction, media control, memory, vision, and developer tools.
 
 NekoSune Jarvis is intended to run across:
