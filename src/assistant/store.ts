@@ -213,7 +213,7 @@ export class AssistantStore {
   }
 
   listTimers() {
-    return this.database.db.prepare("SELECT * FROM timers WHERE state!='cancelled' ORDER BY ends_at").all();
+    return this.database.db.prepare("SELECT * FROM timers WHERE state IN ('running','paused') ORDER BY ends_at").all();
   }
 
   setTimerState(id:number, state:string, remainingMs:number|null = null) {
@@ -268,7 +268,7 @@ export class AssistantStore {
   createAlarm(name: string, fireAt: string, repeatRule?: string) {
     const result = this.database.db
       .prepare("INSERT INTO alarms (name,fire_at,repeat_rule,created_at) VALUES (?,?,?,?)")
-      .run(name, fireAt, repeatRule ?? null, now());
+      .run(name, new Date(fireAt).toISOString(), repeatRule ?? null, now());
     const alarm=this.database.db.prepare("SELECT * FROM alarms WHERE id=?").get(result.lastInsertRowid);
     this.changed("alarms",{action:"create",alarm});
     return alarm;
@@ -295,7 +295,7 @@ export class AssistantStore {
   createReminder(text: string, fireAt: string, repeatRule?: string) {
     const result = this.database.db
       .prepare("INSERT INTO reminders (text,fire_at,repeat_rule,created_at) VALUES (?,?,?,?)")
-      .run(text, fireAt, repeatRule ?? null, now());
+      .run(text, new Date(fireAt).toISOString(), repeatRule ?? null, now());
     const reminder=this.database.db.prepare("SELECT * FROM reminders WHERE id=?").get(result.lastInsertRowid);
     this.changed("reminders",{action:"create",reminder});
     return reminder;

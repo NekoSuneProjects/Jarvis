@@ -51,7 +51,7 @@ export class EdgeTtsProvider implements TtsProvider {
     const pitch=request.pitch ?? config.edgeTts.pitch;
     const volume=request.volume ?? "+0%";
     const result=await runProcess(config.edgeTts.bin,[
-      "--text",request.text,
+      `--text=${request.text}`,
       "--voice",voice,
       `--rate=${rate}`,
       `--pitch=${pitch}`,

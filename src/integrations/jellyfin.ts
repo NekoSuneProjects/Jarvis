@@ -1,14 +1,14 @@
 export class JellyfinIntegration {
-  constructor(private readonly baseUrl:string,private readonly apiKey:string){}
+  constructor(private readonly baseUrl:string,private readonly apiKey:()=>string){}
 
-  get configured(){return Boolean(this.baseUrl&&this.apiKey);}
+  get configured(){return Boolean(this.baseUrl&&this.apiKey());}
 
   private async request(path:string,init:RequestInit={}){
     if(!this.configured) throw new Error("Jellyfin is not configured");
     const response=await fetch(this.baseUrl.replace(/\/$/,"")+path,{
       ...init,
       headers:{
-        "X-Emby-Token":this.apiKey,
+        "X-Emby-Token":this.apiKey(),
         ...(init.body?{"content-type":"application/json"}:{}),
         ...(init.headers ?? {})
       },

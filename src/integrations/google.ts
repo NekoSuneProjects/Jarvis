@@ -1,16 +1,17 @@
+import type { TokenSource } from "../security/oauth.js";
 import { fetchWithRetry } from "../utils/http.js";
 
 export class GoogleIntegration {
-  constructor(private readonly accessToken:string) {}
+  constructor(private readonly auth:TokenSource) {}
 
-  get configured(){return Boolean(this.accessToken);}
+  get configured(){return this.auth.configured;}
 
   private async request(base:string,path:string,init:RequestInit={}){
-    if(!this.accessToken) throw new Error("Google integration is not configured");
+    const token=await this.auth.token();
     const response=await fetchWithRetry(base+path,{
       ...init,
       headers:{
-        authorization:`Bearer ${this.accessToken}`,
+        authorization:`Bearer ${token}`,
         ...(init.body && typeof init.body==="string" ? {"content-type":"application/json"} : {}),
         ...(init.headers ?? {})
       },

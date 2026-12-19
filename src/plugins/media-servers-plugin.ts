@@ -1,34 +1,31 @@
 import { z } from "zod";
 import { config } from "../config.js";
+import type { Credentials } from "../security/credentials.js";
 import { JellyfinIntegration } from "../integrations/jellyfin.js";
 import { PlexIntegration } from "../integrations/plex.js";
 import { KodiIntegration } from "../integrations/kodi.js";
-import { RadioIntegration } from "../integrations/radio.js";
-import { LocalMusicIntegration } from "../integrations/local-music.js";
-import type { JarvisPlugin } from "./plugin-registry.js";
+import { defineTool, type JarvisPlugin } from "./plugin-registry.js";
 
-export function createMediaServersPlugin():JarvisPlugin{
-  const jellyfin=new JellyfinIntegration(config.jellyfin.url,config.jellyfin.apiKey);
-  const plex=new PlexIntegration(config.plex.url,config.plex.token);
+export function createMediaServersPlugin(credentials:Credentials):JarvisPlugin{
+  const jellyfin=new JellyfinIntegration(config.jellyfin.url,credentials.source("JELLYFIN_API_KEY"));
+  const plex=new PlexIntegration(config.plex.url,credentials.source("PLEX_TOKEN"));
   const kodi=new KodiIntegration(
     config.kodi.url,
     config.kodi.username,
-    config.kodi.password
+    credentials.source("KODI_PASSWORD")
   );
-  const radio=new RadioIntegration();
-  const local=new LocalMusicIntegration(config.localMusicDir);
-  const localPlaylists=new Map<string,string[]>();
-  const localQueue:string[]=[];
-  let localShuffle=false;
-  let localRepeat:"off"|"one"|"all"="off";
-  const radioFavorites=new Map<string,unknown>();
-  let radioCurrent:{url:string;name?:string;metadata?:unknown}|null=null;
 
   return {
     id:"media-servers",
     name:"Media Servers",
     version:"0.1.0",
-    description:"Jellyfin, Plex, Kodi, internet radio and local music tools.",
+    description:"Jellyfin, Plex and Kodi tools.",
+    configured:(tool)=>{
+      if(tool.name.startsWith("jellyfin.")) return jellyfin.configured;
+      if(tool.name.startsWith("plex.")) return plex.configured;
+      if(tool.name.startsWith("kodi.")) return kodi.configured;
+      return true;
+    },
     tools:[
       {
         name:"jellyfin.search",
@@ -159,7 +156,7 @@ export function createMediaServersPlugin():JarvisPlugin{
         }
       },
       ...(["play","pause","stop"] as const).map((action)=>({
-        name:`plex.${action}`,
+        name:action==="play"?"plex.resume":`plex.${action}`,
         description:`${action} a selected Plex Companion player.`,
         capability:"media.control",
         async execute(input:unknown){
@@ -237,200 +234,33 @@ export function createMediaServersPlugin():JarvisPlugin{
           };
         }
       },
-      {
+      defineTool({
         name:"kodi.play_pause",
         description:"Toggle or set Kodi playback state.",
         capability:"media.control",
-        async execute(input){
-          const value=z.object({playerId:z.number().int(),play:z.boolean().optional()}).parse(input);
+        input:z.object({playerId:z.number().int(),play:z.boolean().optional()}),
+        async execute(value){
           return kodi.playPause(value.playerId,value.play);
         }
-      },
-      {
+      }),
+      defineTool({
         name:"kodi.stop",
         description:"Stop a Kodi player.",
         capability:"media.control",
-        async execute(input){
-          const value=z.object({playerId:z.number().int()}).parse(input);
+        input:z.object({playerId:z.number().int()}),
+        async execute(value){
           return kodi.stop(value.playerId);
         }
-      },
-      {
+      }),
+      defineTool({
         name:"kodi.volume",
         description:"Set Kodi volume.",
         capability:"media.control",
-        async execute(input){
-          const value=z.object({volume:z.number().min(0).max(100)}).parse(input);
+        input:z.object({volume:z.number().min(0).max(100)}),
+        async execute(value){
           return kodi.volume(value.volume);
         }
-      },
-      {
-        name:"radio.country",
-        description:"Browse internet radio stations by country.",
-        capability:"media.read",
-        async execute(input){
-          const value=z.object({country:z.string().min(1),limit:z.number().int().min(1).max(100).default(20)}).parse(input);
-          return radio.byCountry(value.country,value.limit);
-        }
-      },
-      {
-        name:"radio.genre",
-        description:"Browse internet radio stations by genre/tag.",
-        capability:"media.read",
-        async execute(input){
-          const value=z.object({genre:z.string().min(1),limit:z.number().int().min(1).max(100).default(20)}).parse(input);
-          return radio.byTag(value.genre,value.limit);
-        }
-      },
-      {
-        name:"radio.play",
-        description:"Select an internet radio stream URL for playback by a client/device.",
-        capability:"media.control",
-        async execute(input){
-          const value=z.object({url:z.string().url(),name:z.string().optional(),metadata:z.unknown().optional()}).parse(input);
-          radioCurrent={url:value.url,name:value.name,metadata:value.metadata};
-          return {ok:true,current:radioCurrent};
-        }
-      },
-      {
-        name:"radio.custom",
-        description:"Set a custom internet radio stream URL.",
-        capability:"media.control",
-        async execute(input){
-          const value=z.object({url:z.string().url(),name:z.string().default("Custom Radio")}).parse(input);
-          radioCurrent={url:value.url,name:value.name};
-          return {ok:true,current:radioCurrent};
-        }
-      },
-      {
-        name:"radio.current",
-        description:"Read selected radio stream and metadata.",
-        capability:"media.read",
-        async execute(){return {current:radioCurrent};}
-      },
-      {
-        name:"radio.search",
-        description:"Search internet radio stations.",
-        capability:"media.read",
-        async execute(input){
-          const value=z.object({query:z.string().min(1),limit:z.number().int().min(1).max(100).default(20)}).parse(input);
-          return radio.search(value.query,value.limit);
-        }
-      },
-      {
-        name:"radio.favorite.add",
-        description:"Save an internet radio station as a runtime favourite.",
-        capability:"media.control",
-        async execute(input){
-          const value=z.object({id:z.string().min(1),station:z.unknown()}).parse(input);
-          radioFavorites.set(value.id,value.station);
-          return {ok:true,id:value.id};
-        }
-      },
-      {
-        name:"radio.favorite.remove",
-        description:"Remove an internet radio favourite.",
-        capability:"media.control",
-        async execute(input){
-          const value=z.object({id:z.string().min(1)}).parse(input);
-          return {ok:radioFavorites.delete(value.id)};
-        }
-      },
-      {
-        name:"radio.favorites",
-        description:"List saved runtime internet radio favourites.",
-        capability:"media.read",
-        async execute(){return [...radioFavorites.entries()].map(([id,station])=>({id,station}));}
-      },
-      {
-        name:"radio.top",
-        description:"List popular internet radio stations.",
-        capability:"media.read",
-        async execute(input){
-          const value=z.object({limit:z.number().int().min(1).max(100).default(20)}).parse(input ?? {});
-          return radio.top(value.limit);
-        }
-      },
-      {
-        name:"music.local.search",
-        description:"Search the configured local music library.",
-        capability:"media.read",
-        async execute(input){
-          const value=z.object({query:z.string().min(1),limit:z.number().int().min(1).max(100).default(50)}).parse(input);
-          return local.search(value.query,value.limit);
-        }
-      },
-      {
-        name:"music.local.artists",
-        description:"Search/list artists in the local music library.",
-        capability:"media.read",
-        async execute(input){
-          const value=z.object({query:z.string().default(""),limit:z.number().int().min(1).max(500).default(100)}).parse(input??{});
-          return local.artists(value.query,value.limit);
-        }
-      },
-      {
-        name:"music.local.albums",
-        description:"Search/list albums in the local music library.",
-        capability:"media.read",
-        async execute(input){
-          const value=z.object({query:z.string().default(""),limit:z.number().int().min(1).max(500).default(100)}).parse(input??{});
-          return local.albums(value.query,value.limit);
-        }
-      },
-      {
-        name:"music.local.playlist.create",
-        description:"Create or replace a local music playlist.",
-        capability:"media.control",
-        async execute(input){
-          const value=z.object({name:z.string().min(1),tracks:z.array(z.string().min(1)).default([])}).parse(input);
-          localPlaylists.set(value.name,[...value.tracks]);
-          return {ok:true,name:value.name,tracks:value.tracks};
-        }
-      },
-      {
-        name:"music.local.playlists",
-        description:"List local music playlists.",
-        capability:"media.read",
-        async execute(){return [...localPlaylists.entries()].map(([name,tracks])=>({name,tracks}));}
-      },
-      {
-        name:"music.local.queue.add",
-        description:"Add one or more local music paths to the queue.",
-        capability:"media.control",
-        async execute(input){
-          const value=z.object({tracks:z.array(z.string().min(1)).min(1)}).parse(input);
-          localQueue.push(...value.tracks);
-          return {queue:[...localQueue]};
-        }
-      },
-      {
-        name:"music.local.queue",
-        description:"Read the local music queue and shuffle/repeat state.",
-        capability:"media.read",
-        async execute(){return {queue:[...localQueue],shuffle:localShuffle,repeat:localRepeat};}
-      },
-      {
-        name:"music.local.shuffle",
-        description:"Enable or disable local music shuffle.",
-        capability:"media.control",
-        async execute(input){const value=z.object({enabled:z.boolean()}).parse(input);localShuffle=value.enabled;return {shuffle:localShuffle};}
-      },
-      {
-        name:"music.local.repeat",
-        description:"Set local music repeat mode.",
-        capability:"media.control",
-        async execute(input){const value=z.object({mode:z.enum(["off","one","all"])}).parse(input);localRepeat=value.mode;return {repeat:localRepeat};}
-      },
-      {
-        name:"music.local.scan",
-        description:"Scan and read metadata from the configured local music library.",
-        capability:"media.read",
-        async execute(input){
-          const value=z.object({limit:z.number().int().min(1).max(5000).default(1000)}).parse(input ?? {});
-          return local.scan(value.limit);
-        }
-      }
+      })
     ]
   };
 }

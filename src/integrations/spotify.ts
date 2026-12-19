@@ -1,18 +1,19 @@
+import type { TokenSource } from "../security/oauth.js";
 import { fetchWithRetry } from "../utils/http.js";
 
 export class SpotifyIntegration {
-  constructor(private readonly accessToken:string) {}
+  constructor(private readonly auth:TokenSource) {}
 
   get configured():boolean {
-    return Boolean(this.accessToken);
+    return this.auth.configured;
   }
 
   private async request(path:string,init:RequestInit={}){
-    if(!this.accessToken) throw new Error("Spotify is not configured");
+    const token=await this.auth.token();
     const response=await fetchWithRetry(`https://api.spotify.com/v1${path}`,{
       ...init,
       headers:{
-        authorization:`Bearer ${this.accessToken}`,
+        authorization:`Bearer ${token}`,
         "content-type":"application/json",
         ...(init.headers ?? {})
       },

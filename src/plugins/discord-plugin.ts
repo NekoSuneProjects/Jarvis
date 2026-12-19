@@ -1,26 +1,29 @@
 import { z } from "zod";
-import { config } from "../config.js";
+import type { Credentials } from "../security/credentials.js";
 import { DiscordIntegration } from "../integrations/discord.js";
-import type { JarvisPlugin } from "./plugin-registry.js";
+import { defineTool, type JarvisPlugin } from "./plugin-registry.js";
 
-export function createDiscordPlugin():JarvisPlugin{
-  const discord=new DiscordIntegration(config.discordBotToken);
+export function createDiscordPlugin(credentials:Credentials):JarvisPlugin{
+  const discord=new DiscordIntegration(credentials.source("DISCORD_BOT_TOKEN"));
   return {
     id:"discord",
     name:"Discord",
     version:"0.1.0",
     description:"Discord bot read/send tools.",
+    configured:()=>discord.configured,
     tools:[
       {name:"discord.me",description:"Read the configured bot account.",capability:"communication.read",async execute(){return discord.me();}},
       {name:"discord.guilds",description:"List Discord guilds visible to the bot.",capability:"communication.read",async execute(){return discord.guilds();}},
-      {
+      defineTool({
         name:"discord.channels",description:"List guild channels.",capability:"communication.read",
-        async execute(input){const v=z.object({guildId:z.string()}).parse(input);return discord.channels(v.guildId);}
-      },
-      {
+        input:z.object({guildId:z.string()}),
+        async execute(v){return discord.channels(v.guildId);}
+      }),
+      defineTool({
         name:"discord.messages",description:"Read recent channel messages.",capability:"communication.read",
-        async execute(input){const v=z.object({channelId:z.string(),limit:z.number().int().min(1).max(100).default(25)}).parse(input);return discord.messages(v.channelId,v.limit);}
-      },
+        input:z.object({channelId:z.string(),limit:z.number().int().min(1).max(100).default(25)}),
+        async execute(v){return discord.messages(v.channelId,v.limit);}
+      }),
       {
         name:"discord.search",description:"Search messages in a Discord guild.",capability:"communication.read",
         async execute(input){const v=z.object({guildId:z.string().min(1),query:z.string().min(1),limit:z.number().int().min(1).max(25).default(25)}).parse(input);return discord.searchGuild(v.guildId,v.query,v.limit);}
@@ -41,10 +44,11 @@ export function createDiscordPlugin():JarvisPlugin{
         name:"discord.mentions",description:"Read messages mentioning a user in a Discord guild.",capability:"communication.read",
         async execute(input){const v=z.object({guildId:z.string().min(1),userId:z.string().min(1),limit:z.number().int().min(1).max(25).default(25)}).parse(input);return discord.searchMentions(v.guildId,v.userId,v.limit);}
       },
-      {
+      defineTool({
         name:"discord.send",description:"Send a Discord channel message.",capability:"communication.send",
-        async execute(input){const v=z.object({channelId:z.string(),content:z.string().min(1).max(2000)}).parse(input);return discord.send(v.channelId,v.content);}
-      }
+        input:z.object({channelId:z.string(),content:z.string().min(1).max(2000)}),
+        async execute(v){return discord.send(v.channelId,v.content);}
+      })
     ]
   };
 }

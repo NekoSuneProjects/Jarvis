@@ -138,7 +138,7 @@ class _SetupWizardState extends State<SetupWizard>{
             TextField(controller:aiModel,decoration:const InputDecoration(labelText:'AI model')),
             const SizedBox(height:10),
             DropdownButtonFormField<String>(
-              value:piperVoice,
+              initialValue:piperVoice,
               decoration:const InputDecoration(labelText:'Piper Jarvis voice'),
               items:const [
                 DropdownMenuItem(value:'en_GB-jarvis-medium',child:Text('Jarvis Medium')),

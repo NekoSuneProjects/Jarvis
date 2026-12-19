@@ -6,9 +6,9 @@ export interface ProcessResult {
   stderr: string;
 }
 
-export function runProcess(command:string,args:string[],options:{cwd?:string;timeoutMs?:number}={}):Promise<ProcessResult>{
+export function runProcess(command:string,args:string[],options:{cwd?:string;timeoutMs?:number;env?:Record<string,string>;verbatim?:boolean}={}):Promise<ProcessResult>{
   return new Promise((resolve,reject)=>{
-    const child=spawn(command,args,{cwd:options.cwd,shell:false,windowsHide:true});
+    const child=spawn(command,args,{cwd:options.cwd,env:{...process.env,...options.env},shell:false,windowsHide:true,windowsVerbatimArguments:options.verbatim});
     let stdout="";
     let stderr="";
     const timeout=options.timeoutMs

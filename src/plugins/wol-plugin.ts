@@ -1,7 +1,8 @@
 import dgram from "node:dgram";
 import net from "node:net";
 import { z } from "zod";
-import type { JarvisPlugin } from "./plugin-registry.js";
+import type { JarvisDatabase } from "../storage/database.js";
+import { defineTool, type JarvisPlugin } from "./plugin-registry.js";
 
 function magicPacket(mac:string){
   const clean=mac.replace(/[:-]/g,"");
@@ -36,54 +37,74 @@ async function send(mac:string,address:string,port:number){
   });
 }
 
-export const wolPlugin:JarvisPlugin={
-  id:"wake-on-lan",
-  name:"Wake-on-LAN",
-  version:"0.1.0",
-  tools:[
-  {
-    name:"network.online",
-    description:"Check whether a device accepts a TCP connection on the selected port.",
-    capability:"devices.read",
-    async execute(input){
-      const value=z.object({host:z.string().min(1),port:z.number().int().min(1).max(65535).default(445),timeoutMs:z.number().int().min(100).max(10000).default(1500)}).parse(input);
-      return {online:await tcpOnline(value.host,value.port,value.timeoutMs)};
-    }
-  },
-  {
-    name:"network.wol.wait",
-    description:"Send Wake-on-LAN and wait for the target device to become reachable.",
-    capability:"network.wol",
-    async execute(input){
-      const value=z.object({
-        mac:z.string(),
-        address:z.string().default("255.255.255.255"),
-        wolPort:z.number().int().min(1).max(65535).default(9),
-        host:z.string().min(1),
-        probePort:z.number().int().min(1).max(65535).default(445),
-        timeoutMs:z.number().int().min(1000).max(120000).default(60000)
-      }).parse(input);
-      await send(value.mac,value.address,value.wolPort);
-      const deadline=Date.now()+value.timeoutMs;
-      while(Date.now()<deadline){
-        if(await tcpOnline(value.host,value.probePort,1200)) return {ok:true,online:true};
-        await new Promise((resolve)=>setTimeout(resolve,1000));
-      }
-      return {ok:true,online:false};
-    }
-  },
-  {
-    name:"network.wol",
-    description:"Send a Wake-on-LAN magic packet.",
-    capability:"network.wol",
-    async execute(input){
-      const value=z.object({
-        mac:z.string(),
-        address:z.string().default("255.255.255.255"),
-        port:z.number().int().min(1).max(65535).default(9)
-      }).parse(input);
-      await send(value.mac,value.address,value.port);
-      return {ok:true};
-    }
-  }]
-};
+
+const macAddress = z.string().regex(/^([0-9a-fA-F]{2}[:-]?){5}[0-9a-fA-F]{2}$/, "Use a MAC address such as 00:11:22:33:44:55");
+
+export function createWolPlugin(database:JarvisDatabase):JarvisPlugin{
+  const list=()=>database.db.prepare("SELECT name,mac,address,port FROM wol_targets ORDER BY name COLLATE NOCASE").all() as Array<{name:string;mac:string;address:string;port:number}>;
+  const find=(name:string)=>list().find((target)=>target.name.toLowerCase()===name.trim().toLowerCase());
+
+  return {
+    id:"wake-on-lan",
+    name:"Wake-on-LAN",
+    version:"0.2.0",
+    tools:[
+      defineTool({
+        name:"network.wol",
+        description:"Wake a computer with Wake-on-LAN: a saved device name or a MAC address.",
+        capability:"network.wol",
+        input:z.object({
+          device:z.string().optional().describe("Saved device name"),
+          mac:z.string().optional(),
+          address:z.string().default("255.255.255.255"),
+          port:z.number().int().min(1).max(65535).default(9)
+        }),
+        async execute(value){
+          const saved=value.device?find(value.device):undefined;
+          if(value.device && !saved) throw new Error(`No saved device called "${value.device}"`);
+          const mac=saved?.mac ?? value.mac;
+          if(!mac) throw new Error("Give a saved device name or a MAC address");
+          await send(mac,saved?.address ?? value.address,saved?.port ?? value.port);
+          return {ok:true,device:saved?.name ?? null,mac};
+        }
+      }),
+      defineTool({
+        name:"network.wol.devices",
+        description:"List devices saved for Wake-on-LAN.",
+        capability:"network.read",
+        input:z.object({}),
+        async execute(){return list();}
+      }),
+      defineTool({
+        name:"network.wol.save",
+        description:"Save a device for Wake-on-LAN under a name, such as gaming pc.",
+        capability:"network.wol",
+        input:z.object({
+          name:z.string().min(1),
+          mac:macAddress,
+          address:z.string().default("255.255.255.255").describe("Broadcast address of its network"),
+          port:z.number().int().min(1).max(65535).default(9)
+        }),
+        async execute(value){
+          magicPacket(value.mac);
+          database.db.prepare(
+            `INSERT INTO wol_targets (name,mac,address,port,created_at) VALUES (?,?,?,?,?)
+             ON CONFLICT(name) DO UPDATE SET mac=excluded.mac,address=excluded.address,port=excluded.port`
+          ).run(value.name.trim(),value.mac.toUpperCase().replace(/-/g,":"),value.address,value.port,new Date().toISOString());
+          return find(value.name);
+        }
+      }),
+      defineTool({
+        name:"network.wol.remove",
+        description:"Forget a saved Wake-on-LAN device.",
+        capability:"network.wol",
+        input:z.object({name:z.string().min(1)}),
+        async execute(value){
+          const changes=database.db.prepare("DELETE FROM wol_targets WHERE name=? COLLATE NOCASE").run(value.name.trim()).changes;
+          if(!changes) throw new Error(`No saved device called "${value.name}"`);
+          return {ok:true};
+        }
+      })
+    ]
+  };
+}

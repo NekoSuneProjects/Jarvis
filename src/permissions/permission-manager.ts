@@ -1,8 +1,18 @@
+import type { JarvisDatabase } from "../storage/database.js";
+
 export type PermissionDecision = "allow" | "ask" | "deny";
 
 export interface PermissionRule {
   capability: string;
   decision: PermissionDecision;
+}
+
+/** Thrown when a capability is set to "ask" and nobody has approved the call yet. */
+export class ApprovalRequiredError extends Error {
+  constructor(readonly capability: string) {
+    super(`Permission requires approval: ${capability}`);
+    this.name = "ApprovalRequiredError";
+  }
 }
 
 const DEFAULT_RULES: PermissionRule[] = [
@@ -53,27 +63,122 @@ const DEFAULT_RULES: PermissionRule[] = [
   { capability: "files.write", decision: "ask" },
   { capability: "files.delete", decision: "deny" },
   { capability: "system.shell", decision: "ask" },
-  { capability: "system.admin", decision: "deny" }
+  { capability: "system.admin", decision: "deny" },
+  { capability: "plugins.read", decision: "allow" },
+  { capability: "plugins.manage", decision: "ask" },
+  { capability: "news.read", decision: "allow" },
+  { capability: "news.settings", decision: "allow" },
+  { capability: "weather.settings", decision: "allow" },
+  { capability: "network.read", decision: "allow" },
+  { capability: "network.control", decision: "ask" },
+  { capability: "system.audio", decision: "allow" },
+  { capability: "system.services", decision: "ask" },
+  { capability: "system.tasks", decision: "ask" },
+  { capability: "system.startup", decision: "ask" },
+  { capability: "ai.read", decision: "allow" },
+  { capability: "ai.generate", decision: "ask" },
+  { capability: "ai.gateway", decision: "ask" }
 ];
+
+const STRICTNESS: Record<PermissionDecision, number> = { allow: 0, ask: 1, deny: 2 };
+
+export const PERMISSION_DECISIONS: readonly PermissionDecision[] = ["allow", "ask", "deny"];
 
 export class PermissionManager {
   private readonly rules = new Map<string, PermissionDecision>();
+  /**
+   * Rules for one device. They only take effect when stricter than the global rule, so
+   * a client that names a device can never gain a permission by doing so.
+   */
+  private readonly deviceRules = new Map<string, Map<string, PermissionDecision>>();
+  /** Rules for single tools; they replace the capability rule for that tool. */
   private readonly toolRules = new Map<string, PermissionDecision>();
   private readonly oneTimeApprovals = new Set<string>();
   private emergencyStopped=false;
 
-  constructor(rules: PermissionRule[] = DEFAULT_RULES) {
-    for (const rule of rules) {
+  constructor(
+    private readonly database?: JarvisDatabase,
+    rules: PermissionRule[] = DEFAULT_RULES
+  ) {
+    const saved = (this.database?.db
+      .prepare("SELECT capability,decision FROM permission_settings")
+      .all() ?? []) as PermissionRule[];
+
+    for (const rule of [...rules, ...saved]) {
       this.rules.set(rule.capability, rule.decision);
+    }
+
+    const deviceSaved = (this.database?.db
+      .prepare("SELECT device_id,capability,decision FROM device_permissions")
+      .all() ?? []) as Array<{ device_id: string; capability: string; decision: PermissionDecision }>;
+    for (const row of deviceSaved) {
+      this.deviceMap(row.device_id).set(row.capability, row.decision);
     }
   }
 
-  get(capability: string): PermissionDecision {
-    return this.rules.get(capability) ?? "ask";
+  private deviceMap(deviceId: string) {
+    let map = this.deviceRules.get(deviceId);
+    if (!map) {
+      map = new Map();
+      this.deviceRules.set(deviceId, map);
+    }
+    return map;
+  }
+
+  /** The decision for a capability; for a device, its own rule when that is stricter. */
+  get(capability: string, deviceId?: string | null): PermissionDecision {
+    const global = this.rules.get(capability) ?? "ask";
+    const own = deviceId ? this.deviceRules.get(deviceId)?.get(capability) : undefined;
+    return own && STRICTNESS[own] > STRICTNESS[global] ? own : global;
   }
 
   set(capability: string, decision: PermissionDecision): void {
     this.rules.set(capability, decision);
+    this.database?.db
+      .prepare(
+        `INSERT INTO permission_settings (capability,decision,updated_at)
+         VALUES (?,?,?)
+         ON CONFLICT(capability) DO UPDATE SET
+           decision=excluded.decision,
+           updated_at=excluded.updated_at`
+      )
+      .run(capability, decision, new Date().toISOString());
+  }
+
+  /** A starting rule for a capability nothing has set yet, such as one a plugin brings. */
+  setDefault(capability: string, decision: PermissionDecision): void {
+    if (!this.rules.has(capability)) this.rules.set(capability, decision);
+  }
+
+  /** Sets or, with null, removes a device's rule for a capability. */
+  setForDevice(deviceId: string, capability: string, decision: PermissionDecision | null): void {
+    if (decision === null) {
+      this.deviceRules.get(deviceId)?.delete(capability);
+      this.database?.db
+        .prepare("DELETE FROM device_permissions WHERE device_id=? AND capability=?")
+        .run(deviceId, capability);
+      return;
+    }
+    this.deviceMap(deviceId).set(capability, decision);
+    this.database?.db
+      .prepare(
+        `INSERT INTO device_permissions (device_id,capability,decision,updated_at)
+         VALUES (?,?,?,?)
+         ON CONFLICT(device_id,capability) DO UPDATE SET
+           decision=excluded.decision,
+           updated_at=excluded.updated_at`
+      )
+      .run(deviceId, capability, decision, new Date().toISOString());
+  }
+
+  listForDevice(deviceId: string) {
+    return [...(this.deviceRules.get(deviceId) ?? new Map<string, PermissionDecision>())].map(
+      ([capability, decision]) => ({
+        capability,
+        decision,
+        effective: this.get(capability, deviceId)
+      })
+    );
   }
 
   list(): PermissionRule[] {
@@ -103,38 +208,36 @@ export class PermissionManager {
     return this.emergencyStopped;
   }
 
-  assertToolAllowed(tool:string,capability:string):void{
+  /**
+   * The check for running a tool: the emergency stop, a one-time approval, the tool's own
+   * rule if it has one, else its capability rule. A stricter device rule still applies.
+   */
+  assertToolAllowed(tool:string,capability:string,approved=false,deviceId?:string|null):void{
     const safeDuringEmergency=
       capability==="assistant.chat" ||
       capability==="assistant.local" ||
       capability.endsWith(".read") ||
-      capability==="weather.read" ||
-      capability==="web.search" ||
-      capability==="utility.read";
+      capability==="web.search";
     if(this.emergencyStopped && !safeDuringEmergency){
       throw new Error(`Emergency stop active: ${tool}`);
     }
 
     if(this.oneTimeApprovals.delete(tool)) return;
 
-    const decision=this.toolRules.get(tool) ?? this.get(capability);
-    if(decision!=="allow"){
-      throw new Error(
-        decision==="deny"
-          ? `Permission denied: ${tool}`
-          : `Permission requires approval: ${tool}`
-      );
+    const toolRule=this.toolRules.get(tool);
+    let decision=this.get(capability,deviceId);
+    if(toolRule){
+      const device=deviceId?this.deviceRules.get(deviceId)?.get(capability):undefined;
+      decision=device && STRICTNESS[device]>STRICTNESS[toolRule]?device:toolRule;
     }
+    if(decision==="deny") throw new Error(`Permission denied: ${tool}`);
+    if(decision==="ask" && !approved) throw new ApprovalRequiredError(capability);
   }
 
-  assertAllowed(capability: string): void {
-    const decision = this.get(capability);
-    if (decision !== "allow") {
-      throw new Error(
-        decision === "deny"
-          ? `Permission denied: ${capability}`
-          : `Permission requires approval: ${capability}`
-      );
-    }
+  /** `approved` satisfies an "ask" rule for one call. It never overrides "deny". */
+  assertAllowed(capability: string, approved = false, deviceId?: string | null): void {
+    const decision = this.get(capability, deviceId);
+    if (decision === "deny") throw new Error(`Permission denied: ${capability}`);
+    if (decision === "ask" && !approved) throw new ApprovalRequiredError(capability);
   }
 }

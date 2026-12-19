@@ -1,6 +1,6 @@
 import si from "systeminformation";
 import { z } from "zod";
-import type { JarvisPlugin } from "./plugin-registry.js";
+import { defineTool, type JarvisPlugin } from "./plugin-registry.js";
 import type { AssistantStore } from "../assistant/store.js";
 import type { EventBus } from "../events/event-bus.js";
 
@@ -92,15 +92,62 @@ return {
         };
       }
     },
-    {
+    defineTool({
+      name:"system.monitor.part",
+      description:"Quick reading of one part of the computer: cpu, memory (RAM), gpu, disk, battery or network.",
+      capability:"system.read",
+      input:z.object({part:z.enum(["cpu","memory","gpu","disk","battery","network"])}),
+      async execute(value){
+        const gb=(bytes:number)=>Math.round(bytes/2**30*10)/10;
+        switch(value.part){
+          case "cpu":{
+            const [load,temperature,cpu]=await Promise.all([si.currentLoad(),si.cpuTemperature(),si.cpu()]);
+            return {model:`${cpu.manufacturer} ${cpu.brand}`,cores:cpu.cores,loadPercent:Math.round(load.currentLoad),temperatureC:temperature.main};
+          }
+          case "memory":{
+            const memory=await si.mem();
+            return {totalGb:gb(memory.total),usedGb:gb(memory.active),availableGb:gb(memory.available),usedPercent:Math.round(memory.active/memory.total*100)};
+          }
+          case "gpu":{
+            const graphics=await si.graphics();
+            return graphics.controllers.map((gpu)=>({
+              model:gpu.model,
+              utilizationPercent:gpu.utilizationGpu ?? null,
+              temperatureC:gpu.temperatureGpu ?? null,
+              memoryUsedMb:gpu.memoryUsed ?? null,
+              memoryTotalMb:gpu.memoryTotal ?? gpu.vram ?? null
+            }));
+          }
+          case "disk":{
+            const disks=await si.fsSize();
+            return disks.map((disk)=>({mount:disk.mount,sizeGb:gb(disk.size),freeGb:gb(disk.available),usedPercent:Math.round(disk.use)}));
+          }
+          case "battery":{
+            const battery=await si.battery();
+            if(!battery.hasBattery) return {hasBattery:false};
+            return {percent:battery.percent,charging:battery.isCharging,pluggedIn:battery.acConnected,minutesLeft:battery.timeRemaining>0?battery.timeRemaining:null};
+          }
+          default:{
+            const [stats,interfaces]=await Promise.all([si.networkStats(),si.networkInterfaces()]);
+            const list=Array.isArray(interfaces)?interfaces:[interfaces];
+            return list.filter((item)=>item.operstate==="up" && !item.internal).map((item)=>{
+              const live=stats.find((stat)=>stat.iface===item.iface);
+              return {name:item.ifaceName || item.iface,type:item.type,ipv4:item.ip4 || null,speedMbps:item.speed ?? null,
+                downloadKBps:live?.rx_sec!=null?Math.round(live.rx_sec/1024):null,uploadKBps:live?.tx_sec!=null?Math.round(live.tx_sec/1024):null};
+            });
+          }
+        }
+      }
+    }),
+    defineTool({
       name:"system.monitor.processes",
       description:"List running processes with CPU and memory usage.",
       capability:"system.read",
-      async execute(input){
-        const value=z.object({
+      input:z.object({
           limit:z.number().int().min(1).max(500).default(50),
           sort:z.enum(["cpu","memory"]).default("cpu")
-        }).parse(input ?? {});
+        }),
+      async execute(value){
         const data=await si.processes();
         const sorted=[...data.list].sort((a,b)=>
           value.sort==="cpu" ? (b.cpu-a.cpu) : (b.mem-a.mem)
@@ -117,7 +164,7 @@ return {
           user:process.user
         }));
       }
-    },
+    }),
     {
       name:"system.monitor.network",
       description:"Read network interfaces and live traffic statistics.",

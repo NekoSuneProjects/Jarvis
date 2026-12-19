@@ -2,9 +2,15 @@ import { z } from "zod";
 import { runProcess } from "../utils/process.js";
 import type { JarvisPlugin } from "./plugin-registry.js";
 
-async function shell(command:string,cwd?:string,timeoutMs=30000){
+type ShellKind="powershell"|"pwsh"|"cmd";
+
+async function shell(command:string,cwd?:string,timeoutMs=30000,kind:ShellKind="powershell"){
   if(process.platform==="win32"){
-    return runProcess("powershell.exe",["-NoProfile","-Command",command],{cwd,timeoutMs});
+    if(kind==="cmd"){
+      // cmd.exe has its own quoting rules, so the command is passed through untouched.
+      return runProcess("cmd.exe",["/d","/s","/c",`"${command}"`],{cwd,timeoutMs,verbatim:true});
+    }
+    return runProcess(kind==="pwsh"?"pwsh.exe":"powershell.exe",["-NoProfile","-Command",command],{cwd,timeoutMs});
   }
   return runProcess("/bin/sh",["-lc",command],{cwd,timeoutMs});
 }
@@ -17,14 +23,15 @@ export const shellPlugin:JarvisPlugin={
   tools:[
     {
       name:"system.shell.exec",
-      description:"Execute a local shell command. Requires explicit shell approval.",
+      description:"Execute a local shell command: PowerShell (default), PowerShell 7 or CMD on Windows, sh elsewhere. Requires explicit shell approval.",
       capability:"system.shell",
       parameters:{
         type:"object",
         properties:{
           command:{type:"string"},
           cwd:{type:"string"},
-          timeoutMs:{type:"integer",minimum:1000,maximum:120000}
+          timeoutMs:{type:"integer",minimum:1000,maximum:120000},
+          shell:{type:"string",enum:["powershell","pwsh","cmd"],description:"Windows only; ignored elsewhere"}
         },
         required:["command"],
         additionalProperties:false
@@ -33,9 +40,10 @@ export const shellPlugin:JarvisPlugin={
         const value=z.object({
           command:z.string().min(1).max(20000),
           cwd:z.string().optional(),
-          timeoutMs:z.number().int().min(1000).max(120000).default(30000)
+          timeoutMs:z.number().int().min(1000).max(120000).default(30000),
+          shell:z.enum(["powershell","pwsh","cmd"]).default("powershell")
         }).parse(input);
-        const result=await shell(value.command,value.cwd,value.timeoutMs);
+        const result=await shell(value.command,value.cwd,value.timeoutMs,value.shell);
         return {
           code:result.code,
           stdout:result.stdout,

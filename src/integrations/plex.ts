@@ -1,13 +1,13 @@
 export class PlexIntegration {
-  constructor(private readonly baseUrl:string,private readonly token:string){}
+  constructor(private readonly baseUrl:string,private readonly token:()=>string){}
 
-  get configured(){return Boolean(this.baseUrl&&this.token);}
+  get configured(){return Boolean(this.baseUrl&&this.token());}
 
   private async request(path:string){
     if(!this.configured) throw new Error("Plex is not configured");
     const separator=path.includes("?")?"&":"?";
     const response=await fetch(
-      this.baseUrl.replace(/\/$/,"")+path+`${separator}X-Plex-Token=${encodeURIComponent(this.token)}`,
+      this.baseUrl.replace(/\/$/,"")+path+`${separator}X-Plex-Token=${encodeURIComponent(this.token())}`,
       {
         headers:{accept:"application/json"},
         signal:AbortSignal.timeout(15000)
@@ -26,9 +26,9 @@ export class PlexIntegration {
   continueWatching(){return this.request("/hubs/home/continueWatching");}
   clients(){return this.request("/clients");}
   async playerCommand(playerUrl:string,command:"play"|"pause"|"stop",clientIdentifier?:string){
-    if(!this.token) throw new Error("Plex token is not configured");
+    if(!this.token()) throw new Error("Plex token is not configured");
     const url=new URL(`/player/playback/${command}`,playerUrl);
-    url.searchParams.set("X-Plex-Token",this.token);
+    url.searchParams.set("X-Plex-Token",this.token());
     url.searchParams.set("X-Plex-Client-Identifier",clientIdentifier ?? "nekosune-jarvis");
     const response=await fetch(url,{method:"GET",signal:AbortSignal.timeout(10000)});
     if(!response.ok) throw new Error(`Plex player HTTP ${response.status}: ${await response.text()}`);
@@ -43,7 +43,7 @@ export class PlexIntegration {
     serverProtocol?:"http"|"https";
     clientIdentifier?:string;
   }){
-    if(!this.token) throw new Error("Plex token is not configured");
+    if(!this.token()) throw new Error("Plex token is not configured");
     const url=new URL("/player/playback/playMedia",playerUrl);
     url.searchParams.set("key",input.key);
     url.searchParams.set("machineIdentifier",input.machineIdentifier);
@@ -51,7 +51,7 @@ export class PlexIntegration {
     url.searchParams.set("port",String(input.serverPort ?? 32400));
     url.searchParams.set("protocol",input.serverProtocol ?? "http");
     url.searchParams.set("providerIdentifier","com.plexapp.plugins.library");
-    url.searchParams.set("X-Plex-Token",this.token);
+    url.searchParams.set("X-Plex-Token",this.token());
     url.searchParams.set("X-Plex-Client-Identifier",input.clientIdentifier ?? "nekosune-jarvis");
     const response=await fetch(url,{signal:AbortSignal.timeout(10000)});
     if(!response.ok) throw new Error(`Plex playMedia HTTP ${response.status}: ${await response.text()}`);
@@ -59,10 +59,10 @@ export class PlexIntegration {
   }
 
   async discoverServers(){
-    if(!this.token) throw new Error("Plex token is not configured");
+    if(!this.token()) throw new Error("Plex token is not configured");
     const response=await fetch("https://plex.tv/api/v2/resources?includeHttps=1&includeRelay=1",{
       headers:{
-        "X-Plex-Token":this.token,
+        "X-Plex-Token":this.token(),
         accept:"application/json"
       },
       signal:AbortSignal.timeout(15000)

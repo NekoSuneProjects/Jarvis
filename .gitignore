@@ -8,3 +8,5 @@ coverage/
 .DS_Store
 .idea/
 .vscode/
+apps/jarvis_ui/.dart_tool/
+apps/jarvis_ui/build/

@@ -109,7 +109,7 @@ export function createDlnaPlugin(discovery:DiscoveryService):JarvisPlugin{
         }
       },
       ...(["Play","Pause","Stop"] as const).map((action)=>({
-        name:`dlna.${action.toLowerCase()}`,
+        name:action==="Play"?"dlna.resume":`dlna.${action.toLowerCase()}`,
         description:`${action} a DLNA renderer.`,
         capability:"media.control",
         async execute(input:unknown){

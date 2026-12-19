@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { AssistantStore } from "../assistant/store.js";
 import type { EventBus } from "../events/event-bus.js";
-import type { JarvisPlugin } from "./plugin-registry.js";
+import { defineTool, type JarvisPlugin } from "./plugin-registry.js";
 
 export function createNotificationsPlugin(store:AssistantStore,events:EventBus):JarvisPlugin{
   const inQuietHours=()=>{
@@ -57,43 +57,43 @@ export function createNotificationsPlugin(store:AssistantStore,events:EventBus):
           return {...(notification as any),suppressed};
         }
       },
-      {
+      defineTool({
         name:"notifications.list",
         description:"Read Jarvis notifications.",
         capability:"notifications.read",
-        async execute(input){
-          const value=z.object({
+        input:z.object({
             limit:z.number().int().min(1).max(500).default(100),
             unreadOnly:z.boolean().default(false),
             minPriority:z.enum(["low","normal","high","critical"]).default("low")
-          }).parse(input ?? {});
+          }),
+        async execute(value){
           return store.listNotifications(value.limit,value.unreadOnly,value.minPriority);
         }
-      },
-      {
+      }),
+      defineTool({
         name:"notifications.read_aloud",
         description:"Enable or disable reading Jarvis notifications aloud through the voice pipeline.",
         capability:"assistant.local",
-        async execute(input){
-          const value=z.object({enabled:z.boolean()}).parse(input);
+        input:z.object({enabled:z.boolean()}),
+        async execute(value){
           store.setSetting("notifications.readAloud",value.enabled);
           return {ok:true,enabled:value.enabled};
         }
-      },
-      {
+      }),
+      defineTool({
         name:"notifications.quiet_hours",
         description:"Configure notification quiet hours; high/critical alerts still pass through.",
         capability:"assistant.local",
-        async execute(input){
-          const value=z.object({
-            enabled:z.boolean(),
-            start:z.string().regex(/^\d{2}:\d{2}$/).default("22:00"),
-            end:z.string().regex(/^\d{2}:\d{2}$/).default("07:00")
-          }).parse(input);
+        input:z.object({
+          enabled:z.boolean(),
+          start:z.string().regex(/^\d{2}:\d{2}$/).default("22:00"),
+          end:z.string().regex(/^\d{2}:\d{2}$/).default("07:00")
+        }),
+        async execute(value){
           store.setSetting("notifications.quietHours",value);
           return {ok:true,...value};
         }
-      }
+      })
     ]
   };
 }

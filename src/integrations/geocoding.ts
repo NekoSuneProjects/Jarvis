@@ -8,8 +8,15 @@ export interface GeocodingResult {
   timezone?:string;
 }
 
+import { offlineCache } from "../utils/offline-cache.js";
+
 export class GeocodingIntegration {
+  /** Places do not move, so a cached answer is used when the service is unreachable. */
   async search(name:string,count=5):Promise<GeocodingResult[]>{
+    return offlineCache.wrap(`geocoding:${name.trim().toLowerCase()}:${count}`,()=>this.fetchSearch(name,count));
+  }
+
+  private async fetchSearch(name:string,count:number):Promise<GeocodingResult[]>{
     const url=new URL("https://geocoding-api.open-meteo.com/v1/search");
     url.searchParams.set("name",name);
     url.searchParams.set("count",String(count));

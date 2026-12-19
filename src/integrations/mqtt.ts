@@ -12,11 +12,12 @@ export class MqttIntegration implements JarvisIntegration {
   readonly id = "mqtt";
   readonly name = "MQTT";
   readonly capabilities = ["mqtt.publish", "mqtt.subscribe"];
+  readonly mock: boolean = false;
   state: IntegrationState = "disconnected";
   private client?: MqttClient;
   private readonly seenTopics=new Map<string,{payload:string;at:string}>();
 
-  constructor(private readonly options:MqttOptions, private readonly events:EventBus) {}
+  constructor(private readonly options:MqttOptions, protected readonly events:EventBus) {}
 
   async connect(): Promise<void> {
     if (!this.options.url) {
@@ -24,8 +25,15 @@ export class MqttIntegration implements JarvisIntegration {
       return;
     }
     this.state="connecting";
+    // A retry must not leave the previous client reconnecting in the background.
+    this.client?.end(true);
+    this.client=undefined;
 
     await new Promise<void>((resolve,reject)=>{
+      const timer=setTimeout(()=>{
+        this.state="error";
+        reject(new Error("MQTT connection timed out"));
+      },15000);
       const client=mqtt.connect(this.options.url,{
         username:this.options.username || undefined,
         password:this.options.password || undefined,
@@ -34,12 +42,14 @@ export class MqttIntegration implements JarvisIntegration {
       this.client=client;
 
       const onError=(error:Error)=>{
+        clearTimeout(timer);
         this.state="error";
         reject(error);
       };
 
       client.once("error",onError);
       client.once("connect",()=>{
+        clearTimeout(timer);
         client.off("error",onError);
         this.state="connected";
         resolve();
@@ -101,4 +111,16 @@ export class MqttIntegration implements JarvisIntegration {
       this.client!.subscribe(topic,{qos},(error)=>error?reject(error):resolve());
     });
   }
+}
+
+/** MQTT topic filter matching, with + for one level and # for the rest. */
+export function mqttTopicMatches(pattern:string,topic:string):boolean{
+  const p=pattern.split("/");
+  const t=topic.split("/");
+  for(let i=0;i<p.length;i++){
+    if(p[i]==="#") return true;
+    if(t[i]===undefined) return false;
+    if(p[i]!=="+" && p[i]!==t[i]) return false;
+  }
+  return p.length===t.length;
 }

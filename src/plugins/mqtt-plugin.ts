@@ -8,6 +8,7 @@ export function createMqttPlugin(mqtt:MqttIntegration):JarvisPlugin{
     name:"MQTT",
     version:"0.1.0",
     description:"Publish and subscribe through the configured MQTT broker.",
+    configured:()=>mqtt.state!=="disabled",
     tools:[
       {
         name:"mqtt.topics",
