@@ -8,6 +8,7 @@ export const AI_PROVIDERS = [
   "gemini",
   "groq",
   "openrouter",
+  "omniroute",
   "lmstudio",
   "llamacpp",
   "custom-http"
@@ -80,6 +81,15 @@ export const AI_PRESETS: Record<AiProviderKind, AiPreset> = {
     model: "openrouter/auto",
     requiresApiKey: true,
     headers: { "X-Title": "NekoSune Jarvis" }
+  },
+  omniroute: {
+    label: "OmniRoute",
+    protocol: "openai",
+    // Filled in from OMNIROUTE_URL when AI_BASE_URL is empty.
+    baseUrl: "",
+    model: "",
+    requiresModel: true,
+    requiresApiKey: true
   },
   lmstudio: {
     label: "LM Studio",

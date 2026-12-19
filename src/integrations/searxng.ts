@@ -12,6 +12,8 @@ export interface SearxResult {
 }
 
 export class SearxngIntegration {
+  readonly id="searxng";
+
   constructor(private readonly baseUrl:string) {}
 
   get configured():boolean {

@@ -1,6 +1,6 @@
 import { XMLParser } from "fast-xml-parser";
 import type { JarvisDatabase } from "../storage/database.js";
-import type { SearxngIntegration } from "./searxng.js";
+import type { SearchBackend } from "./web-search.js";
 
 export interface Story {
   title: string;
@@ -143,7 +143,7 @@ export function matchesRule(story: Story, rule: Pick<SourceRule, "name" | "domai
 export interface NewsOptions {
   /** Such as en-CA; decides the country and language of Google News feeds. */
   locale: string;
-  searx?: SearxngIntegration;
+  searx?: SearchBackend;
   cacheMs?: number;
 }
 

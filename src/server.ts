@@ -73,6 +73,10 @@ import { createNewsPlugin } from "./plugins/news-plugin.js";
 import { NewsService } from "./integrations/news.js";
 import { RadioFavourites, RadioIntegration } from "./integrations/radio.js";
 import { SearxngIntegration } from "./integrations/searxng.js";
+import { OmniRouteSearch } from "./integrations/omniroute-search.js";
+import { OmniRouteClient } from "./integrations/omniroute.js";
+import { createOmniRoutePlugin } from "./plugins/omniroute-plugin.js";
+import { WebSearch } from "./integrations/web-search.js";
 import { MusicLibrary } from "./media/library.js";
 import { MediaPlayer, ProcessOutput } from "./media/player.js";
 import { Settings } from "./storage/settings.js";
@@ -171,7 +175,17 @@ export async function createServer(ai: AiProvider) {
   const lanSmartHomePlugin = createLanSmartHomePlugin(credentials);
   const notificationsPlugin = createNotificationsPlugin(store, events);
   const nativeNotificationPlugin = createNativeNotificationPlugin(store, events);
-  const searchPlugin = createSearchPlugin();
+  const searxng = new SearxngIntegration(config.searxngUrl);
+  const omniroute = new OmniRouteSearch({
+    url: config.search.omniroute.url,
+    apiKey: credentials.source("OMNIROUTE_API_KEY"),
+    provider: config.search.omniroute.provider
+  });
+  const webSearch = new WebSearch(config.search.provider === "omniroute" ? [omniroute, searxng] : [searxng, omniroute]);
+  const searchPlugin = createSearchPlugin(webSearch);
+  const omniRoutePlugin = createOmniRoutePlugin(
+    new OmniRouteClient({ url: config.search.omniroute.url, apiKey: credentials.source("OMNIROUTE_API_KEY") })
+  );
   const settings = new Settings(database);
   const weatherPlaces = new WeatherPlaces(database, settings);
   const weatherPlugin = createWeatherPlugin(weatherPlaces);
@@ -188,10 +202,10 @@ export async function createServer(ai: AiProvider) {
   });
   const news = new NewsService(database, {
     locale: config.newsLocale,
-    searx: new SearxngIntegration(config.searxngUrl)
+    searx: webSearch
   });
   const newsPlugin = createNewsPlugin(news, settings, events, weatherPlaces);
-  const youtubePlugin = createYoutubePlugin();
+  const youtubePlugin = createYoutubePlugin(webSearch);
   const spotifyPlugin = createSpotifyPlugin(oauth.source("spotify"));
   const sshPlugin = createSshPlugin(credentials);
   const builtInPlugins = [
@@ -217,6 +231,7 @@ export async function createServer(ai: AiProvider) {
     powerPlugin,
     createDockerPlugin(),
     createWolPlugin(database),
+    omniRoutePlugin,
     searchPlugin,
     shellPlugin,
     weatherPlugin,

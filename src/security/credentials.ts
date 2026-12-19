@@ -14,7 +14,8 @@ const ENVIRONMENT = {
   JELLYFIN_API_KEY: config.jellyfin.apiKey,
   PLEX_TOKEN: config.plex.token,
   KODI_PASSWORD: config.kodi.password,
-  HUE_USERNAME: config.hue.username
+  HUE_USERNAME: config.hue.username,
+  OMNIROUTE_API_KEY: config.search.omniroute.apiKey
 };
 
 export type CredentialName = keyof typeof ENVIRONMENT;

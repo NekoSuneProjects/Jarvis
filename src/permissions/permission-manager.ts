@@ -74,7 +74,10 @@ const DEFAULT_RULES: PermissionRule[] = [
   { capability: "system.audio", decision: "allow" },
   { capability: "system.services", decision: "ask" },
   { capability: "system.tasks", decision: "ask" },
-  { capability: "system.startup", decision: "ask" }
+  { capability: "system.startup", decision: "ask" },
+  { capability: "ai.read", decision: "allow" },
+  { capability: "ai.generate", decision: "ask" },
+  { capability: "ai.gateway", decision: "ask" }
 ];
 
 const STRICTNESS: Record<PermissionDecision, number> = { allow: 0, ask: 1, deny: 2 };

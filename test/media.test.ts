@@ -534,3 +534,94 @@ test("cmd commands run untouched on Windows", { skip: process.platform !== "win3
   assert.equal(result.code, 0);
   assert.deepEqual(result.stdout.trim().split(/\r?\n/).map((line) => line.trim()), ['"a b"', "Windows_NT"]);
 });
+
+test("OmniRoute search: request, result shapes and fallback to SearXNG", async () => {
+  const { OmniRouteSearch, parseOmniRouteResults } = await import("../src/integrations/omniroute-search.js");
+  const { SearxngIntegration } = await import("../src/integrations/searxng.js");
+  const { WebSearch } = await import("../src/integrations/web-search.js");
+
+  assert.deepEqual(parseOmniRouteResults({ results: [{ title: "A", url: "https://a.test", content: "x" }] }, "p").map((r) => r.url), ["https://a.test"]);
+  assert.deepEqual(parseOmniRouteResults({ data: [{ name: "B", link: "https://b.test", snippet: "y" }] }, "p")[0], {
+    title: "B", url: "https://b.test", content: "y", engine: "p", score: undefined, publishedDate: undefined, img_src: undefined, thumbnail_src: undefined
+  });
+  assert.throws(() => parseOmniRouteResults({ error: { message: "quota exceeded" } }, "p"), /OmniRoute: quota exceeded/);
+  assert.throws(() => parseOmniRouteResults({ answer: "hi" }, "p"), /unexpected format \(fields: answer\)/);
+
+  let key = "";
+  const omni = new OmniRouteSearch({ url: "https://omni.test/", apiKey: () => key, provider: "searxng-search" });
+  const searx = new SearxngIntegration("https://searx.test");
+  assert.equal(omni.configured, false, "needs a key");
+  key = "secret";
+
+  await withMockFetch(
+    [
+      { method: "POST", match: "https://omni.test/v1/search", respond: () => ({ results: [{ title: "Omni", url: "https://omni.result" }] }) },
+      { match: "searx.test/search", respond: () => ({ results: [{ title: "Searx", url: "https://searx.result" }] }) }
+    ],
+    async (requests) => {
+      const web = new WebSearch([omni, searx]);
+      assert.equal((await web.search("What is OmniRoute?", { limit: 5 }))[0].title, "Omni");
+      assert.equal(requests[0].headers.authorization, "Bearer secret");
+      assert.deepEqual(requests[0].json(), { query: "What is OmniRoute?", max_results: 5, provider: "searxng-search" });
+      assert.equal((await web.search("storm", { categories: "news" }))[0].title, "Searx", "category searches prefer SearXNG");
+    }
+  );
+
+  for (const [url, expected] of [["https://omni.test/v1", "https://omni.test/v1/search"], ["https://omni.test/api/v1/search", "https://omni.test/api/v1/search"]]) {
+    await withMockFetch([{ match: expected, respond: () => ({ results: [] }) }], async (requests) => {
+      await new OmniRouteSearch({ url, apiKey: () => "k", provider: "p" }).search("q");
+      assert.equal(requests[0].url, expected);
+    });
+  }
+
+  await withMockFetch(
+    [
+      { match: "omni.test", respond: () => Response.json({ error: { code: "AUTH_002", message: "Authentication required" } }, { status: 401 }) },
+      { match: "searx.test/search", respond: () => ({ results: [{ title: "Searx", url: "https://searx.result" }] }) }
+    ],
+    async () => {
+      assert.equal((await new WebSearch([omni, searx]).search("q"))[0].title, "Searx", "SearXNG takes over when OmniRoute fails");
+      await assert.rejects(new WebSearch([omni]).search("q"), /omniroute: OmniRoute HTTP 401: Authentication required/);
+    }
+  );
+  await assert.rejects(new WebSearch([new SearxngIntegration("")]).search("q"), /No web search is configured/);
+});
+
+test("OmniRoute REST endpoints save media and guard raw paths", async () => {
+  const { OmniRouteClient, omniRouteRoot } = await import("../src/integrations/omniroute.js");
+  const { resolveAiSettings } = await import("../src/ai/settings.js");
+  const fs = await import("node:fs/promises");
+
+  assert.equal(omniRouteRoot("https://omni.test/v1/search"), "https://omni.test");
+  assert.equal(omniRouteRoot("https://omni.test/api/v1/"), "https://omni.test");
+  assert.throws(() => resolveAiSettings({ provider: "omniroute", baseUrl: "https://omni.test/v1", apiKey: "k" }), /needs a model/);
+
+  const omni = new OmniRouteClient({ url: "https://omni.test/v1", apiKey: () => "secret" });
+  await withMockFetch(
+    [
+      { method: "GET", match: "https://omni.test/v1/models", respond: () => ({ data: [{ id: "openai/gpt-image-1", owned_by: "openai" }, { id: "tts-1" }] }) },
+      { method: "POST", match: "/v1/images/generations", respond: () => ({ data: [{ b64_json: Buffer.from("png-bytes").toString("base64"), revised_prompt: "a cat" }] }) },
+      { method: "POST", match: "/v1/audio/speech", respond: () => new Response(Buffer.from("mp3-bytes"), { headers: { "content-type": "audio/mpeg" } }) },
+      { method: "POST", match: "/v1/videos/generations", respond: () => ({ id: "job-1", status: "queued" }) },
+      { method: "GET", match: "/v1/batches", respond: () => ({ data: [] }) }
+    ],
+    async (requests) => {
+      assert.deepEqual((await omni.models("image")).map((m) => m.id), ["openai/gpt-image-1"]);
+      assert.equal(requests[0].headers.authorization, "Bearer secret");
+
+      const image = await omni.generateImage({ model: "openai/gpt-image-1", prompt: "cat" });
+      assert.equal(image.files[0].revisedPrompt, "a cat");
+      assert.match(image.files[0].path, /^omniroute\/images\/.+\.png$/);
+      assert.equal(await fs.readFile(path.join(process.env.JARVIS_FILES_ROOT!, image.files[0].path), "utf8"), "png-bytes");
+
+      const speech = await omni.speech({ model: "tts-1", input: "hello" });
+      assert.match(speech.files[0].path, /^omniroute\/speech\/.+\.mp3$/);
+
+      assert.deepEqual(await omni.generate("video", { model: "v", prompt: "p" }), { files: [], response: { id: "job-1", status: "queued" } });
+      assert.deepEqual(await omni.raw("GET", "/v1/batches"), { data: [] });
+    }
+  );
+  await assert.rejects(omni.raw("GET", "/v1/../admin"), /must start with \/v1\//);
+  await assert.rejects(omni.raw("GET", "https://evil.test/v1/x"), /must start with \/v1\//);
+  await assert.rejects(new OmniRouteClient({ url: "https://omni.test", apiKey: () => "" }).models(), /OMNIROUTE_API_KEY/);
+});

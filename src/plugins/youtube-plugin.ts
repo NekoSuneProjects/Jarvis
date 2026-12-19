@@ -1,15 +1,13 @@
 import { z } from "zod";
-import { config } from "../config.js";
-import { SearxngIntegration } from "../integrations/searxng.js";
+import type { SearchBackend } from "../integrations/web-search.js";
 import type { JarvisPlugin } from "./plugin-registry.js";
 
-export function createYoutubePlugin():JarvisPlugin{
-  const search=new SearxngIntegration(config.searxngUrl);
+export function createYoutubePlugin(search:SearchBackend):JarvisPlugin{
   return {
     id:"youtube",
     name:"YouTube",
     version:"0.1.0",
-    description:"Search YouTube through SearXNG and return playable video links.",
+    description:"Search YouTube through web search and return playable video links.",
     configured:()=>search.configured,
     tools:[
       {

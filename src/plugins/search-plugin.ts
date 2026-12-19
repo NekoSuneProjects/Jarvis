@@ -1,6 +1,5 @@
 import { z } from "zod";
-import { config } from "../config.js";
-import { SearxngIntegration } from "../integrations/searxng.js";
+import type { SearchBackend } from "../integrations/web-search.js";
 import { defineTool, type JarvisPlugin } from "./plugin-registry.js";
 
 const common=z.object({
@@ -11,8 +10,7 @@ const common=z.object({
   timeRange:z.enum(["day","month","year"]).optional()
 });
 
-export function createSearchPlugin():JarvisPlugin{
-  const search=new SearxngIntegration(config.searxngUrl);
+export function createSearchPlugin(search:SearchBackend):JarvisPlugin{
 
   const run=(category?:string)=>async (value:z.output<typeof common>)=>{
     return search.search(value.query,{
@@ -28,33 +26,33 @@ export function createSearchPlugin():JarvisPlugin{
     id:"search",
     name:"Web Search",
     version:"0.2.0",
-    description:"SearXNG-backed real-time web/news/image/video search.",
+    description:"Real-time web, news, image and video search through SearXNG or OmniRoute.",
     configured:()=>search.configured,
     tools:[
       defineTool({
         name:"web.search",
-        description:"Search the general web through the configured SearXNG instance.",
+        description:"Search the general web.",
         capability:"web.search",
         input:common,
         execute:run()
       }),
       defineTool({
         name:"web.search.news",
-        description:"Search recent news sources through SearXNG.",
+        description:"Search recent news sources.",
         capability:"web.search",
         input:common,
         execute:run("news")
       }),
       defineTool({
         name:"web.search.images",
-        description:"Search images through SearXNG and return image/thumbnail metadata when available.",
+        description:"Search images and return image/thumbnail metadata when available.",
         capability:"web.search",
         input:common,
         execute:run("images")
       }),
       defineTool({
         name:"web.search.videos",
-        description:"Search video sources through SearXNG.",
+        description:"Search video sources.",
         capability:"web.search",
         input:common,
         execute:run("videos")

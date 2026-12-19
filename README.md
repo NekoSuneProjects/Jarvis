@@ -1587,6 +1587,7 @@ Pick one with `AI_PROVIDER`. `AI_BASE_URL` and `AI_MODEL` can be left empty to u
 | `gemini` | Google's OpenAI-compatible endpoint | `AI_API_KEY`, `AI_MODEL` |
 | `groq` | `https://api.groq.com/openai/v1` | `AI_API_KEY`, `AI_MODEL` |
 | `openrouter` | `https://openrouter.ai/api/v1` | `AI_API_KEY`; model defaults to `openrouter/auto` |
+| `omniroute` | `OMNIROUTE_URL` + `/v1` | `OMNIROUTE_API_KEY` (or `AI_API_KEY`), `AI_MODEL` |
 | `lmstudio` | `http://127.0.0.1:1234/v1` | nothing; uses the first loaded model if `AI_MODEL` is empty |
 | `llamacpp` | `http://127.0.0.1:8080/v1` | nothing; uses the served model if `AI_MODEL` is empty |
 | `custom-http` | none | `AI_BASE_URL`, plus `AI_CUSTOM_REQUEST_TEMPLATE` / `AI_CUSTOM_RESPONSE_PATH` |
@@ -1676,7 +1677,7 @@ curl -X POST http://127.0.0.1:3000/api/v1/secrets \
   -d '{"name":"GITHUB_TOKEN","value":"..."}'
 ```
 
-Add `-H "Authorization: Bearer <JARVIS_API_TOKEN>"` if an API token is set. Supported names: `GITHUB_TOKEN`, `DISCORD_BOT_TOKEN`, `JELLYFIN_API_KEY`, `PLEX_TOKEN`, `KODI_PASSWORD`, `HUE_USERNAME`, `SPOTIFY_CLIENT_ID`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `HOME_ASSISTANT_TOKEN` and `MQTT_PASSWORD`. The last two need a restart to take effect.
+Add `-H "Authorization: Bearer <JARVIS_API_TOKEN>"` if an API token is set. Supported names: `GITHUB_TOKEN`, `DISCORD_BOT_TOKEN`, `JELLYFIN_API_KEY`, `PLEX_TOKEN`, `KODI_PASSWORD`, `HUE_USERNAME`, `SPOTIFY_CLIENT_ID`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `HOME_ASSISTANT_TOKEN`, `MQTT_PASSWORD` and `OMNIROUTE_API_KEY`. `HOME_ASSISTANT_TOKEN` and `MQTT_PASSWORD` need a restart to take effect.
 
 **Device passwords.** SSH, Shelly and Tasmota passwords can be stored in the vault too. The name is the prefix followed by the device's alias, upper-cased, with other characters turned into `_`:
 
@@ -1784,6 +1785,38 @@ Ask for a station, artist, album or playlist and Jarvis plays it. Music plays on
 Album art is served at `/api/v1/media/tracks/<id>/art`.
 
 The dashboard shows a **Now playing** card with play/pause, previous, next and stop. `GET /api/v1/media/status` returns the same information, and `POST /api/v1/media/<pause|resume|stop|next|previous>` controls playback.
+
+## Web search
+
+Web, news, image, video and YouTube searches use SearXNG (`SEARXNG_URL`) or an [OmniRoute](https://github.com/diegosouzapw/OmniRoute) gateway, or both:
+
+```bash
+SEARCH_PROVIDER=omniroute
+OMNIROUTE_URL=https://omni.example.com   # or .../v1, or a full .../search URL
+OMNIROUTE_API_KEY=...            # or store it in the vault as OMNIROUTE_API_KEY
+OMNIROUTE_SEARCH_PROVIDER=searxng-search
+```
+
+`SEARCH_PROVIDER` is tried first, and the other one takes over if it fails. OmniRoute's search takes only a query, so news, image and video searches go to SearXNG first when both are set.
+
+### Other OmniRoute endpoints
+
+With `OMNIROUTE_URL` and `OMNIROUTE_API_KEY` set, Jarvis can also use the rest of the gateway. Files it gets back are saved in the workspace under `omniroute/`.
+
+| Tool | Endpoint | Permission |
+|---|---|---|
+| `omniroute.models` | `GET /v1/models` | `ai.read` (allow) |
+| `omniroute.embeddings` | `/v1/embeddings` | `ai.read` |
+| `omniroute.rerank` | `/v1/rerank` | `ai.read` |
+| `omniroute.moderate` | `/v1/moderations` | `ai.read` |
+| `omniroute.image.generate` / `omniroute.image.edit` | `/v1/images/generations`, `/v1/images/edits` | `ai.generate` (ask) |
+| `omniroute.transcribe` | `/v1/audio/transcriptions` | `ai.generate` |
+| `omniroute.speech` | `/v1/audio/speech` | `ai.generate` |
+| `omniroute.music.generate` | `/v1/music/generations` | `ai.generate` |
+| `omniroute.video.generate` | `/v1/videos/generations` | `ai.generate` |
+| `omniroute.api` | any other `/v1/...` path, such as `/v1/batches`, `/v1/files` or `/v1/responses` | `ai.gateway` (ask) |
+
+Chat goes through `AI_PROVIDER=omniroute`, which uses `OMNIROUTE_URL/v1/chat/completions` and needs `AI_MODEL`, such as one listed by `omniroute.models`.
 
 ## News and the daily briefing
 

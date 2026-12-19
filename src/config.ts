@@ -37,6 +37,10 @@ const schema = z.object({
   MQTT_PASSWORD: z.string().default(""),
 
   SEARXNG_URL: z.string().default(""),
+  SEARCH_PROVIDER: z.enum(["searxng", "omniroute"]).default("searxng"),
+  OMNIROUTE_URL: z.string().default(""),
+  OMNIROUTE_API_KEY: z.string().default(""),
+  OMNIROUTE_SEARCH_PROVIDER: z.string().default("searxng-search"),
   SPOTIFY_ACCESS_TOKEN: z.string().default(""),
   SPOTIFY_CLIENT_ID: z.string().default(""),
   JARVIS_FILES_ROOT: z.string().default("./workspace"),
@@ -124,12 +128,15 @@ function json(name: string, text: string): unknown {
 
 function aiConfig(data: z.infer<typeof schema>): AiSettings & { maxTools: number; fallbacks: AiSettings[] } {
   const shared = { temperature: data.AI_TEMPERATURE, timeoutMs: data.AI_TIMEOUT_MS };
+  // AI_PROVIDER=omniroute reuses the gateway settings that web search uses.
+  const omni = data.AI_PROVIDER === "omniroute";
+  const omniBase = data.OMNIROUTE_URL ? `${data.OMNIROUTE_URL.replace(/\/+$/, "").replace(/(\/api)?\/v1(\/.*)?$/, "")}/v1` : "";
   const primary = resolveAiSettings(
     {
       provider: data.AI_PROVIDER,
-      baseUrl: data.AI_BASE_URL,
+      baseUrl: data.AI_BASE_URL || (omni ? omniBase : ""),
       model: data.AI_MODEL,
-      apiKey: data.AI_API_KEY,
+      apiKey: data.AI_API_KEY || (omni ? data.OMNIROUTE_API_KEY : ""),
       ...shared,
       contextLength: data.AI_CONTEXT_LENGTH,
       maxTokens: data.AI_MAX_TOKENS,
@@ -198,6 +205,15 @@ export const config = {
     password: parsed.data.MQTT_PASSWORD
   },
   searxngUrl: parsed.data.SEARXNG_URL,
+  search: {
+    /** Tried first; the other configured backend takes over if it fails. */
+    provider: parsed.data.SEARCH_PROVIDER,
+    omniroute: {
+      url: parsed.data.OMNIROUTE_URL,
+      apiKey: parsed.data.OMNIROUTE_API_KEY,
+      provider: parsed.data.OMNIROUTE_SEARCH_PROVIDER
+    }
+  },
   spotifyAccessToken: parsed.data.SPOTIFY_ACCESS_TOKEN,
   spotifyClientId: parsed.data.SPOTIFY_CLIENT_ID,
   filesRoot: parsed.data.JARVIS_FILES_ROOT,
