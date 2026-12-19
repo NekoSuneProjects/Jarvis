@@ -148,6 +148,12 @@ export class JarvisDatabase {
         updated_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS permission_settings (
+        capability TEXT PRIMARY KEY,
+        decision TEXT NOT NULL CHECK(decision IN ('allow','ask','deny')),
+        updated_at TEXT NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS secrets (
         name TEXT PRIMARY KEY,
         ciphertext TEXT NOT NULL,
@@ -175,6 +181,172 @@ export class JarvisDatabase {
         actor TEXT NOT NULL,
         action TEXT NOT NULL,
         detail_json TEXT NOT NULL DEFAULT '{}'
+      );
+
+      CREATE TABLE IF NOT EXISTS integration_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        integration_id TEXT NOT NULL,
+        level TEXT NOT NULL,
+        message TEXT NOT NULL,
+        detail_json TEXT NOT NULL DEFAULT '{}',
+        at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_integration_logs_integration
+        ON integration_logs(integration_id, id DESC);
+
+      CREATE TABLE IF NOT EXISTS device_permissions (
+        device_id TEXT NOT NULL,
+        capability TEXT NOT NULL,
+        decision TEXT NOT NULL CHECK(decision IN ('allow','ask','deny')),
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (device_id, capability)
+      );
+
+      CREATE TABLE IF NOT EXISTS event_queue (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        type TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        attempts INTEGER NOT NULL DEFAULT 0,
+        max_attempts INTEGER NOT NULL DEFAULT 5,
+        available_at TEXT NOT NULL,
+        last_error TEXT,
+        created_at TEXT NOT NULL,
+        finished_at TEXT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_event_queue_pending
+        ON event_queue(status, available_at);
+
+      CREATE TABLE IF NOT EXISTS webhook_sources (
+        name TEXT PRIMARY KEY,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS webhook_subscriptions (
+        id TEXT PRIMARY KEY,
+        url TEXT NOT NULL,
+        events_json TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS polls (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        tool TEXT NOT NULL,
+        input_json TEXT NOT NULL DEFAULT '{}',
+        watch_path TEXT,
+        interval_seconds INTEGER NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        last_value_json TEXT,
+        last_run_at TEXT,
+        last_error TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS offline_cache (
+        key TEXT PRIMARY KEY,
+        value_json TEXT NOT NULL,
+        cached_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS radio_favourites (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        url TEXT NOT NULL,
+        homepage TEXT,
+        favicon TEXT,
+        country TEXT,
+        country_code TEXT,
+        language TEXT,
+        genres_json TEXT NOT NULL DEFAULT '[]',
+        codec TEXT,
+        bitrate INTEGER,
+        custom INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS music_tracks (
+        id TEXT PRIMARY KEY,
+        path TEXT NOT NULL,
+        title TEXT NOT NULL,
+        artist TEXT,
+        album TEXT,
+        album_artist TEXT,
+        genre TEXT,
+        year INTEGER,
+        track_no INTEGER,
+        disc_no INTEGER,
+        duration REAL,
+        has_art INTEGER NOT NULL DEFAULT 0,
+        mtime_ms INTEGER NOT NULL,
+        size INTEGER NOT NULL,
+        scanned_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS music_tracks_album ON music_tracks(album);
+      CREATE INDEX IF NOT EXISTS music_tracks_artist ON music_tracks(artist);
+
+      CREATE TABLE IF NOT EXISTS music_playlists (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS music_playlist_items (
+        playlist_id INTEGER NOT NULL,
+        position INTEGER NOT NULL,
+        track_id TEXT NOT NULL,
+        PRIMARY KEY (playlist_id, position)
+      );
+
+      CREATE TABLE IF NOT EXISTS weather_locations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        latitude REAL NOT NULL,
+        longitude REAL NOT NULL,
+        country TEXT,
+        admin1 TEXT,
+        timezone TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS news_topics (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        query TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS news_sources (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL,
+        name TEXT,
+        domain TEXT,
+        feed_url TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS news_seen (
+        key TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        seen_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS wol_targets (
+        name TEXT PRIMARY KEY COLLATE NOCASE,
+        mac TEXT NOT NULL,
+        address TEXT NOT NULL,
+        port INTEGER NOT NULL,
+        created_at TEXT NOT NULL
       );
     `);
   }
