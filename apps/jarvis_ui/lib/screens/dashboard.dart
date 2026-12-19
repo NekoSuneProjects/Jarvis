@@ -126,7 +126,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
             if (type == 'voice.thinking') state = JarvisState.thinking;
             if (type == 'voice.speaking') state = JarvisState.speaking;
             if (type == 'voice.idle') state = JarvisState.idle;
-            if (type == 'media.state' && event['payload'] is Map<String, dynamic>) {
+            if (type == 'media.state' &&
+                event['payload'] is Map<String, dynamic>) {
               media = {...?media, ...event['payload'] as Map<String, dynamic>};
             }
           });
@@ -477,10 +478,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final state = item['state']?.toString() ?? 'unknown';
     final parts = <String>[item['mock'] == true ? '$state (mock)' : state];
     final lastError = item['lastError'];
-    if (lastError != null && state != 'connected') parts.add(lastError.toString());
+    if (lastError != null && state != 'connected')
+      parts.add(lastError.toString());
     final nextRetry = DateTime.tryParse(item['nextRetryAt']?.toString() ?? '');
     if (nextRetry != null) {
-      parts.add('retry at ${TimeOfDay.fromDateTime(nextRetry.toLocal()).format(context)}');
+      parts.add(
+          'retry at ${TimeOfDay.fromDateTime(nextRetry.toLocal()).format(context)}');
     }
     return parts.join(' · ');
   }
@@ -507,7 +510,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final current = media?['current'] as Map<String, dynamic>?;
     if (current == null) return const SizedBox.shrink();
     final playing = media?['state'] == 'playing';
-    final title = media?['nowPlaying']?.toString() ?? current['title']?.toString() ?? '';
+    final title =
+        media?['nowPlaying']?.toString() ?? current['title']?.toString() ?? '';
     final zones = (media?['zones'] as List<dynamic>? ?? []).join(', ');
     final detail = [
       if (current['kind'] == 'radio') current['title'].toString(),
@@ -718,7 +722,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   subtitle: Text(value['value']?.toString() ?? ''),
                   trailing: IconButton(
                     tooltip: 'Forget',
-                    onPressed: () => _forgetMemory((value['id'] as num).toInt()),
+                    onPressed: () =>
+                        _forgetMemory((value['id'] as num).toInt()),
                     icon: const Icon(Icons.delete_outline, size: 18),
                   ),
                 ),
@@ -731,12 +736,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('TOOL PERMISSIONS', style: TextStyle(letterSpacing: 1.5)),
+              const Text('TOOL PERMISSIONS',
+                  style: TextStyle(letterSpacing: 1.5)),
               const SizedBox(height: 6),
               for (final value in permissions.take(8))
                 Row(
                   children: [
-                    Expanded(child: Text(value['capability']?.toString() ?? '')),
+                    Expanded(
+                        child: Text(value['capability']?.toString() ?? '')),
                     DropdownButton<String>(
                       value: value['decision']?.toString() ?? 'ask',
                       items: const [
@@ -746,7 +753,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       ],
                       onChanged: (decision) {
                         if (decision != null) {
-                          _setPermission(value['capability'].toString(), decision);
+                          _setPermission(
+                              value['capability'].toString(), decision);
                         }
                       },
                     ),

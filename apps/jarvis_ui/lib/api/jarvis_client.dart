@@ -41,34 +41,38 @@ class JarvisClient {
     return _json(response);
   }
 
-  Future<Map<String,dynamic>> settings() async {
-    final response=await http.get(_uri('/api/v1/settings'),headers:_headers);
+  Future<Map<String, dynamic>> settings() async {
+    final response =
+        await http.get(_uri('/api/v1/settings'), headers: _headers);
     return _json(response);
   }
 
-  Future<Map<String,dynamic>> updateSettings(Map<String,dynamic> values) async {
-    final response=await http.patch(
+  Future<Map<String, dynamic>> updateSettings(
+      Map<String, dynamic> values) async {
+    final response = await http.patch(
       _uri('/api/v1/settings'),
-      headers:_jsonHeaders,
-      body:jsonEncode(values),
+      headers: _jsonHeaders,
+      body: jsonEncode(values),
     );
     return _json(response);
   }
 
-  Future<Map<String,dynamic>> piperPreview({String? voice,String? text}) async {
-    final response=await http.post(
+  Future<Map<String, dynamic>> piperPreview(
+      {String? voice, String? text}) async {
+    final response = await http.post(
       _uri('/api/v1/voice/piper/preview'),
-      headers:_jsonHeaders,
-      body:jsonEncode({
-        if(voice!=null)'voice':voice,
-        if(text!=null)'text':text,
+      headers: _jsonHeaders,
+      body: jsonEncode({
+        if (voice != null) 'voice': voice,
+        if (text != null) 'text': text,
       }),
     );
     return _json(response);
   }
 
   Future<List<dynamic>> integrations() async {
-    final response = await http.get(_uri('/api/v1/integrations'), headers: _headers);
+    final response =
+        await http.get(_uri('/api/v1/integrations'), headers: _headers);
     return (_json(response)['integrations'] as List<dynamic>? ?? []);
   }
 
@@ -89,7 +93,8 @@ class JarvisClient {
   }
 
   Future<Map<String, dynamic>> mediaStatus() async {
-    final response = await http.get(_uri('/api/v1/media/status'), headers: _headers);
+    final response =
+        await http.get(_uri('/api/v1/media/status'), headers: _headers);
     return _json(response);
   }
 
@@ -114,7 +119,8 @@ class JarvisClient {
   }
 
   Future<List<dynamic>> reminders() async {
-    final response = await http.get(_uri('/api/v1/reminders'), headers: _headers);
+    final response =
+        await http.get(_uri('/api/v1/reminders'), headers: _headers);
     return (_json(response)['reminders'] as List<dynamic>? ?? []);
   }
 
@@ -132,36 +138,41 @@ class JarvisClient {
   }
 
   Future<List<dynamic>> memories() async {
-    final response=await http.get(_uri('/api/v1/memories'),headers:_headers);
+    final response =
+        await http.get(_uri('/api/v1/memories'), headers: _headers);
     return (_json(response)['memories'] as List<dynamic>? ?? []);
   }
 
   Future<void> forgetMemory(int id) async {
-    final response=await http.delete(_uri('/api/v1/memories/$id'),headers:_headers);
+    final response =
+        await http.delete(_uri('/api/v1/memories/$id'), headers: _headers);
     _json(response);
   }
 
   Future<List<dynamic>> permissions() async {
-    final response=await http.get(_uri('/api/v1/permissions'),headers:_headers);
+    final response =
+        await http.get(_uri('/api/v1/permissions'), headers: _headers);
     return (_json(response)['permissions'] as List<dynamic>? ?? []);
   }
 
-  Future<void> setPermission(String capability,String decision) async {
-    final response=await http.patch(
+  Future<void> setPermission(String capability, String decision) async {
+    final response = await http.patch(
       _uri('/api/v1/permissions/${Uri.encodeComponent(capability)}'),
-      headers:_jsonHeaders,
-      body:jsonEncode({'decision':decision}),
+      headers: _jsonHeaders,
+      body: jsonEncode({'decision': decision}),
     );
     _json(response);
   }
 
   Future<List<dynamic>> approvals() async {
-    final response = await http.get(_uri('/api/v1/approvals'), headers: _headers);
+    final response =
+        await http.get(_uri('/api/v1/approvals'), headers: _headers);
     return (_json(response)['approvals'] as List<dynamic>? ?? []);
   }
 
   /// [decision] is `once`, `always` or `deny`.
-  Future<Map<String, dynamic>> resolveApproval(String id, String decision) async {
+  Future<Map<String, dynamic>> resolveApproval(
+      String id, String decision) async {
     final response = await http.post(
       _uri('/api/v1/approvals/$id'),
       headers: _jsonHeaders,
@@ -237,14 +248,14 @@ class JarvisClient {
   Map<String, dynamic> _json(http.Response response) {
     if (response.statusCode < 200 || response.statusCode >= 300) {
       try {
-        final decoded=jsonDecode(response.body);
-        if(decoded is Map<String,dynamic>){
-          final error=decoded['error']?.toString() ?? 'Request failed';
-          final details=decoded['details'];
-          throw Exception(details==null ? error : '$error: $details');
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map<String, dynamic>) {
+          final error = decoded['error']?.toString() ?? 'Request failed';
+          final details = decoded['details'];
+          throw Exception(details == null ? error : '$error: $details');
         }
       } catch (e) {
-        if(e is Exception) rethrow;
+        if (e is Exception) rethrow;
       }
       throw Exception('Jarvis HTTP ${response.statusCode}: ${response.body}');
     }
