@@ -148,7 +148,7 @@ export function createGooglePlugin(auth: TokenSource): JarvisPlugin {
         capability: "calendar.write",
         input: z.object({
           calendarId: z.string().default("primary"),
-          event: z.record(z.unknown()),
+          event: z.record(z.string(), z.unknown()),
         }),
         async execute(value) {
           return google.calendarCreate(value.calendarId, value.event);
@@ -161,7 +161,7 @@ export function createGooglePlugin(auth: TokenSource): JarvisPlugin {
         input: z.object({
           calendarId: z.string().default("primary"),
           eventId: z.string().min(1),
-          event: z.record(z.unknown()),
+          event: z.record(z.string(), z.unknown()),
         }),
         async execute(value) {
           return google.calendarUpdate(

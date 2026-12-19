@@ -1,5 +1,4 @@
-import type { z } from "zod";
-import { zodToJsonSchema } from "zod-to-json-schema";
+import { z } from "zod";
 import type { JarvisDatabase } from "../storage/database.js";
 import {
   CORE_VERSION,
@@ -45,8 +44,10 @@ export function defineTool<S extends z.ZodTypeAny>(definition: {
   execute(value: z.output<S>): Promise<unknown>;
 }): JarvisTool {
   const { input, execute, ...rest } = definition;
-  const { $schema: _, ...parameters } = zodToJsonSchema(input, {
-    $refStrategy: "none",
+  const { $schema: _, ...parameters } = z.toJSONSchema(input, {
+    target: "draft-7",
+    io: "input",
+    unrepresentable: "any",
   }) as Record<string, unknown>;
   return {
     ...rest,

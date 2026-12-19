@@ -155,7 +155,7 @@ export function createLanSmartHomePlugin(
         capability: "smart-home.control",
         input: z.object({
           id: z.string().min(1),
-          state: z.record(z.unknown()),
+          state: z.record(z.string(), z.unknown()),
         }),
         async execute(value) {
           return hue.lightState(value.id, value.state);
@@ -167,7 +167,7 @@ export function createLanSmartHomePlugin(
         capability: "smart-home.control",
         input: z.object({
           id: z.string().min(1),
-          state: z.record(z.unknown()),
+          state: z.record(z.string(), z.unknown()),
         }),
         async execute(value) {
           return hue.groupAction(value.id, value.state);

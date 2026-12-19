@@ -62,7 +62,10 @@ export function createZigbeePlugin(
         capability: "smart-home.control",
         async execute(input) {
           const value = z
-            .object({ device: z.string().min(1), state: z.record(z.unknown()) })
+            .object({
+              device: z.string().min(1),
+              state: z.record(z.string(), z.unknown()),
+            })
             .parse(input);
           await mqtt.publish(
             topic(value.device, "set"),

@@ -34,7 +34,9 @@ export function createMqttPlugin(mqtt: MqttIntegration): JarvisPlugin {
         description: "Publish retained Jarvis state to MQTT.",
         capability: "mqtt.publish",
         async execute(input) {
-          const value = z.object({ state: z.record(z.unknown()) }).parse(input);
+          const value = z
+            .object({ state: z.record(z.string(), z.unknown()) })
+            .parse(input);
           await mqtt.publishJarvisState(value.state);
           return { ok: true };
         },

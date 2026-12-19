@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import { z } from "zod";
-import { zodToJsonSchema } from "zod-to-json-schema";
 
 /** Jarvis Core's own version, checked against each plugin's "jarvis" range. */
 export const CORE_VERSION: string = (() => {
@@ -37,9 +36,11 @@ export const pluginManifestSchema = z
     /** Capabilities the plugin's tools use. */
     capabilities: z.array(z.string()).default([]),
     /** Default decisions for capabilities Jarvis does not already have a rule for. */
-    permissions: z.record(z.enum(["allow", "ask", "deny"])).default({}),
+    permissions: z
+      .record(z.string(), z.enum(["allow", "ask", "deny"]))
+      .default({}),
     /** Other plugins this one needs: plugin id to a version range. */
-    dependencies: z.record(z.string()).default({}),
+    dependencies: z.record(z.string(), z.string()).default({}),
     /** Settings the plugin reads; secret ones belong in the vault. */
     settings: z
       .array(
@@ -58,10 +59,16 @@ export const pluginManifestSchema = z
 
 export type PluginManifest = z.infer<typeof pluginManifestSchema>;
 
-export const pluginManifestJsonSchema = zodToJsonSchema(
-  pluginManifestSchema,
-  "JarvisPluginManifest",
-);
+export const pluginManifestJsonSchema = {
+  $schema: "http://json-schema.org/draft-07/schema#",
+  $ref: "#/definitions/JarvisPluginManifest",
+  definitions: {
+    JarvisPluginManifest: z.toJSONSchema(pluginManifestSchema, {
+      target: "draft-7",
+      io: "input",
+    }),
+  },
+};
 
 type Version = [number, number, number];
 

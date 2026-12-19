@@ -33,7 +33,7 @@ export function createDevicesPlugin(devices: DeviceRegistry): JarvisPlugin {
               platform: z.string().default("manual"),
               arch: z.string().default("unknown"),
               capabilities: z.array(z.string()).default([]),
-              metadata: z.record(z.unknown()).default({}),
+              metadata: z.record(z.string(), z.unknown()).default({}),
             })
             .parse(input);
           return devices.addManual(value);
@@ -56,7 +56,7 @@ export function createDevicesPlugin(devices: DeviceRegistry): JarvisPlugin {
                   deniedCommands: z.array(z.string()).optional(),
                 })
                 .optional(),
-              metadata: z.record(z.unknown()).optional(),
+              metadata: z.record(z.string(), z.unknown()).optional(),
             })
             .parse(input);
           return { ok: devices.updateDevice(value.deviceId, value) };
@@ -116,7 +116,7 @@ export function createDevicesPlugin(devices: DeviceRegistry): JarvisPlugin {
                 "audio.volume",
                 "tts.speak",
               ]),
-              args: z.record(z.unknown()).default({}),
+              args: z.record(z.string(), z.unknown()).default({}),
             })
             .parse(input);
           return devices.enqueueCommand(

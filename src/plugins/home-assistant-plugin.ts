@@ -158,7 +158,7 @@ export function createHomeAssistantPlugin(
           const value = z
             .object({
               entityId: z.string().min(1),
-              data: z.record(z.unknown()).default({}),
+              data: z.record(z.string(), z.unknown()).default({}),
             })
             .parse(input);
           return homeAssistant.turnOn(value.entityId, value.data);
@@ -236,7 +236,7 @@ export function createHomeAssistantPlugin(
           const value = z
             .object({
               entityId: z.string().min(1),
-              variables: z.record(z.unknown()).default({}),
+              variables: z.record(z.string(), z.unknown()).default({}),
             })
             .parse(input);
           return homeAssistant.callService("script", "turn_on", {
@@ -291,7 +291,7 @@ export function createHomeAssistantPlugin(
             .object({
               domain: z.string().min(1),
               service: z.string().min(1),
-              data: z.record(z.unknown()).default({}),
+              data: z.record(z.string(), z.unknown()).default({}),
             })
             .parse(input);
           return homeAssistant.callService(

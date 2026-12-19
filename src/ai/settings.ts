@@ -162,8 +162,8 @@ const inputSchema = z.object({
   contextLength: z.number().int().min(0).optional(),
   maxTokens: z.number().int().min(0).optional(),
   embeddingModel: z.string().optional(),
-  headers: z.record(z.string()).optional(),
-  modelSettings: z.record(modelSettingsSchema).optional(),
+  headers: z.record(z.string(), z.string()).optional(),
+  modelSettings: z.record(z.string(), modelSettingsSchema).optional(),
   requestTemplate: z.string().optional(),
   responsePath: z.string().optional(),
 });

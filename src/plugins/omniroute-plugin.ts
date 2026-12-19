@@ -150,7 +150,7 @@ export function createOmniRoutePlugin(omni: OmniRouteClient): JarvisPlugin {
           prompt: z.string().min(1),
           duration: z.number().min(1).max(600).optional().describe("Seconds"),
           options: z
-            .record(z.unknown())
+            .record(z.string(), z.unknown())
             .default({})
             .describe("Extra model options"),
         }),
@@ -172,7 +172,7 @@ export function createOmniRoutePlugin(omni: OmniRouteClient): JarvisPlugin {
           model,
           prompt: z.string().min(1),
           options: z
-            .record(z.unknown())
+            .record(z.string(), z.unknown())
             .default({})
             .describe("Extra model options such as duration or size"),
         }),

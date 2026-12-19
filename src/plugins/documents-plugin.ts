@@ -502,7 +502,7 @@ export function createDocumentsPlugin(ai: AiProvider): JarvisPlugin {
           const value = z
             .object({
               path: z.string().min(1),
-              replacements: z.record(z.string()),
+              replacements: z.record(z.string(), z.string()),
             })
             .parse(input);
           const file = workspacePath(value.path);
