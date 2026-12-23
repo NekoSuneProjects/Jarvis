@@ -1144,3 +1144,5 @@ Implemented in the repository so far:
 - [x] Games page follows the running game, shows only its features, and recognises unsupported games; game.json describes each game
 - [x] Jarvis for Spotify: Spicetify extension (song requests, queue, controls) with one-click install, pairing, and a GitHub Actions build and release
 - [x] Hardware sensors without LibreHardwareMonitor running: built-in reader of its verified library, with a verified installer
+- [x] News page with regions, topics and search; news questions are answered from real fetched stories (no invented links), with follow-ups and "read them"
+- [x] Spicetify search fixed for current Spotify (GraphQL search instead of the refused Web API, library for own playlists); renamed "Spicetify integration" with a ban-risk warning and installer link; the official one is "Spotify (official API)"; error pop-ups show the real reason

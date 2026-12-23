@@ -371,3 +371,31 @@ test("mail errors say what to do", async () => {
   assert.match(mailHelp("Application-specific password required", { imap: { host: "imap.gmail.com", port: 993, secure: true } }), /app password/);
   assert.equal(mailHelp("Connection timed out", zoho), "Connection timed out");
 });
+
+test("news requests are recognised so real stories are fetched", async () => {
+  const { newsIntent, newsBrief } = await import("../src/agent/news-intent.js");
+  const { findRegion } = await import("../src/integrations/news.js");
+  assert.deepEqual(newsIntent("Can you search up, What's the United Kingdoms news."), { kind: "headlines", topic: "general", region: "gb" });
+  assert.deepEqual(newsIntent("any sport news in the US?"), { kind: "headlines", topic: "sports", region: "us" });
+  assert.deepEqual(newsIntent("Bon Jovi news"), { kind: "search", query: "Bon Jovi", region: undefined });
+  assert.equal(newsIntent("turn the lights off"), null);
+  const last = { region: "gb", label: "news for United Kingdom", stories: [], at: Date.now() };
+  assert.deepEqual(newsIntent("I want to know about AI.", last), { kind: "search", query: "AI", region: "gb" });
+  assert.deepEqual(newsIntent("Read them, please.", last), { kind: "again" });
+  assert.equal(findRegion("uk")?.id, "gb");
+  const brief = newsBrief("news for United Kingdom", [{ title: "Storm hits coast", source: "BBC News", url: "https://bbc.co.uk/x", publishedAt: null, summary: null }]);
+  assert.match(brief, /1\. Storm hits coast \(BBC News\)/);
+  assert.match(brief, /Do not invent/);
+});
+
+test("play requests go straight to Spotify", async () => {
+  const { musicIntent } = await import("../src/agent/music-intent.js");
+  assert.deepEqual(musicIntent("Play Skrillex Bangarang."), { query: "Skrillex Bangarang", kind: "track", queue: false });
+  assert.deepEqual(musicIntent("Hey Jarvis, can you play Livin' on a Prayer by Bon Jovi please"), { query: "Livin' on a Prayer Bon Jovi", kind: "track", queue: false });
+  assert.deepEqual(musicIntent("play my workout playlist"), { query: "workout", kind: "my-playlist", queue: false });
+  assert.deepEqual(musicIntent("add Bangarang to the queue"), { query: "Bangarang", kind: "track", queue: true });
+  assert.deepEqual(musicIntent("Q Unlimited Hyperlink by Cabario."), { query: "Unlimited Hyperlink Cabario", kind: "track", queue: true });
+  assert.equal(musicIntent("play the next song"), null);
+  assert.equal(musicIntent("play a youtube video"), null);
+  assert.equal(musicIntent("turn the lights off"), null);
+});

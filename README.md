@@ -1685,15 +1685,19 @@ flutter run \
   --dart-define=JARVIS_API_TOKEN=replace-with-a-long-random-token
 ```
 
-## Spotify requests (Spicetify)
+## Spotify requests (Spicetify integration)
+
+> **Use at your own risk.** There are two Spotify integrations. **Spotify (official API)** (see "Connecting Google and Spotify" below) uses Spotify's official Web API and is the safe one. The **Spicetify integration** is unofficial: Spicetify modifies the Spotify app, which is against Spotify's terms, so your Spotify account could be suspended or banned. Installer: <https://spicetify.app/docs/getting-started>.
 
 "Hey Jarvis, play Livin' on a Prayer by Bon Jovi", "queue some Daft Punk", "play my workout playlist", "skip", "like this song". These work through **Jarvis for Spotify**, an extension for the Spotify app that runs with [Spicetify](https://spicetify.app). It uses Spotify's own sign-in in the app, so no Spotify developer app or OAuth is needed.
 
 1. Install Spicetify (PowerShell: `iwr -useb https://raw.githubusercontent.com/spicetify/cli/main/install.ps1 | iex`).
-2. In Jarvis, **Media Centre > Spotify > Install extension**. Jarvis builds the extension, copies it to Spicetify's `Extensions` folder with its pairing code filled in, turns it on and runs `spicetify apply` (Spotify restarts).
+2. In Jarvis, **Media Centre > Spicetify integration > Install extension**. Jarvis builds the extension, copies it to Spicetify's `Extensions` folder with its pairing code filled in, turns it on and runs `spicetify apply` (Spotify restarts).
 3. Spotify connects to Jarvis by itself whenever both are running.
 
 The extension only does what Jarvis asks (search, play, queue, controls) and only accepts Jarvis on this PC (`ws://127.0.0.1:3000/api/v1/spicetify/ws`, checked with a pairing code from the vault). Tools: `spotify.request`, `spotify.find`, `spotify.app.control`, `spotify.app.now`; they are offered to the AI only while Spotify is connected. Source: `extensions/spicetify-jarvis`; `npm run build:spicetify` builds `dist/jarvis.js`. The **Spotify extension** GitHub workflow builds and checks it on every change, and a `spicetify-v*` tag publishes `jarvis.js` as a release. A copy installed by hand from a release asks once for the pairing code shown on the Media Centre page.
+
+Search uses the same search as Spotify's own search box (its GraphQL queries `searchDesktop`, `searchModalResults` or `searchSuggestions`, whichever the installed version has), because Spotify now refuses Web API calls made from inside the app (429). Your own playlists come from your library. If search stops working after a Spotify update, `GET /api/v1/spicetify/diagnose?q=...` (admin) shows what this Spotify version offers.
 
 ## Connecting Google and Spotify
 
@@ -1937,13 +1941,15 @@ Chat goes through `AI_PROVIDER=omniroute`, which uses `OMNIROUTE_URL/v1/chat/com
 
 Headlines come from RSS feeds and Google News, so no key is needed. If `SEARXNG_URL` is set, news searches also use SearXNG. Every result names its source and link, and the same story from several outlets is merged into one.
 
-- **Topics:** `general`, `technology`, `gaming`, plus custom ones you save ("save a news topic for Formula 1").
+- **News page:** pick a region (UK, US, Ireland, Canada, Australia, India, Germany, France, Japan and more, or World), then a topic, or search. Click a story to open it in the built-in browser, or press Read aloud. The region you pick is saved and used everywhere, including voice.
+- **Topics:** top stories, world, national, business, technology, science, health, sport, entertainment and gaming, plus custom ones you save ("save a news topic for Formula 1").
+- **Asking by voice or chat:** "what's the UK news?", "any sport news in the US?", "Bon Jovi news". Jarvis fetches the real stories itself before the AI answers, so even a small model cannot make up stories or links. Follow-ups work: "tell me about AI" searches the news in the same region, and "read them" reads out the stories it just found, word for word.
 - **Local news:** uses the weather home location.
 - **Your sources:** favourite sources are shown first, and their feed joins the general headlines. Blocked sources are never shown.
 - **Read aloud:** `news.read_aloud` reads headlines on the satellites.
 - **Daily briefing:** `briefing.daily` gives today's weather, any weather alerts and the headlines you have not heard yet. Choose its topics with `news.briefing.topics`. To hear it every morning, make a routine on a schedule that runs `briefing.daily` with `readAloud: true`.
 
-`NEWS_LOCALE` (such as `en-CA`) picks the country and language of Google News. By default it uses this computer's locale.
+The region set on the News page (or with `news.region.set`) wins. Without one, `NEWS_LOCALE` (such as `en-CA`) picks the country and language of Google News, and by default the computer's locale. The API: `GET /api/v1/news?region=gb&topic=technology` or `&q=AI&range=day`, `GET /api/v1/news/regions`, `POST /api/v1/news/region`.
 
 ## Weather
 

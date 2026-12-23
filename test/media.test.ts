@@ -341,7 +341,8 @@ test("news feeds are parsed, merged and cited", async () => {
       { match: "news.google.com/rss/search", respond: () => new Response(RSS) },
       { match: "theverge.com", respond: () => new Response(ATOM) },
       { match: "news.google.com/rss", respond: () => new Response(RSS) },
-      { match: "bbci.co.uk", respond: () => new Response("nope", { status: 500 }) }
+      { match: "globalnews.ca", respond: () => new Response(RSS) },
+      { match: "cbc.ca/webfeed", respond: () => new Response("nope", { status: 500 }) }
     ],
     async (requests) => {
       const general = await news.headlines("general", 10);

@@ -20,7 +20,58 @@ export interface SourceRule {
   feedUrl: string | null;
 }
 
-export const BUILT_IN_TOPICS = ["general", "technology", "gaming"] as const;
+export const BUILT_IN_TOPICS = ["general", "world", "nation", "business", "technology", "science", "health", "sports", "entertainment", "gaming"] as const;
+
+/** Google News sections for the built-in topics ("nation" is the region's own country). */
+const SECTIONS: Partial<Record<(typeof BUILT_IN_TOPICS)[number], string>> = {
+  world: "WORLD",
+  nation: "NATION",
+  business: "BUSINESS",
+  technology: "TECHNOLOGY",
+  science: "SCIENCE",
+  health: "HEALTH",
+  sports: "SPORTS",
+  entertainment: "ENTERTAINMENT"
+};
+
+export interface NewsRegion {
+  id: string;
+  name: string;
+  /** Google News language and country, such as en-GB. */
+  locale: string;
+  /** National outlets' own feeds, mixed into the region's top stories. */
+  feeds: string[];
+}
+
+/** Regions to read news from, each with Google News in its language plus national outlets. */
+export const NEWS_REGIONS: NewsRegion[] = [
+  { id: "gb", name: "United Kingdom", locale: "en-GB", feeds: ["https://feeds.bbci.co.uk/news/rss.xml", "https://www.theguardian.com/uk/rss", "https://feeds.skynews.com/feeds/rss/uk.xml"] },
+  { id: "us", name: "United States", locale: "en-US", feeds: ["https://feeds.npr.org/1001/rss.xml", "https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml", "https://feeds.abcnews.com/abcnews/topstories"] },
+  { id: "ie", name: "Ireland", locale: "en-IE", feeds: ["https://www.rte.ie/feeds/rss/?index=/news/", "https://www.irishtimes.com/arc/outboundfeeds/feed-irish-news/"] },
+  { id: "ca", name: "Canada", locale: "en-CA", feeds: ["https://www.cbc.ca/webfeed/rss/rss-topstories", "https://globalnews.ca/feed/"] },
+  { id: "au", name: "Australia", locale: "en-AU", feeds: ["https://www.abc.net.au/news/feed/51120/rss.xml", "https://www.theguardian.com/australia-news/rss"] },
+  { id: "nz", name: "New Zealand", locale: "en-NZ", feeds: ["https://www.rnz.co.nz/rss/national.xml"] },
+  { id: "in", name: "India", locale: "en-IN", feeds: ["https://www.thehindu.com/news/national/feeder/default.rss", "https://feeds.feedburner.com/ndtvnews-top-stories"] },
+  { id: "za", name: "South Africa", locale: "en-ZA", feeds: ["https://feeds.news24.com/articles/news24/TopStories/rss"] },
+  { id: "world", name: "World (English)", locale: "en-GB", feeds: ["https://feeds.bbci.co.uk/news/world/rss.xml", "https://www.aljazeera.com/xml/rss/all.xml", "https://www.theguardian.com/world/rss"] },
+  { id: "de", name: "Germany (Deutsch)", locale: "de-DE", feeds: ["https://www.tagesschau.de/xml/rss2/", "https://www.spiegel.de/schlagzeilen/index.rss"] },
+  { id: "fr", name: "France (Français)", locale: "fr-FR", feeds: ["https://www.francetvinfo.fr/titres.rss", "https://www.lemonde.fr/rss/une.xml"] },
+  { id: "es", name: "Spain (Español)", locale: "es-ES", feeds: ["https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/portada"] },
+  { id: "it", name: "Italy (Italiano)", locale: "it-IT", feeds: ["https://www.ansa.it/sito/notizie/topnews/topnews_rss.xml"] },
+  { id: "nl", name: "Netherlands (Nederlands)", locale: "nl-NL", feeds: ["https://feeds.nos.nl/nosnieuwsalgemeen"] },
+  { id: "jp", name: "Japan (English)", locale: "en-US", feeds: ["https://www3.nhk.or.jp/rss/news/cat0.xml"] },
+  { id: "br", name: "Brazil (Português)", locale: "pt-BR", feeds: ["https://g1.globo.com/rss/g1/"] },
+  { id: "mx", name: "Mexico (Español)", locale: "es-419", feeds: [] }
+];
+
+/** A region by id or name ("uk", "United Kingdom", "gb", "britain"...). */
+export function findRegion(value: string | undefined | null): NewsRegion | undefined {
+  if (!value) return undefined;
+  const text = value.trim().toLowerCase();
+  const aliases: Record<string, string> = { uk: "gb", britain: "gb", "great britain": "gb", england: "gb", scotland: "gb", wales: "gb", "northern ireland": "gb", usa: "us", america: "us", "united states of america": "us", global: "world", international: "world" };
+  const id = aliases[text] ?? text;
+  return NEWS_REGIONS.find((r) => r.id === id || r.name.toLowerCase() === text || r.name.toLowerCase().startsWith(text) || r.locale.toLowerCase() === text);
+}
 
 const parser = new XMLParser({
   ignoreAttributes: false,
@@ -145,6 +196,8 @@ export interface NewsOptions {
   locale: string;
   searx?: SearchBackend;
   cacheMs?: number;
+  /** The region chosen in the app (a NEWS_REGIONS id), read each time. */
+  regionSetting?: () => string | undefined;
 }
 
 export class NewsService {
@@ -163,36 +216,48 @@ export class NewsService {
     this.hl = `${this.lang}-${this.gl}`;
   }
 
-  private google(path: string, query?: string): string {
+  private google(path: string, query?: string, region?: NewsRegion): string {
     const url = new URL(`https://news.google.com/rss${path}`);
     if (query) url.searchParams.set("q", query);
-    url.searchParams.set("hl", this.hl);
-    url.searchParams.set("gl", this.gl);
-    url.searchParams.set("ceid", `${this.gl}:${this.lang}`);
+    let { hl, gl, lang } = this;
+    if (region) {
+      const [language = "en", country = "US"] = region.locale.split("-");
+      lang = language.toLowerCase();
+      gl = region.id === "world" ? "GB" : /^\d+$/.test(country) ? "MX" : country.toUpperCase();
+      hl = region.locale.includes("419") ? "es-419" : `${lang}-${gl}`;
+    }
+    url.searchParams.set("hl", hl);
+    url.searchParams.set("gl", gl);
+    url.searchParams.set("ceid", `${gl}:${hl.includes("419") ? "es-419" : lang}`);
     return url.toString();
   }
 
-  feedsFor(topic: (typeof BUILT_IN_TOPICS)[number]): string[] {
+  /** The region used when none is named: the one chosen in the app, else the PC's own country. */
+  region(): NewsRegion {
+    const chosen = findRegion(this.options.regionSetting?.());
+    return chosen ?? NEWS_REGIONS.find((r) => r.locale.toUpperCase().endsWith(`-${this.gl}`)) ?? NEWS_REGIONS[0];
+  }
+
+  feedsFor(topic: (typeof BUILT_IN_TOPICS)[number], region: NewsRegion = this.region()): string[] {
+    const section = SECTIONS[topic];
+    if (section) {
+      // The region's own outlets help most for its national news.
+      const national = topic === "nation" ? region.feeds : [];
+      return [this.google(`/headlines/section/topic/${section}`, undefined, region), ...national];
+    }
     const favourites = this.sources()
       .filter((rule) => rule.kind === "favourite" && rule.feedUrl)
       .map((rule) => rule.feedUrl!);
     switch (topic) {
-      case "technology":
-        return [
-          this.google("/headlines/section/topic/TECHNOLOGY"),
-          "https://feeds.arstechnica.com/arstechnica/index",
-          "https://www.theverge.com/rss/index.xml",
-          "https://feeds.bbci.co.uk/news/technology/rss.xml"
-        ];
       case "gaming":
         return [
-          this.google("/search", "video games"),
+          this.google("/search", "video games", region),
           "https://www.polygon.com/rss/index.xml",
           "https://www.eurogamer.net/feed",
           "https://www.gamespot.com/feeds/news/"
         ];
       default:
-        return [this.google(""), "https://feeds.bbci.co.uk/news/world/rss.xml", ...favourites];
+        return [this.google("", undefined, region), ...region.feeds, ...favourites];
     }
   }
 
@@ -231,14 +296,17 @@ export class NewsService {
     return { stories, failedFeeds: failed };
   }
 
-  async headlines(topic: string, limit = 10) {
-    const builtIn = BUILT_IN_TOPICS.find((name) => name === topic.toLowerCase());
-    if (builtIn) return { topic: builtIn, ...(await this.collect(this.feedsFor(builtIn), limit)) };
-    const custom = this.topics().find((item) => item.name.toLowerCase() === topic.toLowerCase());
-    return { topic: custom?.name ?? topic, ...(await this.search(custom?.query ?? topic, { limit })) };
+  async headlines(topic: string, limit = 10, regionName?: string) {
+    const region = findRegion(regionName) ?? this.region();
+    const name = topic.toLowerCase() === "top" ? "general" : topic.toLowerCase();
+    const builtIn = BUILT_IN_TOPICS.find((item) => item === name);
+    if (builtIn) return { topic: builtIn, region: region.name, ...(await this.collect(this.feedsFor(builtIn, region), limit)) };
+    const custom = this.topics().find((item) => item.name.toLowerCase() === name);
+    return { topic: custom?.name ?? topic, region: region.name, ...(await this.search(custom?.query ?? topic, { limit, region: region.id })) };
   }
 
-  async search(query: string, options: { limit?: number; timeRange?: "day" | "week" | "month" } = {}) {
+  async search(query: string, options: { limit?: number; timeRange?: "day" | "week" | "month"; region?: string } = {}) {
+    const region = findRegion(options.region) ?? this.region();
     const when = { day: " when:1d", week: " when:7d", month: " when:30d" }[options.timeRange ?? "week"];
     const extra: Story[] = [];
     if (this.options.searx?.configured) {
@@ -263,7 +331,7 @@ export class NewsService {
         // Google News still answers.
       }
     }
-    return this.collect([this.google("/search", query + when)], options.limit ?? 10, extra);
+    return this.collect([this.google("/search", query + when, region)], options.limit ?? 10, extra);
   }
 
   // Custom topics

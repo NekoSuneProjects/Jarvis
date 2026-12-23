@@ -139,7 +139,7 @@ export class SpicetifyBridge {
   }
 
   /** Sends a request to the extension and waits for its answer. */
-  async call(action: "state" | "search" | "play" | "control", payload: Record<string, unknown> = {}, timeoutMs = 15_000): Promise<any> {
+  async call(action: "state" | "search" | "play" | "control" | "diagnose", payload: Record<string, unknown> = {}, timeoutMs = 15_000): Promise<any> {
     if (!this.connected) {
       throw new Error("Spotify is not connected to Jarvis. Open Spotify; if it still does not connect, install the Jarvis extension on the Media Centre page (needs Spicetify).");
     }

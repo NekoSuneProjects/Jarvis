@@ -128,6 +128,13 @@ class JarvisClient {
   Future<Map<String, dynamic>> setSatelliteMicrophone(int? device) =>
       postJson('/api/v1/voice/satellite/local/microphone', {'device': device});
 
+  /// Speech recognition models for "Hey Jarvis" here, and the chosen one.
+  Future<Map<String, dynamic>> satelliteSpeechModels() =>
+      getJson('/api/v1/voice/satellite/local/speech-models');
+
+  Future<Map<String, dynamic>> setSatelliteSpeechModel(String model) =>
+      postJson('/api/v1/voice/satellite/local/speech-model', {'model': model});
+
   Future<Map<String, dynamic>> securityStatus() =>
       getJson('/api/v1/security/status');
 
@@ -290,7 +297,12 @@ class JarvisClient {
       try {
         final body = jsonDecode(response.body);
         if (body is Map<String, dynamic>) {
-          message = (body['error'] ?? body['message'] ?? message).toString();
+          // Fastify puts the real reason in "message" and only the status name in "error".
+          final generic = body['statusCode'] != null && body['message'] != null;
+          message = (generic
+                  ? body['message']
+                  : (body['error'] ?? body['message'] ?? message))
+              .toString();
           approval = body['approval'] as Map<String, dynamic>?;
         }
       } catch (_) {

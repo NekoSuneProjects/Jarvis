@@ -34,6 +34,18 @@ class ModelSpec:
     skip: tuple[str, ...] = ()
 
 
+
+# Whisper sizes: (key, release name, description, download MB). ".en" models are English only.
+WHISPER = [
+    ("tiny-en", "tiny.en", "tiny, English: smallest and fastest, for a Raspberry Pi; least accurate", 112),
+    ("base-en", "base.en", "base, English: small and fast, a little better than tiny", 198),
+    ("small-en", "small.en", "small, English: good accuracy, still quick on most PCs", 606),
+    ("medium-en", "medium.en", "medium, English: very accurate, slow without a fast CPU", 1817),
+    ("large-v2", "large-v2", "large v2, many languages: very accurate, slow on a CPU", 1081),
+    ("large-v3", "large-v3", "large v3, many languages: the most accurate Whisper, slow on a CPU", 1018),
+    ("turbo", "turbo", "large v3 turbo, many languages: nearly large-v3 accuracy, much faster", 537),
+]
+
 MODELS: dict[str, ModelSpec] = {
     spec.key: spec
     for spec in [
@@ -61,14 +73,27 @@ MODELS: dict[str, ModelSpec] = {
             ("model.onnx", "test_wavs"),
         ),
         ModelSpec(
-            "whisper-tiny-en",
+            "parakeet-en",
             "asr",
-            f"{RELEASES}/asr-models/sherpa-onnx-whisper-tiny.en.tar.bz2",
-            "Whisper tiny, English only: smaller and lighter, for a Raspberry Pi (about 110 MB)",
-            "sherpa-onnx-whisper-tiny.en",
-            110,
-            ("tiny.en-encoder.onnx", "tiny.en-decoder.onnx", "test_wavs"),
+            f"{RELEASES}/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2",
+            "NVIDIA Parakeet TDT 0.6B v2, English only: the most accurate, best with names and songs (480 MB download, 640 MB installed)",
+            "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
+            1200,
+            ("test_wavs",),
         ),
+        *[
+            ModelSpec(
+                f"whisper-{key}",
+                "asr",
+                f"{RELEASES}/asr-models/sherpa-onnx-whisper-{name}.tar.bz2",
+                f"OpenAI Whisper {label} ({size} MB download)",
+                f"sherpa-onnx-whisper-{name}",
+                size,
+                # Only the int8 copies are used: leave the full-precision ones packed.
+                (f"{name}-encoder.onnx", f"{name}-decoder.onnx", "test_wavs"),
+            )
+            for key, name, label, size in WHISPER
+        ],
         *[
             ModelSpec(
                 f"tts-{voice}",
@@ -89,8 +114,9 @@ MODELS: dict[str, ModelSpec] = {
     ]
 }
 
+WHISPER_KEYS = [f"whisper-{key}" for key, *_ in WHISPER]
 ASR_MODELS = [key for key, spec in MODELS.items() if spec.kind == "asr"]
-DEFAULT_ASR = "sensevoice"
+DEFAULT_ASR = "parakeet-en"
 TTS_MODELS = [key for key, spec in MODELS.items() if spec.kind == "tts"]
 DEFAULT_TTS = "tts-en_GB-alan-medium"
 DEFAULT_WAKE_WORDS = ["hey jarvis", "jarvis"]
@@ -183,9 +209,15 @@ def ensure(models_dir: Path, key: str) -> Path:
         if not unpacked.exists():
             shutil.rmtree(staging, ignore_errors=True)
             raise RuntimeError(f"{archive.name} did not contain {spec.target}")
-        unpacked.replace(target)
+        try:
+            unpacked.replace(target)
+        except OSError:
+            # Another copy (the Core's satellite and a manual run) finished first, or a virus
+            # scan held the folder: fine when the model is now in place.
+            if not target.exists():
+                raise
         shutil.rmtree(staging, ignore_errors=True)
-        archive.unlink()
+        archive.unlink(missing_ok=True)
     else:
         check_space(models_dir, spec)
         download(spec.url, target)
@@ -217,7 +249,14 @@ def kws_files(folder: Path) -> dict[str, str]:
 def asr_files(key: str, folder: Path) -> dict[str, str]:
     if key == "sensevoice":
         return {"model": pick(folder, "model*.onnx"), "tokens": str(folder / "tokens.txt")}
-    if key == "whisper-tiny-en":
+    if key == "parakeet-en":
+        return {
+            "encoder": pick(folder, "encoder*.onnx"),
+            "decoder": pick(folder, "decoder*.onnx"),
+            "joiner": pick(folder, "joiner*.onnx"),
+            "tokens": str(folder / "tokens.txt"),
+        }
+    if key in WHISPER_KEYS:
         return {
             "encoder": pick(folder, "*encoder*.onnx"),
             "decoder": pick(folder, "*decoder*.onnx"),

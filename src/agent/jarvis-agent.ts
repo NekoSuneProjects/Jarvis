@@ -6,6 +6,12 @@ import type { ApprovalManager, ApprovalRequest } from "../permissions/approval-m
 import { ApprovalRequiredError } from "../permissions/permission-manager.js";
 import type { ToolRouter } from "../tools/tool-router.js";
 import { FIND_TOOLS, rankTools, selectTools } from "../tools/tool-selector.js";
+import { findRegion } from "../integrations/news.js";
+import { newsBrief, newsIntent, type LastNews } from "./news-intent.js";
+import { musicIntent } from "./music-intent.js";
+
+/** The news each conversation was just given, for "read them" and follow-ups. */
+const lastNews = new Map<string, LastNews>();
 
 function localTime(): string {
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -74,11 +80,85 @@ export class JarvisAgent {
     const pendingApprovals = new Map<string, ApprovalRequest>();
     const trace: Array<{ tool: string; ok: boolean; error?: string }> = [];
 
+    // News is fetched here, not left to the AI: small models skip the tool and make up links.
+    const lastUser = [...messages].reverse().find((message) => message.role === "user")?.content ?? "";
+    const previous = conversationId ? lastNews.get(conversationId) : undefined;
+    // "Play X": straight to Spotify, so the reply says what really played.
+    const music = typeof lastUser === "string" ? musicIntent(lastUser) : null;
+    const official = available.some((tool) => tool.name === "spotify.play");
+    if (music && !available.some((tool) => tool.name === "spotify.request") && !official) {
+      // Without Spotify the AI would only web-search the song and read out links.
+      const content = "Spotify isn't connected to me right now. Open the Spotify app (with the Jarvis extension) and ask me again.";
+      onDelta?.(content, 0);
+      this.events.publish("voice.idle", {});
+      return { content, model: "spotify", provider: "jarvis", trace: [], approvals: [] };
+    }
+    if (music && available.some((tool) => tool.name === "spotify.request")) {
+      let content: string;
+      try {
+        this.events.publish("tool.requested", { id: `music-${Date.now()}`, name: "spotify.request", arguments: music });
+        const result = (await this.tools.execute("spotify.request", music, { deviceId: context.deviceId })) as any;
+        content = result?.queued && music.queue ? `Added ${result.queued} to the queue.` : `Playing ${result?.playing ?? result?.queued ?? music.query}.`;
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        content = /Nothing on Spotify matched/i.test(reason)
+          ? `I heard "${music.query}" but couldn't find it on Spotify. Try saying the song and the artist again.`
+          : `I couldn't play that on Spotify: ${reason}`;
+      }
+      onDelta?.(content, 0);
+      this.events.publish("voice.idle", {});
+      return { content, model: "spotify", provider: "jarvis", trace: [{ tool: "spotify.request", ok: !content.startsWith("I ") }], approvals: [] };
+    }
+    const intent = typeof lastUser === "string" ? newsIntent(lastUser, previous) : null;
+    let newsFetched = false;
+    if (intent) {
+      let brief: string;
+      try {
+        let found: LastNews;
+        if (intent.kind === "again" && previous) {
+          // Reading back what was just found needs no AI at all, so nothing can be made up.
+          if (conversationId) lastNews.set(conversationId, { ...previous, at: Date.now() });
+          const content = previous.stories.length
+            ? `Here is the ${previous.label}. ` + previous.stories.slice(0, 6).map((story, index) => `${index + 1}. ${story.title}, from ${story.source}.`).join(" ")
+            : `I didn't find any stories for the ${previous.label}.`;
+          onDelta?.(content, 0);
+          this.events.publish("voice.idle", {});
+          return { content, model: "news", provider: "jarvis", trace: [{ tool: "news.again", ok: true }], approvals: [] };
+        } else {
+          const tool = intent.kind === "search" ? "news.search" : "news.headlines";
+          const args = intent.kind === "search"
+            ? { query: intent.query, region: intent.region, timeRange: "week", limit: 8 }
+            : { topic: intent.topic ?? "general", region: intent.region, limit: 8 };
+          this.events.publish("tool.requested", { id: `news-${Date.now()}`, name: tool, arguments: args });
+          const result = (await this.tools.execute(tool, args, { deviceId: context.deviceId })) as any;
+          trace.push({ tool, ok: true });
+          const regionName = result.region ?? (intent.region ? findRegion(intent.region)?.name : undefined);
+          const topic = intent.topic && intent.topic !== "general" ? `${intent.topic} ` : "";
+          found = {
+            region: findRegion(regionName)?.id ?? intent.region ?? previous?.region,
+            label: intent.kind === "search" ? `news about ${intent.query}${regionName ? ` (${regionName})` : ""}` : `${topic}news${regionName ? ` for ${regionName}` : ""}`,
+            stories: result.stories ?? [],
+            at: Date.now()
+          };
+          this.events.publish("news.stories", { label: found.label, stories: found.stories, citations: result.citations });
+        }
+        if (conversationId) lastNews.set(conversationId, found);
+        newsFetched = true;
+        brief = found.stories.length ? newsBrief(found.label, found.stories, intent.kind === "again") : `Jarvis looked for ${found.label} and found no stories. Say so; do not make any up.`;
+      } catch (error) {
+        trace.push({ tool: "news", ok: false, error: error instanceof Error ? error.message : String(error) });
+        brief = `Fetching the news failed (${error instanceof Error ? error.message : error}). Say so plainly; do not make up news or links.`;
+      }
+      working.splice(working.length - 1, 0, { role: "system", content: brief });
+    }
+
     for (let step = 0; step < 8; step++) {
       const request = {
         messages: working,
-        tools:
-          offered.size < available.length
+        // With the news already fetched, the AI only summarises it: one quick call, no tool loops.
+        tools: newsFetched
+          ? []
+          : offered.size < available.length
             ? [...offered.values(), FIND_TOOLS]
             : [...offered.values()]
       };

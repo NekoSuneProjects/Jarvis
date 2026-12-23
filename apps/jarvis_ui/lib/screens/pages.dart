@@ -466,7 +466,9 @@ Widget _micPicker(JarvisStore store) {
             DropdownMenuItem<int?>(
               value: null,
               child: Text(
-                  'Windows default (${mics.firstWhere((m) => m['isDefault'] == true, orElse: () => {'name': '?'})['name']})',
+                  'Windows default (${mics.firstWhere((m) => m['isDefault'] == true, orElse: () => {
+                        'name': '?'
+                      })['name']})',
                   overflow: TextOverflow.ellipsis),
             ),
             for (final m in mics)
@@ -477,6 +479,51 @@ Widget _micPicker(JarvisStore store) {
           ],
           onChanged: (device) => store.setSatelliteMicrophone(device),
         ),
+      ),
+    ]),
+  );
+}
+
+/// Which speech recognition model turns what you say into text.
+Widget _speechModelPicker(JarvisStore store) {
+  final models = (store.speechModels?['models'] as List<dynamic>?) ?? [];
+  if (models.isEmpty) return const SizedBox.shrink();
+  final chosen = '${store.speechModels?['chosen']}';
+  final current =
+      models.firstWhere((m) => m['id'] == chosen, orElse: () => models.first);
+  return Padding(
+    padding: const EdgeInsets.only(top: 4, bottom: 2),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        const Icon(Icons.record_voice_over_outlined, size: 16, color: Hud.dim),
+        const SizedBox(width: 8),
+        Expanded(
+          child: DropdownButton<String>(
+            isExpanded: true,
+            isDense: true,
+            value: models.any((m) => m['id'] == chosen) ? chosen : null,
+            dropdownColor: Hud.panel,
+            style: const TextStyle(color: Hud.text, fontSize: 12),
+            underline: const SizedBox.shrink(),
+            items: [
+              for (final m in models)
+                DropdownMenuItem<String>(
+                  value: '${m['id']}',
+                  child: Text(
+                      '${m['name']}${m['recommended'] == true ? '  (recommended)' : ''}',
+                      overflow: TextOverflow.ellipsis),
+                ),
+            ],
+            onChanged: (id) {
+              if (id != null && id != chosen) store.setSatelliteSpeechModel(id);
+            },
+          ),
+        ),
+      ]),
+      Padding(
+        padding: const EdgeInsets.only(left: 24),
+        child: Text('${current['detail']}',
+            style: const TextStyle(color: Hud.dim, fontSize: 11)),
       ),
     ]),
   );
@@ -550,6 +597,7 @@ Widget _localSatellite(JarvisStore store) {
       leading: StatusDot(color),
     ),
     _micPicker(store),
+    _speechModelPicker(store),
     if (state == 'running') _micLevel(sat['level']),
     const SizedBox(height: 6),
     Wrap(spacing: 6, runSpacing: 6, children: [

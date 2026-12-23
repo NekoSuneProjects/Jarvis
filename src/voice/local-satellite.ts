@@ -50,6 +50,8 @@ export interface LocalSatelliteOptions {
   extraArgs?: string;
   /** The chosen microphone: its name (found again by name, as numbers shift when devices change) and index, or null for the Windows default. */
   device?: () => { index: number; name?: string } | null;
+  /** The speech recognition model (models.py ASR_MODELS); empty uses the satellite's default. */
+  asr?: () => string | undefined;
   onEvent?: (type: string, payload: Record<string, unknown>) => void;
 }
 
@@ -232,6 +234,8 @@ export class LocalSatellite {
       "--download-models",
       ...splitArgs(this.options.extraArgs ?? "")
     ];
+    const asr = this.options.asr?.();
+    if (asr && !args.includes("--asr")) args.push("--asr", asr);
     // A microphone chosen in the app wins over the Windows default (and over --device in the extra arguments).
     const chosen = this.options.device?.();
     let device: number | undefined = chosen?.index;

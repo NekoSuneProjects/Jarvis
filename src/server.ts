@@ -136,6 +136,7 @@ import { createStoragePlugin } from "./plugins/storage-plugin.js";
 import { createDevPlugin } from "./plugins/dev-plugin.js";
 import { MailAccounts, MAIL_PRESETS } from "./integrations/mail-accounts.js";
 import { autoconfig } from "./integrations/mail-autoconfig.js";
+import { NEWS_REGIONS, BUILT_IN_TOPICS, findRegion, citations as newsCitations } from "./integrations/news.js";
 import { asksQuestion, spokenText } from "./voice/spoken.js";
 import { VrChatService } from "./integrations/vrchat.js";
 import { createAccountsPlugin, startVrchatReminders } from "./plugins/accounts-plugin.js";
@@ -182,7 +183,7 @@ function adminOnly(method: string, url: string): boolean {
   if (/^\/api\/v1\/(integrations|devices)\/[^/]+\/revoke$/.test(path)) return true;
   // Installs software (the sensor library, the Spotify extension); shows the Spotify pairing code.
   if (path === "/api/v1/hardware/sensors/install") return true;
-  if (/^\/api\/v1\/spicetify\/(install|pairing)/.test(path)) return true;
+  if (/^\/api\/v1\/spicetify\/(install|pairing|diagnose)/.test(path)) return true;
   if (/^\/api\/v1\/devices\/[^/]+\/permissions/.test(path) && method !== "GET") return true;
   return false;
 }
@@ -424,6 +425,7 @@ export async function createServer(initialAi: AiProvider) {
       const index = settings.get<number | null>("voice.satellite.device", null);
       return index === null ? null : { index, name: settings.get<string | undefined>("voice.satellite.deviceName", undefined) };
     },
+    asr: () => settings.get<string | undefined>("voice.satellite.asr", undefined),
     onEvent: (type, payload) => events.publish(type, payload)
   });
   const runLocalSatellite = config.localSatellite.mode === "true" || (config.localSatellite.mode === "auto" && !config.headless);
@@ -442,7 +444,8 @@ export async function createServer(initialAi: AiProvider) {
   });
   const news = new NewsService(database, {
     locale: config.newsLocale,
-    searx: webSearch
+    searx: webSearch,
+    regionSetting: () => settings.get<string | undefined>("news.region", undefined)
   });
   const newsPlugin = createNewsPlugin(news, settings, events, weatherPlaces);
   const youtubePlugin = createYoutubePlugin(webSearch);
@@ -1058,6 +1061,26 @@ export async function createServer(initialAi: AiProvider) {
       return reply.code(500).send({ ok: false, error: error instanceof Error ? error.message : String(error) });
     }
   });
+  // ---------------------------------------------------------------- news page
+  app.get("/api/v1/news/regions", async () => ({ regions: NEWS_REGIONS.map(({ id, name, locale }) => ({ id, name, locale })), region: news.region().id, topics: [...BUILT_IN_TOPICS, ...news.topics().map((t) => t.name)] }));
+  app.post<{ Body: { region?: string } }>("/api/v1/news/region", async (request, reply) => {
+    const region = findRegion(request.body?.region);
+    if (!region) return reply.code(400).send({ ok: false, error: "No such region" });
+    settings.set("news.region", region.id);
+    return { ok: true, region: region.id };
+  });
+  app.get<{ Querystring: { region?: string; topic?: string; q?: string; limit?: string; range?: string } }>("/api/v1/news", async (request, reply) => {
+    const limit = Math.min(Math.max(Number(request.query.limit) || 30, 1), 60);
+    try {
+      const result = request.query.q?.trim()
+        ? { topic: request.query.q, region: (findRegion(request.query.region) ?? news.region()).name, ...(await news.search(request.query.q.trim(), { limit, region: request.query.region, timeRange: (["day", "week", "month"].includes(String(request.query.range)) ? request.query.range : "week") as any })) }
+        : await news.headlines(request.query.topic || "general", limit, request.query.region);
+      return { ok: true, ...result, citations: newsCitations(result.stories) };
+    } catch (error) {
+      return reply.code(502).send({ ok: false, error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+
   app.get("/api/v1/mail/presets", async () => ({ presets: MAIL_PRESETS }));
   // Thunderbird-style lookup of the IMAP / SMTP settings for an address (only the domain leaves this PC).
   app.post<{ Body: { email?: string } }>("/api/v1/mail/autoconfig", async (request, reply) => {
@@ -1142,6 +1165,29 @@ export async function createServer(initialAi: AiProvider) {
     const name = device === null ? undefined : (await localSatellite.microphones().catch(() => [])).find((m) => m.index === device)?.name;
     settings.set("voice.satellite.device", device);
     settings.set("voice.satellite.deviceName", name ?? null);
+    return localSatellite.restart();
+  });
+
+  // Speech recognition models for "Hey Jarvis" on this computer; choosing one restarts the satellite (a new one downloads first).
+  const SPEECH_MODELS = [
+    { id: "parakeet-en", name: "Parakeet (English, most accurate)", detail: "NVIDIA Parakeet TDT 0.6B v2. Best with names, artists and songs. 480 MB download.", recommended: true },
+    { id: "sensevoice", name: "SenseVoice (several languages)", detail: "English, Chinese, Japanese, Korean, Cantonese. Weaker on English names." },
+    { id: "whisper-tiny-en", name: "Whisper tiny (English)", detail: "Smallest and fastest, for a Raspberry Pi. Least accurate. 112 MB download." },
+    { id: "whisper-base-en", name: "Whisper base (English)", detail: "Small and fast, a little better than tiny. 198 MB download." },
+    { id: "whisper-small-en", name: "Whisper small (English)", detail: "Good accuracy, still quick on most PCs. 606 MB download." },
+    { id: "whisper-medium-en", name: "Whisper medium (English)", detail: "Very accurate, but takes a few seconds per command on a CPU. 1.8 GB download." },
+    { id: "whisper-large-v2", name: "Whisper large v2 (many languages)", detail: "Very accurate, slow on a CPU. 1.1 GB download." },
+    { id: "whisper-large-v3", name: "Whisper large v3 (many languages)", detail: "The most accurate Whisper. Slow on a CPU: several seconds per command. 1 GB download." },
+    { id: "whisper-turbo", name: "Whisper large v3 turbo (many languages)", detail: "Nearly large v3 accuracy, much faster. 537 MB download." }
+  ];
+  app.get("/api/v1/voice/satellite/local/speech-models", async () => ({
+    models: SPEECH_MODELS,
+    chosen: settings.get<string | undefined>("voice.satellite.asr", undefined) ?? "parakeet-en"
+  }));
+  app.post<{ Body: { model?: string } }>("/api/v1/voice/satellite/local/speech-model", async (request, reply) => {
+    const model = String(request.body?.model ?? "");
+    if (!SPEECH_MODELS.some((m) => m.id === model)) return reply.code(400).send({ ok: false, error: "Unknown speech model" });
+    settings.set("voice.satellite.asr", model);
     return localSatellite.restart();
   });
 
@@ -1264,6 +1310,8 @@ export async function createServer(initialAi: AiProvider) {
     store.audit("api", "spicetify.pairing.changed", {});
     return { code: spicetify.newToken() };
   });
+  // What search looks like inside this Spotify version (for when Spotify changes it).
+  app.get<{ Querystring: { q?: string } }>("/api/v1/spicetify/diagnose", async (request) => spicetify.call("diagnose", { query: request.query.q ?? "bangarang" }, 20_000));
   app.post("/api/v1/spicetify/install", async (_request, reply) => {
     try {
       const result = await spicetify.install();

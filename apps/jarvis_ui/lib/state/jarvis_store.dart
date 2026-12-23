@@ -86,6 +86,9 @@ class JarvisStore extends ChangeNotifier {
 
   /// Microphones for the local satellite: {microphones: [...], chosen: index or null}.
   Map<String, dynamic>? satelliteMics;
+
+  /// Speech recognition models for the local satellite: {models: [...], chosen: id}.
+  Map<String, dynamic>? speechModels;
   List<dynamic> providers = [];
   List<dynamic> integrations = [];
   List<dynamic> accounts = [];
@@ -213,7 +216,29 @@ class JarvisStore extends ChangeNotifier {
 
   Future<void> loadSatelliteMics() async {
     satelliteMics = await _try(client.satelliteMicrophones) ?? satelliteMics;
+    speechModels = await _try(client.satelliteSpeechModels) ?? speechModels;
     _changed();
+  }
+
+  Future<void> setSatelliteSpeechModel(String model) async {
+    try {
+      localSatellite = await client.setSatelliteSpeechModel(model);
+      speechModels = {...?speechModels, 'chosen': model};
+      log('Speech recognition model changed to $model');
+      showPopup(HudPopup(
+          title: 'Speech recognition',
+          body:
+              'Restarting "Hey Jarvis". A new model downloads first, which can take a few minutes.',
+          icon: Icons.download_outlined,
+          color: Hud.cyan));
+      _changed();
+    } catch (e) {
+      showPopup(HudPopup(
+          title: 'Speech recognition',
+          body: e.toString(),
+          color: Hud.red,
+          icon: Icons.error_outline));
+    }
   }
 
   Future<void> setSatelliteMicrophone(int? device) async {
@@ -446,7 +471,8 @@ class JarvisStore extends ChangeNotifier {
       case 'dev.fix.round':
         showPopup(HudPopup(
           title: 'Fixing build · round ${data['round']}',
-          body: '${data['errors']} errors, ${data['edits']} edits in ${data['project']}',
+          body:
+              '${data['errors']} errors, ${data['edits']} edits in ${data['project']}',
           icon: Icons.build_outlined,
           duration: const Duration(seconds: 6),
         ));

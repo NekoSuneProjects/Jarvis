@@ -13,6 +13,7 @@ import 'pages.dart';
 import 'ai_providers.dart';
 import 'pc_care.dart';
 import 'world.dart';
+import 'news.dart';
 
 class NavItem {
   const NavItem(this.label, this.icon);
@@ -30,6 +31,7 @@ const navItems = [
   NavItem('Browser & Web', Icons.language),
   NavItem('Email & Calendar', Icons.mail_outline),
   NavItem('Smart Home', Icons.house_outlined),
+  NavItem('News', Icons.newspaper),
   NavItem('Media Centre', Icons.play_circle_outline),
   NavItem('System Monitor', Icons.monitor_heart_outlined),
   NavItem('PC Care', Icons.health_and_safety_outlined),
@@ -263,6 +265,8 @@ class _JarvisShellState extends State<JarvisShell> {
         return AccountsPage(store: store);
       case 'Smart Home':
         return SmartHomePage(store: store);
+      case 'News':
+        return NewsPage(store: store);
       case 'Media Centre':
         return MediaPage(store: store);
       case 'System Monitor':

@@ -62,7 +62,7 @@ class ConversationTests(unittest.TestCase):
         with mock.patch.object(satellite, "post", side_effect=lambda *a, **k: next(replies)) as post:
             talk = self.conversation()
             self.assertEqual(talk.handle("what time is it"), ("It is 3 pm.", 0))
-            self.assertEqual(talk.handle("turn on the light"), ("Which room?", 6))
+            self.assertEqual(talk.handle("turn on the light"), ("Which room?", 8))
             self.assertEqual(post.call_args_list[0].args[1], "/api/v1/satellite/transcript")
 
     def test_follow_up_can_be_always_or_never(self):

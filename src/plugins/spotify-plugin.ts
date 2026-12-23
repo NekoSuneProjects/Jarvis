@@ -7,7 +7,7 @@ export function createSpotifyPlugin(auth:TokenSource):JarvisPlugin{
   const spotify=new SpotifyIntegration(auth);
   return {
     id:"spotify",
-    name:"Spotify",
+    name:"Spotify (official API)",
     version:"0.2.0",
     description:"Spotify search, playback, queue, library and playlist controls using OAuth.",
     configured:()=>spotify.configured,

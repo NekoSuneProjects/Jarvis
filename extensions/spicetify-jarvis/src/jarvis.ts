@@ -27,7 +27,7 @@ type Kind = "track" | "album" | "artist" | "playlist" | "my-playlist";
 interface Command {
   id: string;
   type: "command";
-  action: "state" | "search" | "play" | "control";
+  action: "state" | "search" | "play" | "control" | "diagnose";
   query?: string;
   uri?: string;
   kind?: Kind;
@@ -88,24 +88,151 @@ const describe = (item: any, kind: string) => ({
 
 async function search(query: string, kind: Kind, limit = 5) {
   if (kind === "my-playlist") {
-    const mine = await Spicetify.CosmosAsync.get("https://api.spotify.com/v1/me/playlists?limit=50");
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    return (mine.items ?? [])
+    return (await myPlaylists())
       .map((p: any) => ({ p, score: words.filter((w) => String(p.name).toLowerCase().includes(w)).length }))
       .filter((x: any) => x.score > 0)
       .sort((a: any, b: any) => b.score - a.score)
       .slice(0, limit)
-      .map((x: any) => describe(x.p, "playlist"));
+      .map((x: any) => (x.p.kind ? x.p : describe(x.p, "playlist")));
   }
-  const found = await Spicetify.CosmosAsync.get(`https://api.spotify.com/v1/search?q=${encodeURIComponent(query)}&type=${kind}&limit=${limit}`);
-  return (found[`${kind}s`]?.items ?? []).filter(Boolean).map((item: any) => describe(item, kind));
+  const problems: string[] = [];
+  // Spotify's own search, the one its search page uses. The public Web API is often refused inside the app now.
+  try {
+    const found = await graphSearch(query, kind, limit);
+    if (found.length) return found;
+  } catch (error) {
+    problems.push(`app search: ${String((error as Error)?.message ?? error)}`);
+  }
+  try {
+    const found = await Spicetify.CosmosAsync.get(`https://api.spotify.com/v1/search?q=${encodeURIComponent(query)}&type=${kind}&limit=${limit}`);
+    if (found?.error || Number(found?.code) >= 400) throw new Error(found.error?.message || (Number(found.code) === 429 ? "Spotify is refusing these requests right now (429)" : `status ${found.code}`));
+    const items = (found?.[`${kind}s`]?.items ?? []).filter(Boolean).map((item: any) => describe(item, kind));
+    if (items.length) return items;
+  } catch (error) {
+    problems.push(`Web API: ${String((error as Error)?.message ?? error)}`);
+  }
+  if (problems.length === 2) throw new Error(`Spotify search failed (${problems.join("; ")})`);
+  return [];
+}
+
+/** What search looks like in this Spotify version, for fixing search when Spotify changes it. */
+async function diagnose(query: string) {
+  const graph = (Spicetify as any).GraphQL;
+  const shape = (value: any, depth = 0): any => {
+    if (depth > 5 || value === null || typeof value !== "object") return typeof value === "string" ? value.slice(0, 60) : value;
+    if (Array.isArray(value)) return [value.length, ...value.slice(0, 1).map((v) => shape(v, depth + 1))];
+    return Object.fromEntries(Object.entries(value).slice(0, 12).map(([k, v]) => [k, shape(v, depth + 1)]));
+  };
+  const attempt = async (run: () => Promise<any>) => {
+    try {
+      return shape(await run());
+    } catch (error) {
+      return { failed: String((error as Error)?.message ?? error) };
+    }
+  };
+  return {
+    definitions: Object.keys(graph?.Definitions ?? {}).filter((k) => /search/i.test(k)),
+    graph: Object.fromEntries(
+      await Promise.all(SEARCH_QUERIES.filter((name) => graph?.Definitions?.[name]).map(async (name) => [name, await attempt(() => graph.Request(graph.Definitions[name], searchVariables(query, 2)))]))
+    ),
+    found: await attempt(() => graphSearch(query, "track", 3)),
+    webApi: await attempt(() => Spicetify.CosmosAsync.get(`https://api.spotify.com/v1/search?q=${encodeURIComponent(query)}&type=track&limit=1`))
+  };
+}
+
+/** The user's own playlists, from the app's library (the Web API version is often refused now). */
+async function myPlaylists(): Promise<any[]> {
+  const rootlist = (Spicetify as any).Platform?.RootlistAPI;
+  if (rootlist?.getContents) {
+    try {
+      const contents = await rootlist.getContents({ flatten: true });
+      const items = collectItems(contents?.items ?? contents, "playlist", 500);
+      if (items.length) return items;
+    } catch {
+      // fall back to the Web API below
+    }
+  }
+  const mine = await Spicetify.CosmosAsync.get("https://api.spotify.com/v1/me/playlists?limit=50");
+  if (Number(mine?.code) >= 400) throw new Error("Spotify would not list your playlists right now");
+  return mine?.items ?? [];
+}
+
+const SEARCH_QUERIES = ["searchDesktop", "searchModalResults", "searchSuggestions"];
+
+const searchVariables = (query: string, limit: number) => ({
+  searchTerm: query,
+  query,
+  offset: 0,
+  limit: Math.max(limit, 10),
+  numberOfTopResults: 10,
+  includeAudiobooks: false,
+  includeArtistHasConcertsField: false,
+  includePreReleases: false,
+  includeLocalConcertsField: false,
+  includeAuthors: false,
+  includeEpisodeContentRatingsV2: false
+});
+
+const SECTIONS: Record<string, string> = { track: "tracksV2", album: "albumsV2", artist: "artists", playlist: "playlists" };
+
+async function graphSearch(query: string, kind: Exclude<Kind, "my-playlist">, limit: number) {
+  const graph = (Spicetify as any).GraphQL;
+  // Spotify renames these between versions: use whichever this one has.
+  const names = SEARCH_QUERIES.filter((name) => graph?.Definitions?.[name]);
+  if (!graph?.Request || !names.length) throw new Error("not available in this Spotify version");
+  let lastError = "";
+  for (const name of names) {
+    const response = await graph.Request(graph.Definitions[name], searchVariables(query, limit)).catch((error: unknown) => ({ errors: [{ message: String((error as Error)?.message ?? error) }] }));
+    if (!response?.data) {
+      lastError = `${name}: ${response?.errors?.[0]?.message ?? "no answer"}`;
+      continue;
+    }
+    const root = response.data.searchV2 ?? response.data;
+    const found = collectItems(root?.[SECTIONS[kind]] ?? root, kind, limit);
+    if (found.length) return found;
+  }
+  if (lastError) throw new Error(lastError);
+  return [];
+}
+
+/** Pulls the results of one kind out of a search answer, whatever shape Spotify gives it this month. */
+function collectItems(tree: unknown, kind: string, limit: number) {
+  const out: ReturnType<typeof describe>[] = [];
+  const seen = new Set<string>();
+  const prefix = `spotify:${kind}:`;
+  const walk = (node: any, depth: number) => {
+    if (!node || typeof node !== "object" || depth > 8 || out.length >= limit) return;
+    if (Array.isArray(node)) {
+      for (const child of node) walk(child, depth + 1);
+      return;
+    }
+    if (typeof node.uri === "string" && node.uri.startsWith(prefix) && !seen.has(node.uri)) {
+      const name = node.name ?? node.profile?.name;
+      if (name) {
+        seen.add(node.uri);
+        out.push({
+          kind,
+          uri: node.uri,
+          name,
+          artists: (node.artists?.items ?? node.artists ?? []).map((a: any) => a?.profile?.name ?? a?.name).filter(Boolean),
+          album: node.albumOfTrack?.name ?? node.album?.name,
+          owner: node.ownerV2?.data?.name ?? node.owner?.display_name
+        });
+        return;
+      }
+    }
+    for (const value of Object.values(node)) walk(value, depth + 1);
+  };
+  walk(tree, 0);
+  return out;
 }
 
 async function play(command: Command) {
   const kind = command.kind ?? "track";
   let target = command.uri ? { uri: command.uri, kind, name: command.uri } : (await search(command.query ?? "", kind, 1))[0];
   if (!target && kind === "my-playlist") target = (await search(command.query ?? "", "playlist", 1))[0];
-  if (!target) return { ok: false, error: `Nothing on Spotify matched "${command.query}"` };
+  if (!target) return { ok: false, error: `Nothing on Spotify matched "${command.query}". Try the song and artist, like "Bangarang Skrillex".` };
   if (command.queue) {
     if (!String(target.uri).startsWith("spotify:track:")) return { ok: false, error: "Only songs can be added to the queue" };
     await Spicetify.addToQueue([{ uri: target.uri }]);
@@ -140,6 +267,7 @@ async function handle(command: Command) {
     if (command.action === "state") result = { ok: true };
     else if (command.action === "search") result = { ok: true, results: await search(command.query ?? "", command.kind ?? "track", command.limit ?? 5) };
     else if (command.action === "play") result = await play(command);
+    else if (command.action === "diagnose") result = { ok: true, ...(await diagnose(command.query ?? "bangarang")) };
     else if (command.action === "control") result = await control(command.control ?? "", command.value);
     else result = { ok: false, error: "Unknown action" };
     send({ type: "result", id: command.id, ...result, state: state() });

@@ -1,13 +1,17 @@
 import { z } from "zod";
 import { announce } from "../assistant/alerts.js";
 import type { EventBus } from "../events/event-bus.js";
-import { BUILT_IN_TOPICS, citations, spokenHeadlines, type NewsService, type Story } from "../integrations/news.js";
+import { BUILT_IN_TOPICS, NEWS_REGIONS, citations, findRegion, spokenHeadlines, type NewsService, type Story } from "../integrations/news.js";
 import { WeatherIntegration } from "../integrations/weather.js";
 import type { Settings } from "../storage/settings.js";
 import { defineTool, type JarvisPlugin } from "./plugin-registry.js";
 import type { WeatherPlaces } from "./weather-plugin.js";
 
 const limit = z.number().int().min(1).max(50).default(10);
+const region = z
+  .string()
+  .optional()
+  .describe(`Country or region: ${NEWS_REGIONS.map((r) => r.name).join(", ")} (or uk, us...). Leave out for the chosen region`);
 const topic = z
   .string()
   .default("general")
@@ -85,22 +89,34 @@ export function createNewsPlugin(
     description: "Headlines, news search, local news and a daily briefing from RSS feeds and Google News.",
     tools: [
       defineTool({
-        name: "news.headlines",
-        description: "Latest news headlines for a topic: general, technology, gaming or a saved custom topic. Cite the sources.",
+        name: "news.region.set",
+        description: "Choose the country or region news comes from by default (United Kingdom, United States, Ireland, Canada, Australia, Germany...).",
         capability: "news.read",
-        input: z.object({ topic, limit }),
+        input: z.object({ region: z.string().min(2) }),
         async execute(value) {
-          const result = await news.headlines(value.topic, value.limit);
-          return { topic: result.topic, stories: brief(result.stories), citations: citations(result.stories), failedFeeds: result.failedFeeds };
+          const found = findRegion(value.region);
+          if (!found) throw new Error(`Regions: ${NEWS_REGIONS.map((r) => r.name).join(", ")}`);
+          settings.set("news.region", found.id);
+          return { ok: true, region: found.name };
+        }
+      }),
+      defineTool({
+        name: "news.headlines",
+        description: "Latest news headlines for a region and topic (general = top stories, world, nation = that country's own news, business, technology, science, health, sports, entertainment, gaming, or a saved topic). \"UK news\" is region uk; use this rather than a web search for news. Cite the sources.",
+        capability: "news.read",
+        input: z.object({ topic, region, limit }),
+        async execute(value) {
+          const result = await news.headlines(value.topic, value.limit, value.region);
+          return { topic: result.topic, region: result.region, stories: brief(result.stories), citations: citations(result.stories), failedFeeds: result.failedFeeds };
         }
       }),
       defineTool({
         name: "news.search",
         description: "Search recent news about anything. Cite the sources.",
         capability: "news.read",
-        input: z.object({ query: z.string().min(1), timeRange: z.enum(["day", "week", "month"]).default("week"), limit }),
+        input: z.object({ query: z.string().min(1), timeRange: z.enum(["day", "week", "month"]).default("week"), region, limit }),
         async execute(value) {
-          const result = await news.search(value.query, { limit: value.limit, timeRange: value.timeRange });
+          const result = await news.search(value.query, { limit: value.limit, timeRange: value.timeRange, region: value.region });
           return { stories: brief(result.stories), citations: citations(result.stories), failedFeeds: result.failedFeeds };
         }
       }),
@@ -118,9 +134,9 @@ export function createNewsPlugin(
         name: "news.read_aloud",
         description: "Read the latest headlines aloud on the voice satellites.",
         capability: "notifications.send",
-        input: z.object({ topic, limit: z.number().int().min(1).max(10).default(5), device: z.string().optional() }),
+        input: z.object({ topic, region, limit: z.number().int().min(1).max(10).default(5), device: z.string().optional() }),
         async execute(value) {
-          const result = await news.headlines(value.topic, value.limit);
+          const result = await news.headlines(value.topic, value.limit, value.region);
           const text = spokenHeadlines(value.topic === "general" ? "top" : value.topic, result.stories);
           announce(events, { text, device: value.device ?? null, chime: true });
           news.markSeen(result.stories);

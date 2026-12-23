@@ -227,13 +227,26 @@ def create_recognizer(cfg: argparse.Namespace):
     import sherpa_onnx
 
     files = cfg.asr_files
+    if "joiner" in files:
+        # NVIDIA Parakeet (NeMo transducer): accurate English, punctuation and capitals included.
+        return sherpa_onnx.OfflineRecognizer.from_transducer(
+            encoder=files["encoder"],
+            decoder=files["decoder"],
+            joiner=files["joiner"],
+            tokens=files["tokens"],
+            num_threads=cfg.num_threads,
+            model_type="nemo_transducer",
+            decoding_method="greedy_search",
+            provider=cfg.provider,
+        )
     if "encoder" in files:
         return sherpa_onnx.OfflineRecognizer.from_whisper(
             encoder=files["encoder"],
             decoder=files["decoder"],
             tokens=files["tokens"],
             num_threads=cfg.num_threads,
-            language="en",
+            # English-only (.en) models need "en"; the others take the chosen language ("" detects it).
+            language="en" if cfg.asr.endswith("-en") else ("" if cfg.language == "auto" else cfg.language),
             task="transcribe",
             provider=cfg.provider,
         )

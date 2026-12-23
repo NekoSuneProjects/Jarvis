@@ -10,7 +10,7 @@ const said = (item: any) => (item ? `${item.name}${item.artists?.length ? ` by $
 export function createSpicetifyPlugin(bridge: SpicetifyBridge): JarvisPlugin {
   return {
     id: "spicetify",
-    name: "Spotify (app)",
+    name: "Spicetify integration (unofficial, use at your own risk)",
     version: "0.1.0",
     description: "Play songs, albums, artists and playlists on Spotify on request, queue songs and control playback, through the Jarvis extension for Spotify (Spicetify). Uses Spotify's own sign-in: no Spotify developer app needed.",
     // Offered to the AI only while Spotify is open with the extension connected.
