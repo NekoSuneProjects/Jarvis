@@ -218,8 +218,8 @@ The **Voice Control** page shows its state, the microphone and its log, with Sta
 | Parakeet TDT 0.6B v2 (default) | English | 480 MB | The most accurate here, best with names, artists and songs; fast on a CPU |
 | SenseVoice | English, Chinese, Japanese, Korean, Cantonese | 1 GB | Weaker on English names |
 | Whisper tiny / base / small / medium (`.en`) | English | 112 / 198 / 606 / 1817 MB | Bigger is more accurate and slower; medium takes a few seconds per command on a CPU |
-| Whisper large v2 / large v3 | Many | 1.1 / 1 GB | Very accurate, slow on a CPU |
-| Whisper large v3 turbo | Many | 537 MB | Nearly large v3 accuracy, much faster |
+| Whisper large v2 / large v3 | Many | 1.1 / 1 GB | Very accurate; 20 s or more per command without a GPU |
+| Whisper large v3 turbo | Many | 537 MB | Nearly large v3 accuracy; about 10 to 15 s per command without a GPU (Parakeet takes 1 to 2 s) |
 
 Only the int8 copies are unpacked. Put the models on another drive with `VOICE_SATELLITE_MODELS_DIR`. The API: `GET /api/v1/voice/satellite/local/speech-models`, `POST .../speech-model {model}` (admin).
 

@@ -1170,15 +1170,15 @@ export async function createServer(initialAi: AiProvider) {
 
   // Speech recognition models for "Hey Jarvis" on this computer; choosing one restarts the satellite (a new one downloads first).
   const SPEECH_MODELS = [
-    { id: "parakeet-en", name: "Parakeet (English, most accurate)", detail: "NVIDIA Parakeet TDT 0.6B v2. Best with names, artists and songs. 480 MB download.", recommended: true },
+    { id: "parakeet-en", name: "Parakeet (English, most accurate)", detail: "NVIDIA Parakeet TDT 0.6B v2. Best with names, artists and songs, about 1 to 2 seconds per command. 480 MB download.", recommended: true },
     { id: "sensevoice", name: "SenseVoice (several languages)", detail: "English, Chinese, Japanese, Korean, Cantonese. Weaker on English names." },
     { id: "whisper-tiny-en", name: "Whisper tiny (English)", detail: "Smallest and fastest, for a Raspberry Pi. Least accurate. 112 MB download." },
     { id: "whisper-base-en", name: "Whisper base (English)", detail: "Small and fast, a little better than tiny. 198 MB download." },
     { id: "whisper-small-en", name: "Whisper small (English)", detail: "Good accuracy, still quick on most PCs. 606 MB download." },
-    { id: "whisper-medium-en", name: "Whisper medium (English)", detail: "Very accurate, but takes a few seconds per command on a CPU. 1.8 GB download." },
-    { id: "whisper-large-v2", name: "Whisper large v2 (many languages)", detail: "Very accurate, slow on a CPU. 1.1 GB download." },
-    { id: "whisper-large-v3", name: "Whisper large v3 (many languages)", detail: "The most accurate Whisper. Slow on a CPU: several seconds per command. 1 GB download." },
-    { id: "whisper-turbo", name: "Whisper large v3 turbo (many languages)", detail: "Nearly large v3 accuracy, much faster. 537 MB download." }
+    { id: "whisper-medium-en", name: "Whisper medium (English)", detail: "Very accurate, but slow without a GPU (10 seconds or more per command). 1.8 GB download." },
+    { id: "whisper-large-v2", name: "Whisper large v2 (many languages)", detail: "Very accurate, but very slow without a GPU (20 seconds or more per command). 1.1 GB download." },
+    { id: "whisper-large-v3", name: "Whisper large v3 (many languages)", detail: "The most accurate Whisper, but very slow without a GPU (20 seconds or more per command). 1 GB download." },
+    { id: "whisper-turbo", name: "Whisper large v3 turbo (many languages)", detail: "Nearly large v3 accuracy and faster than it, but still slow without a GPU (about 10 to 15 seconds per command). 537 MB download." }
   ];
   app.get("/api/v1/voice/satellite/local/speech-models", async () => ({
     models: SPEECH_MODELS,
