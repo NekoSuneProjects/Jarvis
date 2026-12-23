@@ -126,10 +126,10 @@ export function createBrowserPlugin(browser:BrowserAutomation,vault?:BrowserVaul
         input:z.object({query:z.string().min(1).max(400),limit:z.number().int().min(1).max(20).default(8)}),
         async execute(value){
           const opened=await browser.open(searchPageUrl(value.query));
-          const found=await browser.results(value.limit).catch(()=>undefined);
+          const found=await browser.results(value.limit).catch((error:unknown)=>({results:[],error:error instanceof Error?error.message:String(error)}));
           // The page text too, for answers shown on the results page itself (weather, sums, quick facts).
           const page=await browser.read().catch(()=>undefined);
-          return {...opened,results:found?.results??[],text:page?.text.slice(0,found?.results.length?3000:6000),
+          return {...opened,results:found.results,resultsError:"error" in found?found.error:undefined,text:page?.text.slice(0,found.results.length?3000:6000),
             note:"The page is open in the user's browser. Answer from these results and name the sites; use browser.read_result to read one."};
         }
       }),

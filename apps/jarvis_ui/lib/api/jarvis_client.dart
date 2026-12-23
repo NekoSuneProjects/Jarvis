@@ -121,6 +121,13 @@ class JarvisClient {
   Future<Map<String, dynamic>> localSatelliteAction(String action) =>
       postJson('/api/v1/voice/satellite/local/$action');
 
+  /// The microphones "Hey Jarvis" can listen to, and the chosen one (null: Windows default).
+  Future<Map<String, dynamic>> satelliteMicrophones() =>
+      getJson('/api/v1/voice/satellite/local/microphones');
+
+  Future<Map<String, dynamic>> setSatelliteMicrophone(int? device) =>
+      postJson('/api/v1/voice/satellite/local/microphone', {'device': device});
+
   Future<Map<String, dynamic>> securityStatus() =>
       getJson('/api/v1/security/status');
 
@@ -235,8 +242,10 @@ class JarvisClient {
     return json['result'];
   }
 
+  /// Says [text] out loud on the voice satellites (this computer's speaker included).
+  /// /api/v1/voice/speak returns the audio itself, which this app does not play.
   Future<void> speak(String text) =>
-      postJson('/api/v1/voice/speak', {'text': text});
+      postJson('/api/v1/announce', {'text': text});
 
   Future<Uint8List?> browserPreview() async {
     final response =

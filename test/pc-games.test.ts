@@ -242,3 +242,30 @@ test("event IDs are named by their source", () => {
   assert.equal(eventMeaning(1002, "Microsoft-Windows-Winlogon"), "Windows shell (Explorer) restarted");
   assert.equal(eventMeaning(41, "Microsoft-Windows-Kernel-Power"), "Unexpected restart or power loss (Kernel-Power)");
 });
+
+test("VRChat events are mapped with a link to the group calendar", async () => {
+  const { mapEvent } = await import("../src/integrations/vrchat.js");
+  const e = mapEvent({ id: "cal_1", title: "Dance night", startsAt: new Date("2027-01-02T20:00:00Z"), endsAt: new Date("2027-01-02T22:00:00Z"), ownerId: "grp_9", ownerName: "Dancers", category: "music", accessType: "public", interestedUserCount: 12, description: "x" });
+  assert.equal(e.startsAt, "2027-01-02T20:00:00.000Z");
+  assert.equal(e.group, "Dancers");
+  assert.equal(e.url, "https://vrchat.com/home/group/grp_9/calendar/cal_1");
+});
+
+test("mail accounts keep passwords in the vault and use provider presets", async () => {
+  const { MailAccounts } = await import("../src/integrations/mail-accounts.js");
+  const vault = new Map<string, string>();
+  const settings = memorySettings();
+  const mail = new MailAccounts(settings, { get: (k) => vault.get(k), set: (k, v) => void vault.set(k, v), delete: (k) => void vault.delete(k) });
+  const account = mail.save({ provider: "gmail", email: "someone@example.com", label: "Personal", password: "app-pass" } as any);
+  assert.equal(account.imap?.host, "imap.gmail.com");
+  assert.equal(account.smtp?.port, 465);
+  assert.equal(vault.get("mail.someone-example-com.password"), "app-pass");
+  assert.equal(JSON.stringify(settings.get("mail.accounts", [])).includes("app-pass"), false, "no password in settings");
+  assert.equal((mail.publicList()[0] as any).hasPassword, true);
+  assert.throws(() => mail.save({ provider: "custom", email: "x@y.z", password: "p" } as any), /server/);
+  assert.throws(() => mail.save({ provider: "yahoo", email: "new@y.z" } as any), /password/);
+  mail.save({ provider: "gmail", email: "someone@example.com", label: "Renamed" } as any);
+  assert.equal(mail.get("someone@example.com").label, "Renamed", "an edit without a password keeps the saved one");
+  mail.remove("Renamed");
+  assert.equal(vault.size, 0);
+});

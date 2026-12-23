@@ -388,35 +388,52 @@ export class BrowserAutomation {
    * The results on a search page (Google, Bing, DuckDuckGo, Brave or similar):
    * title, address and snippet, in page order, without the engine's own links.
    */
-  async results(limit = 10): Promise<{ url: string; title: string; results: Array<{ title: string; url: string; snippet: string }> }> {
+  async results(limit = 10): Promise<{ url: string; title: string; results: Array<{ title: string; url: string; site: string; snippet: string }> }> {
     return this.act("read", "", async (page) => {
       // Waits briefly for results drawn by script.
       await page.waitForSelector("h3, h2 a, [data-testid=result]", { timeout: 5000 }).catch(() => undefined);
-      const results = (await page.evaluate(`(() => {
-        const host = location.hostname;
-        const seen = new Set();
-        const out = [];
-        const anchors = [...document.querySelectorAll('a:has(h3), li.b_algo h2 a, article[data-testid=result] a[data-testid=result-title-a], .snippet a.heading-serpresult, #r1-0 a, h2 a, h3 a')];
+      const results = await page.evaluate((max: number) => {
+        // Runs in the page; typed loosely because the Core is built without DOM types.
+        const doc = (globalThis as any).document;
+        const host: string = (globalThis as any).location.hostname;
+        const seen = new Set<string>();
+        const out: Array<{ title: string; url: string; site: string; snippet: string }> = [];
+        const anchors: any[] = Array.from(doc.querySelectorAll("a:has(h3), li.b_algo h2 a, article[data-testid=result] a[data-testid=result-title-a], .snippet a.heading-serpresult, h2 a, h3 a"));
         for (const a of anchors) {
-          let href = a.href || '';
+          let href: string = a.href || "";
           try {
             const u = new URL(href);
             // Google and DuckDuckGo sometimes wrap the target.
-            href = u.searchParams.get('url') || u.searchParams.get('uddg') || u.searchParams.get('q') && u.pathname === '/url' && u.searchParams.get('q') || href;
+            href = u.searchParams.get("uddg") || (u.pathname === "/url" ? u.searchParams.get("q") || u.searchParams.get("url") : null) || href;
             const target = new URL(href);
-            if (!/^https?:$/.test(target.protocol) || target.hostname === host || /(^|\.)(google|bing|duckduckgo|brave|microsoft)\.com$/.test(target.hostname) && /\/(search|preferences|settings|aclk)/.test(target.pathname)) continue;
-          } catch { continue; }
-          const title = (a.querySelector('h3, h2') || a).innerText.trim();
+            // Google's newer results go through an opaque /goto redirect: keep it, it opens the page.
+            const wrapped = target.hostname === host && /^\/(goto|url)$/.test(target.pathname);
+            if (!/^https?:$/.test(target.protocol) || (target.hostname === host && !wrapped)) continue;
+            if (/(^|\.)(google|bing|duckduckgo|brave|microsoft)\.com$/.test(target.hostname) && /\/(search|preferences|settings|aclk)/.test(target.pathname)) continue;
+          } catch {
+            continue;
+          }
+          const title = String((a.querySelector("h3, h2") || a).innerText || "").trim();
           if (!title || seen.has(href)) continue;
           seen.add(href);
           let box = a;
-          for (let i = 0; i < 6 && box.parentElement && box.parentElement.innerText.length < 900; i++) box = box.parentElement;
-          const snippet = box.innerText.replace(title, '').replace(/\s+/g, ' ').trim().slice(0, 320);
-          out.push({ title: title.slice(0, 200), url: href, snippet });
-          if (out.length >= ${Math.max(1, Math.min(limit, 30))}) break;
+          for (let i = 0; i < 6 && box.parentElement && String(box.parentElement.innerText || "").length < 900; i++) box = box.parentElement;
+          // The address Google prints under the title; otherwise the first address in the result's text.
+          const cites: string[] = Array.from(box.querySelectorAll?.("cite") ?? []).map((c: any) => String(c.innerText || ""));
+          const shown = [...cites, String(box.innerText || "")].map((t) => t.match(/(?:https?:\/\/)?((?:[a-z0-9-]+\.)+[a-z]{2,})/i)?.[1]).find(Boolean);
+          let site = shown ?? "";
+          try {
+            const h = new URL(href).hostname;
+            if (h !== host) site = h.replace(/^www\./, "");
+          } catch {
+            // Keep the cite text.
+          }
+          const snippet = String(box.innerText || "").replace(title, "").replace(/\s+/g, " ").trim().slice(0, 320);
+          out.push({ title: title.slice(0, 200), url: href, site: site.replace(/^https?:\/\//, "").replace(/^www\./, ""), snippet });
+          if (out.length >= max) break;
         }
         return out;
-      })()`)) as Array<{ title: string; url: string; snippet: string }>;
+      }, Math.max(1, Math.min(limit, 30)));
       return { url: page.url(), title: await page.title(), results };
     });
   }

@@ -83,6 +83,9 @@ class JarvisStore extends ChangeNotifier {
 
   /// The voice satellite the Core runs on this computer.
   Map<String, dynamic>? localSatellite;
+
+  /// Microphones for the local satellite: {microphones: [...], chosen: index or null}.
+  Map<String, dynamic>? satelliteMics;
   List<dynamic> providers = [];
   List<dynamic> integrations = [];
   List<dynamic> accounts = [];
@@ -194,6 +197,26 @@ class JarvisStore extends ChangeNotifier {
     }
   }
 
+  Future<void> loadSatelliteMics() async {
+    satelliteMics = await _try(client.satelliteMicrophones) ?? satelliteMics;
+    _changed();
+  }
+
+  Future<void> setSatelliteMicrophone(int? device) async {
+    try {
+      localSatellite = await client.setSatelliteMicrophone(device);
+      satelliteMics = {...?satelliteMics, 'chosen': device};
+      log('Wake word microphone changed');
+      _changed();
+    } catch (e) {
+      showPopup(HudPopup(
+          title: 'Microphone',
+          body: e.toString(),
+          color: Hud.red,
+          icon: Icons.error_outline));
+    }
+  }
+
   Future<void> localSatelliteAction(String action) async {
     try {
       localSatellite = await client.localSatelliteAction(action);
@@ -270,6 +293,9 @@ class JarvisStore extends ChangeNotifier {
     voiceInfo = results[13] as Map<String, dynamic>? ?? voiceInfo;
     aiProfiles = results[14] as Map<String, dynamic>? ?? aiProfiles;
     localSatellite = results[15] as Map<String, dynamic>? ?? localSatellite;
+    if (satelliteMics == null && localSatellite != null) {
+      unawaited(loadSatelliteMics());
+    }
 
     if (activity.isEmpty) {
       final audit = await _try(() => client.audit(limit: 15));
@@ -418,6 +444,8 @@ class JarvisStore extends ChangeNotifier {
                 [data['label'], data['model']].whereType<Object>().join(' · '),
             icon: Icons.psychology_outlined));
         refreshAi();
+      case 'voice.satellite.level':
+        localSatellite = {...?localSatellite, 'level': data};
       case 'voice.satellite':
         localSatellite = {...?localSatellite, ...data};
         if (data['state'] == 'error') {

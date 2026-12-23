@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { spawn, execFile } from "node:child_process";
 import fs from "node:fs/promises";
-import { createWriteStream } from "node:fs";
+import { createWriteStream, existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -56,12 +56,24 @@ export function parseCatalog(json: Record<string, any>): PiperCatalogVoice[] {
 }
 
 /** Downloads and keeps Piper voices and the Piper program under data/piper. */
+/** The first voice model (.onnx with its .onnx.json) in a folder. */
+function firstOnnx(dir: string): string | undefined {
+  try {
+    const file = readdirSync(dir).filter((name) => name.endsWith(".onnx")).sort().find((name) => existsSync(path.join(dir, `${name}.json`)));
+    return file ? path.join(dir, file) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export class PiperManager {
   readonly dir: string;
 
   constructor(
     dataDir: string,
-    private readonly selected: { get(): string | null; set(model: string | null): void }
+    private readonly selected: { get(): string | null; set(model: string | null): void },
+    /** The local voice satellite's folders: its Python environment has Piper, and its models a Piper voice. */
+    private readonly satellite?: { home: string; modelsDir?: string }
   ) {
     this.dir = path.resolve(dataDir, "piper");
   }
@@ -74,14 +86,37 @@ export class PiperManager {
   model(): string {
     const chosen = this.selected.get();
     if (chosen) return path.isAbsolute(chosen) ? chosen : path.join(this.voicesDir, `${chosen}.onnx`);
-    return config.piper.model;
+    if (config.piper.model) return config.piper.model;
+    // Nothing chosen: a downloaded voice, else the one the voice satellite set up, so Jarvis can speak out of the box.
+    return firstOnnx(this.voicesDir) ?? this.satelliteVoice() ?? "";
+  }
+
+  private satelliteVoice(): string | undefined {
+    if (!this.satellite) return undefined;
+    const models = this.satellite.modelsDir ? path.resolve(this.satellite.modelsDir) : path.join(this.satellite.home, "models");
+    let folders: string[] = [];
+    try {
+      folders = readdirSync(models).filter((name) => name.startsWith("vits-piper-")).sort();
+    } catch {
+      return undefined;
+    }
+    for (const folder of folders) {
+      const found = firstOnnx(path.join(models, folder));
+      if (found) return found;
+    }
+    return undefined;
   }
 
   /** The Piper program: PIPER_BIN if set to a path, else one installed here, else piper on the PATH. */
   async bin(): Promise<string> {
     if (config.piper.bin && config.piper.bin !== "piper") return config.piper.bin;
     const local = path.join(this.dir, "bin", "piper", process.platform === "win32" ? "piper.exe" : "piper");
-    return (await exists(local)) ? local : "piper";
+    if (await exists(local)) return local;
+    if (this.satellite) {
+      const venv = path.join(this.satellite.home, "venv", process.platform === "win32" ? "Scripts" : "bin", process.platform === "win32" ? "piper.exe" : "piper");
+      if (await exists(venv)) return venv;
+    }
+    return "piper";
   }
 
   async catalog(language?: string): Promise<Array<Omit<PiperCatalogVoice, "files"> & { installed: boolean }>> {

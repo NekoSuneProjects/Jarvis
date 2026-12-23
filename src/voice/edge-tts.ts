@@ -15,10 +15,25 @@ export interface EdgeVoice {
 
 export class EdgeTtsProvider implements TtsProvider {
   readonly id="edge";
+  private resolved?:string;
+
+  /** @param fallbacks Other edge-tts programs to try, such as the one in the voice satellite's Python environment. */
+  constructor(private readonly fallbacks:string[]=[]){}
+
+  /** EDGE_TTS_BIN if it runs, else the first fallback that exists. */
+  private async bin():Promise<string>{
+    if(this.resolved) return this.resolved;
+    for(const candidate of [config.edgeTts.bin,...this.fallbacks]){
+      if(candidate!==config.edgeTts.bin && !(await fs.stat(candidate).then(()=>true,()=>false))) continue;
+      const ok=await runProcess(candidate,["--version"],{timeoutMs:8000}).then((r)=>r.code===0,()=>false);
+      if(ok) return (this.resolved=candidate);
+    }
+    return config.edgeTts.bin;
+  }
 
   async available():Promise<boolean>{
     try{
-      const result=await runProcess(config.edgeTts.bin,["--version"],{timeoutMs:5000});
+      const result=await runProcess(await this.bin(),["--version"],{timeoutMs:8000});
       return result.code===0;
     }catch{
       return false;
@@ -26,7 +41,7 @@ export class EdgeTtsProvider implements TtsProvider {
   }
 
   async voices():Promise<EdgeVoice[]>{
-    const result=await runProcess(config.edgeTts.bin,["--list-voices"],{timeoutMs:30000});
+    const result=await runProcess(await this.bin(),["--list-voices"],{timeoutMs:30000});
     if(result.code!==0) throw new Error(result.stderr || "Unable to list Edge TTS voices");
 
     // Python edge-tts prints a fixed-column table. Parse it conservatively.
@@ -54,7 +69,8 @@ export class EdgeTtsProvider implements TtsProvider {
     const pitch=request.pitch ?? config.edgeTts.pitch;
     const volume=request.volume ?? "+0%";
 
-    const run=(name:string)=>runProcess(config.edgeTts.bin,[
+    const bin=await this.bin();
+    const run=(name:string)=>runProcess(bin,[
       `--text=${request.text}`,
       "--voice",name,
       `--rate=${rate}`,

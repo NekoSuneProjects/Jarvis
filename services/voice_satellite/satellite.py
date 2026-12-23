@@ -793,11 +793,18 @@ def main() -> int:
 
     state = "wake"
     deadline = 0.0
+    level_sum, level_count, level_peak, level_at = 0.0, 0, 0.0, time.time()
 
+    device_index = cfg.device if cfg.device is not None else sd.default.device[0]
+    try:
+        device_name = str(sd.query_devices(device_index)["name"])
+    except Exception:  # noqa: BLE001 - a name is only for display
+        device_name = ""
     log_event(
         "satellite.ready",
         sampleRate=SAMPLE_RATE,
-        device=sd.default.device[0],
+        device=device_index,
+        deviceName=device_name,
         name=cfg.name,
         wakeWords=cfg.wake_words,
         asr=cfg.asr,
@@ -838,6 +845,14 @@ def main() -> int:
 
             samples, _ = microphone.read(SAMPLES_PER_READ)
             samples = np.copy(samples.reshape(-1))
+
+            # How loud the microphone is, every 2 seconds, so a silent or wrong microphone shows up in the app.
+            level_sum += float(np.square(samples).sum())
+            level_count += samples.size
+            level_peak = max(level_peak, float(np.abs(samples).max()) if samples.size else 0.0)
+            if time.time() - level_at >= 2:
+                log_event("level", rms=round((level_sum / max(level_count, 1)) ** 0.5, 5), peak=round(level_peak, 4))
+                level_sum, level_count, level_peak, level_at = 0.0, 0, 0.0, time.time()
 
             if state == "wake":
                 kws_stream.accept_waveform(SAMPLE_RATE, samples)

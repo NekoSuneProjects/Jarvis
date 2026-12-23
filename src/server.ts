@@ -131,6 +131,10 @@ import { createHardwarePlugin } from "./plugins/hardware-plugin.js";
 import { createGamesPlugin } from "./plugins/games-plugin.js";
 import { createStoragePlugin } from "./plugins/storage-plugin.js";
 import { createDevPlugin } from "./plugins/dev-plugin.js";
+import { MailAccounts, MAIL_PRESETS } from "./integrations/mail-accounts.js";
+import { VrChatService } from "./integrations/vrchat.js";
+import { createAccountsPlugin, startVrchatReminders } from "./plugins/accounts-plugin.js";
+import { CORE_VERSION } from "./plugins/manifest.js";
 import { registerWorldRoutes } from "./world/routes.js";
 import { NominatimProvider, OsrmProvider } from "./integrations/maps.js";
 import { SystemMonitor, readLive, parseAlertRules, seriesSvg, METRICS, METRIC_UNITS, type Metric } from "./assistant/system-monitor.js";
@@ -167,6 +171,8 @@ function adminOnly(method: string, url: string): boolean {
   // Saving or switching AI providers handles API keys; testing and listing models do not.
   if (/^\/api\/v1\/ai\/profiles(\/[^/]+(\/activate)?)?$/.test(path) && method !== "GET" && !/\/(test|models)$/.test(path)) return true;
   if (/^\/api\/v1\/voice\/satellite\/local\//.test(path) && method !== "GET") return true;
+  // Adding mail accounts and signing in to VRChat handle passwords.
+  if (/^\/api\/v1\/(mail|vrchat)(\/|$)/.test(path) && method !== "GET") return true;
   if (/^\/api\/v1\/(integrations|devices)\/[^/]+\/revoke$/.test(path)) return true;
   if (/^\/api\/v1\/devices\/[^/]+\/permissions/.test(path) && method !== "GET") return true;
   return false;
@@ -377,6 +383,22 @@ export async function createServer(initialAi: AiProvider) {
     desk,
     settings
   });
+  const mailAccounts = new MailAccounts(settings, secrets);
+  const vrchat = new VrChatService(
+    { get: () => secrets.get("vrchat.session"), set: (value) => secrets.set("vrchat.session", value), delete: () => secrets.delete("vrchat.session") },
+    { name: "NekoSune-Jarvis", version: CORE_VERSION, contact: config.vrchat.contact || "self-hosted Jarvis assistant" },
+    (user) => events.publish("vrchat.signed_in", { displayName: user.displayName })
+  );
+  void vrchat.resume();
+  startVrchatReminders(vrchat, config.vrchat.remindMinutes, (event, minutes) => {
+    const notification = store.createNotification(
+      `VRChat: ${event.title}`,
+      `Starts in ${minutes} minutes${event.group ? ` (${event.group})` : ""}.`,
+      "normal",
+      "vrchat"
+    );
+    events.publish("notification.created", notification);
+  });
   const cleaner = new StorageCleaner();
   const devWorkspace = new DevWorkspace(config.dev.roots, path.resolve(config.dataDir, "dev-backups"), ai, stopped);
   // The voice satellite on this computer: wake word, speech recognition and speaker.
@@ -387,6 +409,10 @@ export async function createServer(initialAi: AiProvider) {
     python: config.localSatellite.python,
     extraArgs: config.localSatellite.args,
     modelsDir: config.localSatellite.modelsDir,
+    device: () => {
+      const index = settings.get<number | null>("voice.satellite.device", null);
+      return index === null ? null : { index, name: settings.get<string | undefined>("voice.satellite.deviceName", undefined) };
+    },
     onEvent: (type, payload) => events.publish(type, payload)
   });
   const runLocalSatellite = config.localSatellite.mode === "true" || (config.localSatellite.mode === "auto" && !config.headless);
@@ -418,7 +444,7 @@ export async function createServer(initialAi: AiProvider) {
   const piperManager = new PiperManager(config.dataDir, {
     get: () => settings.get<string | null>("voice.piper.voice", null),
     set: (voice) => settings.set("voice.piper.voice", voice)
-  });
+  }, { home: path.resolve(config.dataDir, "voice-satellite"), modelsDir: config.localSatellite.modelsDir || undefined });
   const eventReminders = new EventReminders(database, events);
   const builtInPlugins = [
     systemPlugin,
@@ -473,6 +499,7 @@ export async function createServer(initialAi: AiProvider) {
     createGamesPlugin(games),
     createStoragePlugin(cleaner, { stopped }),
     createDevPlugin(devWorkspace, (round) => events.publish("dev.fix.round", round)),
+    createAccountsPlugin({ mail: mailAccounts, vrchat }),
     createWorldPlugin({
       intel: worldIntel,
       receiver: atcReceiver,
@@ -528,7 +555,10 @@ export async function createServer(initialAi: AiProvider) {
   }
 
   const piper = new PiperTtsProvider(piperManager);
-  const edgeTts = new EdgeTtsProvider();
+  // The voice satellite's Python environment has edge-tts, so Edge voices work without installing it separately.
+  const edgeTts = new EdgeTtsProvider([
+    path.resolve(config.dataDir, "voice-satellite", "venv", process.platform === "win32" ? "Scripts" : "bin", process.platform === "win32" ? "edge-tts.exe" : "edge-tts")
+  ]);
   const customTts = new CustomTtsProvider({ ...config.tts.custom, apiKey: credentials.source("CUSTOM_TTS_API_KEY") });
   const speechDir = path.resolve(config.dataDir, "tts");
   const ttsProviders: Record<"piper" | "custom" | "edge", SpeechProvider> = {
@@ -998,6 +1028,88 @@ export async function createServer(initialAi: AiProvider) {
   app.post("/api/v1/voice/satellite/local/start", async () => localSatellite.start());
   app.post("/api/v1/voice/satellite/local/stop", async () => localSatellite.stop());
   app.post("/api/v1/voice/satellite/local/restart", async () => localSatellite.restart());
+  // ---------------------------------------------------------------- mail accounts (IMAP / SMTP)
+
+  const failed = (reply: any, error: unknown, code = 400) =>
+    reply.code(code).send({ ok: false, error: error instanceof Error ? error.message : String(error) });
+  app.get("/api/v1/mail/presets", async () => ({ presets: MAIL_PRESETS }));
+  app.get("/api/v1/mail/accounts", async () => ({ accounts: mailAccounts.publicList() }));
+  app.post<{ Body: Record<string, any> }>("/api/v1/mail/accounts", async (request, reply) => {
+    try {
+      const account = mailAccounts.save(request.body as any);
+      store.audit("api", "mail.account.saved", { id: account.id, provider: account.provider });
+      return { ok: true, account, test: await mailAccounts.test(account.id) };
+    } catch (error) {
+      return failed(reply, error);
+    }
+  });
+  app.post<{ Params: { id: string } }>("/api/v1/mail/accounts/:id/test", async (request, reply) => {
+    try {
+      return { ok: true, ...(await mailAccounts.test(request.params.id)) };
+    } catch (error) {
+      return failed(reply, error, 404);
+    }
+  });
+  app.delete<{ Params: { id: string } }>("/api/v1/mail/accounts/:id", async (request, reply) => {
+    try {
+      const result = mailAccounts.remove(request.params.id);
+      store.audit("api", "mail.account.removed", { id: request.params.id });
+      return { ok: true, ...result };
+    } catch (error) {
+      return failed(reply, error, 404);
+    }
+  });
+
+  // ---------------------------------------------------------------- VRChat sign-in
+
+  app.get("/api/v1/vrchat", async () => vrchat.status());
+  app.post<{ Body: { username?: string; password?: string } }>("/api/v1/vrchat/login", async (request, reply) => {
+    const { username, password } = request.body ?? {};
+    if (!username || !password) return reply.code(400).send({ ok: false, error: "username and password are required" });
+    const result = await vrchat.login(username, password);
+    store.audit("api", "vrchat.login", { ok: result.ok, needsTwoFactor: (result as any).needsTwoFactor ?? false });
+    return result.ok ? result : reply.code(401).send(result);
+  });
+  app.post<{ Body: { code?: string; method?: string } }>("/api/v1/vrchat/2fa", async (request, reply) => {
+    try {
+      return await vrchat.verifyTwoFactor(String(request.body?.code ?? ""), request.body?.method);
+    } catch (error) {
+      return failed(reply, error, 401);
+    }
+  });
+  app.post("/api/v1/vrchat/qr", async (_request, reply) => {
+    try {
+      return await vrchat.startQr();
+    } catch (error) {
+      return failed(reply, error, 502);
+    }
+  });
+  app.delete("/api/v1/vrchat/qr", async () => {
+    vrchat.cancelQr();
+    return { ok: true };
+  });
+  app.post("/api/v1/vrchat/logout", async () => {
+    await vrchat.logout();
+    store.audit("api", "vrchat.logout", {});
+    return { ok: true };
+  });
+
+  app.get("/api/v1/voice/satellite/local/microphones", async (_request, reply) => {
+    try {
+      return { microphones: await localSatellite.microphones(), chosen: settings.get<number | null>("voice.satellite.device", null) };
+    } catch (error) {
+      return reply.code(409).send({ ok: false, error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+  // Picks the microphone "Hey Jarvis" listens to (null: the Windows default), then restarts the satellite on it.
+  app.post<{ Body: { device: number | null } }>("/api/v1/voice/satellite/local/microphone", async (request, reply) => {
+    const device = request.body?.device;
+    if (device !== null && (!Number.isInteger(device) || device < 0)) return reply.code(400).send({ ok: false, error: "device must be a microphone index or null" });
+    const name = device === null ? undefined : (await localSatellite.microphones().catch(() => [])).find((m) => m.index === device)?.name;
+    settings.set("voice.satellite.device", device);
+    settings.set("voice.satellite.deviceName", name ?? null);
+    return localSatellite.restart();
+  });
 
   registerWorldRoutes(app, {
     intel: worldIntel,

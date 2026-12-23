@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../state/jarvis_store.dart';
 import '../widgets/app_browser_view.dart';
 import '../theme/hud.dart';
+import 'accounts.dart';
 import '../widgets/arc_reactor.dart';
 import '../widgets/gauges.dart';
 import 'home.dart';
@@ -442,6 +443,80 @@ class _VoicePageState extends State<VoicePage> {
 }
 
 /// The satellite the Core runs here: state, start / stop, and its last log lines.
+/// Which microphone "Hey Jarvis" listens to.
+Widget _micPicker(JarvisStore store) {
+  final mics = (store.satelliteMics?['microphones'] as List<dynamic>?) ?? [];
+  if (mics.isEmpty) return const SizedBox.shrink();
+  final chosen = store.satelliteMics?['chosen'] as int?;
+  return Padding(
+    padding: const EdgeInsets.only(top: 4, bottom: 2),
+    child: Row(children: [
+      const Icon(Icons.mic_none, size: 16, color: Hud.dim),
+      const SizedBox(width: 8),
+      Expanded(
+        child: DropdownButton<int?>(
+          isExpanded: true,
+          isDense: true,
+          value: mics.any((m) => m['index'] == chosen) ? chosen : null,
+          dropdownColor: Hud.panel,
+          style: const TextStyle(color: Hud.text, fontSize: 12),
+          underline: const SizedBox.shrink(),
+          items: [
+            DropdownMenuItem<int?>(
+              value: null,
+              child: Text(
+                  'Windows default (${mics.firstWhere((m) => m['isDefault'] == true, orElse: () => {'name': '?'})['name']})',
+                  overflow: TextOverflow.ellipsis),
+            ),
+            for (final m in mics)
+              DropdownMenuItem<int?>(
+                value: m['index'] as int,
+                child: Text('${m['name']}', overflow: TextOverflow.ellipsis),
+              ),
+          ],
+          onChanged: (device) => store.setSatelliteMicrophone(device),
+        ),
+      ),
+    ]),
+  );
+}
+
+/// How loud the microphone is: silence means the wrong or a muted microphone.
+Widget _micLevel(dynamic level) {
+  final rms = (level is Map ? level['rms'] as num? : null)?.toDouble();
+  final peak = (level is Map ? level['peak'] as num? : null)?.toDouble() ?? 0;
+  // Speech is roughly 0.02 to 0.2 rms; show it on a log-like scale.
+  final shown = rms == null ? 0.0 : (rms * 12).clamp(0.0, 1.0);
+  final hint = rms == null
+      ? 'waiting for a level reading...'
+      : peak < 0.002
+          ? 'silent: this microphone hears nothing (muted, or the wrong one)'
+          : rms < 0.004
+              ? 'very quiet: speak up or raise the microphone level in Windows'
+              : 'hearing sound';
+  return Padding(
+    padding: const EdgeInsets.only(top: 4),
+    child: Row(children: [
+      const Icon(Icons.graphic_eq, size: 16, color: Hud.dim),
+      const SizedBox(width: 8),
+      SizedBox(
+        width: 140,
+        child: LinearProgressIndicator(
+          value: shown,
+          minHeight: 6,
+          color: peak < 0.002 ? Hud.red : Hud.green,
+          backgroundColor: Hud.panelHi,
+        ),
+      ),
+      const SizedBox(width: 8),
+      Expanded(
+          child: Text(hint,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Hud.dim, fontSize: 11))),
+    ]),
+  );
+}
+
 Widget _localSatellite(JarvisStore store) {
   final sat = store.localSatellite;
   if (sat == null) {
@@ -463,13 +538,19 @@ Widget _localSatellite(JarvisStore store) {
       title: state.toUpperCase(),
       subtitle: [
         sat['detail'],
-        if (sat['microphone'] != null) 'microphone ${sat['microphone']}',
+        if (sat['microphoneName'] != null)
+          'microphone: ${sat['microphoneName']}'
+        else if (sat['microphone'] != null)
+          'microphone ${sat['microphone']}',
         if (sat['enabled'] == false && state == 'off')
           'not started automatically (VOICE_SATELLITE_LOCAL)',
       ].whereType<Object>().join(' · '),
       color: color,
       leading: StatusDot(color),
     ),
+    _micPicker(store),
+    if (state == 'running') _micLevel(sat['level']),
+    const SizedBox(height: 6),
     Wrap(spacing: 6, runSpacing: 6, children: [
       if (!running)
         HudButton(
@@ -529,8 +610,9 @@ class AccountsPage extends StatelessWidget {
       title: 'Connected Accounts',
       icon: Icons.mail_outline,
       child: store.accounts.isEmpty
-          ? const HudEmpty('No account providers available')
-          : ListView(children: [
+          ? const Text('No account providers available',
+              style: TextStyle(color: Hud.faint, fontSize: 12))
+          : Column(children: [
               for (final a in store.accounts)
                 HudRow(
                   title: a['name'].toString(),
@@ -601,7 +683,16 @@ class AccountsPage extends StatelessWidget {
             'Draft a reply to my most recent email'),
       ]),
     );
-    return twoColumns(accounts, actions, leftFlex: 3, rightFlex: 2);
+    final left = ListView(children: [
+      accounts,
+      const SizedBox(height: 12),
+      MailAccountsPanel(store: store),
+      const SizedBox(height: 12),
+      WindowsCalendarPanel(store: store),
+      const SizedBox(height: 12),
+      VrchatPanel(store: store),
+    ]);
+    return twoColumns(left, actions, leftFlex: 3, rightFlex: 2);
   }
 }
 

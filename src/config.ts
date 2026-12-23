@@ -63,6 +63,10 @@ const schema = z.object({
   HARDWARE_SENSORS_URL: z.string().default("http://127.0.0.1:8085/data.json"),
   /** Extra game folders (game.json and commands/*.json); data/games is always read. */
   GAMES_DIR: z.string().default(""),
+  /** How VRChat can reach whoever runs this Jarvis (VRChat asks every app for contact details). */
+  VRCHAT_CONTACT: z.string().default(""),
+  /** Minutes before a followed VRChat group's event to tell you; 0 turns it off. */
+  VRCHAT_EVENT_REMIND_MINUTES: z.coerce.number().int().min(0).max(1440).default(15),
   BROWSER_ENGINE: z.enum(["chromium", "firefox"]).default("chromium"),
   BROWSER_PROFILE: z.string().regex(/^[\w-]{0,40}$/, "use letters, numbers, - and _").default("default"),
 
@@ -361,6 +365,7 @@ export const config = {
   },
   hardware: { sensorsUrl: parsed.data.HARDWARE_SENSORS_URL },
   games: { dir: parsed.data.GAMES_DIR },
+  vrchat: { contact: parsed.data.VRCHAT_CONTACT, remindMinutes: parsed.data.VRCHAT_EVENT_REMIND_MINUTES },
   browser: {
     executablePath: parsed.data.BROWSER_EXECUTABLE_PATH,
     channel: parsed.data.BROWSER_CHANNEL,

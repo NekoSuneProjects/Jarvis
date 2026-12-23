@@ -1115,3 +1115,14 @@ Implemented in the repository so far:
 - [x] Junk cleanup plans with protected types, places and secret scanning; apply only when asked
 - [x] Hardware sensors (LibreHardwareMonitor / KitsuMonitor bridge), NVIDIA GPU, crash history
 - [x] PC Care page
+
+## Voice fixes
+
+- [x] Microphone picker for "Hey Jarvis", remembered by name, with a live level meter
+- [x] Piper and Edge TTS work out of the box from the voice satellite's environment
+
+## Accounts
+
+- [x] Email over IMAP / SMTP: presets for Gmail, Yahoo, iCloud, Zoho, Fastmail, GMX, AOL, Proton Bridge, custom servers and SMTP relays
+- [x] Windows calendar: read every synced calendar and Outlook, add and remove events in a Jarvis calendar
+- [x] VRChat: password with 2FA or QR code sign-in, events, friends online, event reminders

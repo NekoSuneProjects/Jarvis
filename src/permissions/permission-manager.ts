@@ -66,6 +66,7 @@ export const DEFAULT_RULES: PermissionRule[] = [
   { capability: "computer.control", decision: "ask" },
   { capability: "files.find", decision: "allow" },
   { capability: "games.read", decision: "allow" },
+  { capability: "vrchat.read", decision: "allow" },
   { capability: "games.control", decision: "allow" },
   { capability: "games.manage", decision: "allow" },
   { capability: "storage.scan", decision: "allow" },

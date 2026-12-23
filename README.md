@@ -213,6 +213,10 @@ The desktop app has no microphone of its own: the wake word is heard by the voic
 
 The **Voice Control** page shows its state, the microphone and its log, with Start, Stop and Restart. The models take about 350 MB (the first download briefly needs about 1.3 GB free); put them on another drive with `VOICE_SATELLITE_MODELS_DIR`, or use the smaller English-only Whisper with `VOICE_SATELLITE_ARGS=--asr whisper-tiny-en`. Pick another microphone with `VOICE_SATELLITE_ARGS=--device N` (`python -m sounddevice` lists them). `GET /api/v1/voice/satellite/local` gives the same status; `POST .../start|stop|restart` are admin-only.
 
+
+**Choosing the microphone:** Voice Control → This computer lists your microphones; pick the one you talk into. A level bar shows whether it hears you: a red, empty bar means that microphone hears nothing (muted, or the wrong one). Jarvis remembers the microphone by name, so plugging devices in or out does not move it to another one.
+
+**Speaking back:** Jarvis uses Piper with the voice the satellite downloaded, and Edge TTS from the satellite's own Python environment, so both work without extra setup.
 ## Listening Modes
 
 ```text
@@ -2144,6 +2148,29 @@ What is never removed, wherever it is:
 Each file is checked again just before it goes. Caches are deleted; your own files (old installers) go to the Recycle Bin. `storage.recycle_bin.empty` empties it, only when asked.
 
 **Hardware** (from KitsuMonitor): `hardware.sensors` reads every temperature, fan, clock, load, voltage and power sensor from LibreHardwareMonitor's web server or KitsuMonitor's sensor bridge (`HARDWARE_SENSORS_URL`, default `http://127.0.0.1:8085/data.json`). `hardware.gpu` reads NVIDIA cards through nvidia-smi. `hardware.crashes` lists blue screens, unexpected restarts, app crashes, graphics driver resets, disk and WHEA hardware errors from the event logs, with crash dump files. All of it is on the **PC Care** page.
+
+## Email over IMAP and SMTP
+
+Add any email account on **Email & Calendar → Email accounts**: Gmail, Yahoo, iCloud, Zoho, Fastmail, GMX, AOL and Proton Mail (through Proton Mail Bridge) have their servers filled in; **Custom server** takes any IMAP and SMTP server, and **SMTP only** a sending relay (Brevo, Mailgun, SendGrid, your own). Most providers want an app password rather than your normal one; the form says where to make it. Jarvis tests both connections when you save. Passwords are kept encrypted in the vault, only an admin can add accounts, and they are never given to the AI.
+
+Then ask: "any new emails?", "read the one from the bank", "reply saying I'll be there", "move it to Archive" (`mail.list`, `mail.read`, `mail.send`, `mail.update`, `mail.folders`). Sending asks first (`communication.send` is `ask`).
+
+Outlook.com, Hotmail and Microsoft 365 no longer accept passwords for IMAP or SMTP; they need a Microsoft sign-in (OAuth), which comes with the Microsoft connection.
+
+## Windows calendar
+
+`wincal.events` reads every calendar the Windows Calendar app syncs (add Outlook.com, Microsoft 365, Google or iCloud accounts in Windows **Settings → Accounts → Email & accounts**), plus classic Outlook's calendar while Outlook is open. `wincal.create` adds events to a calendar called **Jarvis**, which Windows Calendar shows beside the others, and `wincal.delete` removes only events in that calendar. The next 7 days are on the Email & Calendar page.
+
+## VRChat
+
+Sign in on **Email & Calendar → VRChat** with your username or email and password (then the code from your authenticator app, your email or a recovery code), or with **Sign in with QR code**: scan it with your phone while signed in to vrchat.com and approve, as in VRCX. Your password goes only to VRChat and is not stored; the session is kept encrypted in the vault.
+
+- `vrchat.events`: events from groups you follow, featured events, the whole calendar for a month, or a search ("what VRChat events are on tonight?").
+- `vrchat.friends`: friends online now.
+- Jarvis tells you `VRCHAT_EVENT_REMIND_MINUTES` (default 15) before an event of a group you follow starts.
+- VRChat asks every app for contact details: set `VRCHAT_CONTACT` to an email or web address of yours. Requests are paced, and Jarvis pauses when VRChat asks it to slow down.
+
+Built on the `vrchat` npm SDK, as KitsuNexus is.
 
 ## Desktop app (HUD)
 

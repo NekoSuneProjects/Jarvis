@@ -26,6 +26,15 @@ export interface SatelliteStatus {
   log: string[];
   wakeWords: string;
   microphone: string | null;
+  microphoneName: string | null;
+  /** The microphone's loudness over the last 2 seconds (0 to 1), to show whether it hears anything. */
+  level: { rms: number; peak: number; at: string } | null;
+}
+
+export interface Microphone {
+  index: number;
+  name: string;
+  isDefault: boolean;
 }
 
 export interface LocalSatelliteOptions {
@@ -39,6 +48,8 @@ export interface LocalSatelliteOptions {
   modelsDir?: string;
   /** Extra satellite arguments, such as "--device 2 --wake-words 'hey jarvis,jarvis'". */
   extraArgs?: string;
+  /** The chosen microphone: its name (found again by name, as numbers shift when devices change) and index, or null for the Windows default. */
+  device?: () => { index: number; name?: string } | null;
   onEvent?: (type: string, payload: Record<string, unknown>) => void;
 }
 
@@ -80,7 +91,9 @@ export class LocalSatellite {
     python: null,
     log: [],
     wakeWords: "hey jarvis, jarvis",
-    microphone: null
+    microphone: null,
+    microphoneName: null,
+    level: null
   };
 
   constructor(private readonly options: LocalSatelliteOptions) {}
@@ -101,12 +114,24 @@ export class LocalSatellite {
 
   private log(line: string) {
     const clean = line.replace(/\x1b\[[0-9;]*m/g, "").slice(0, 400);
+    // Level readings come every 2 seconds: kept as the latest value, not in the log.
+    if (clean.startsWith('{"type": "level"')) {
+      try {
+        const event = JSON.parse(clean);
+        this.status.level = { rms: Number(event.rms) || 0, peak: Number(event.peak) || 0, at: new Date().toISOString() };
+        this.options.onEvent?.("voice.satellite.level", this.status.level);
+      } catch {
+        // Ignore a broken line.
+      }
+      return;
+    }
     this.status.log = [...this.status.log, clean].slice(-LOG_LINES);
     // The satellite logs one JSON object per event; pick out what the UI shows.
     try {
       const event = JSON.parse(clean);
       if (event.type === "satellite.ready") {
         if (event.device !== undefined && event.device !== null) this.status.microphone = String(event.device);
+        this.status.microphoneName = event.deviceName ? String(event.deviceName) : null;
         if (event.wakeWords) this.status.wakeWords = Array.isArray(event.wakeWords) ? event.wakeWords.join(", ") : String(event.wakeWords);
         this.quickFailures = 0;
         this.set("running", `Listening for "${this.status.wakeWords}"`);
@@ -115,6 +140,22 @@ export class LocalSatellite {
     } catch {
       if (/download/i.test(clean) && this.status.state !== "running") this.set("starting", clean.slice(0, 160));
     }
+  }
+
+  /** The microphones the satellite can use (Windows MME devices, which accept any sample rate). */
+  async microphones(): Promise<Microphone[]> {
+    if (!(await fs.stat(this.venvPython).then(() => true, () => false))) throw new Error("The voice satellite is not installed yet");
+    const script =
+      "import json, sounddevice as sd\n" +
+      "apis = sd.query_hostapis()\n" +
+      "pick = 0 if apis and 'MME' in apis[0]['name'] else (sd.default.hostapi if hasattr(sd.default, 'hostapi') else 0)\n" +
+      "default = sd.default.device[0]\n" +
+      "out = [{'index': i, 'name': d['name'], 'isDefault': i == default} for i, d in enumerate(sd.query_devices()) if d['max_input_channels'] > 0 and d['hostapi'] == pick and 'Sound Mapper' not in d['name']]\n" +
+      "print(json.dumps(out))";
+    let output = "";
+    const code = await run(this.venvPython, ["-c", script], { onLine: (line) => (output += line) });
+    if (code !== 0) throw new Error(`Could not list microphones: ${output.slice(-300)}`);
+    return JSON.parse(output.slice(output.indexOf("[")));
   }
 
   getStatus(): SatelliteStatus {
@@ -191,6 +232,20 @@ export class LocalSatellite {
       "--download-models",
       ...splitArgs(this.options.extraArgs ?? "")
     ];
+    // A microphone chosen in the app wins over the Windows default (and over --device in the extra arguments).
+    const chosen = this.options.device?.();
+    let device: number | undefined = chosen?.index;
+    if (chosen?.name) {
+      const now = await this.microphones().catch(() => [] as Microphone[]);
+      const match = now.find((m) => m.name === chosen.name);
+      if (match) device = match.index;
+      else if (now.length) device = undefined; // Unplugged: the Windows default, rather than whatever took its number.
+    }
+    if (device !== null && device !== undefined) {
+      const at = args.indexOf("--device");
+      if (at >= 0) args.splice(at, 2);
+      args.push("--device", String(device));
+    }
     const child = spawn(this.venvPython, args, {
       cwd: this.options.satelliteDir,
       windowsHide: true,
