@@ -38,8 +38,9 @@ try {
   if (test) {
     await Promise.race([
       delay(5000),
-      closed.then(() => {
-        throw Error("UI exited early");
+      closed.then(([code, signal]) => {
+        const hex = typeof code === "number" ? ` 0x${(code >>> 0).toString(16).toUpperCase()}` : "";
+        throw Error(`UI exited early (exit code ${code}${hex}${signal ? `, signal ${signal}` : ""})`);
       }),
     ]);
     const response = await fetch(`http://127.0.0.1:${config.port}/health`, {

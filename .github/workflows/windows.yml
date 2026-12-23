@@ -114,6 +114,9 @@ jobs:
           $app = Start-Process -FilePath ".\package\NekoSune Jarvis.exe" -ArgumentList '--smoke-test' -WindowStyle Hidden -Wait -PassThru
           if ($app.ExitCode -ne 0) {
             Get-Content package/logs/core.log -ErrorAction SilentlyContinue
+            "UI folder DLLs:"
+            Get-ChildItem package/ui -Filter *.dll | ForEach-Object { "  $($_.Name) $($_.VersionInfo.FileVersionRaw)" }
+            Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1026; StartTime = (Get-Date).AddMinutes(-5) } -MaxEvents 3 -ErrorAction SilentlyContinue | ForEach-Object { $_.Message }
             throw "Packaged startup failed"
           }
 

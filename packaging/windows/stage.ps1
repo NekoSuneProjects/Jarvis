@@ -25,8 +25,11 @@ Copy-Item 'extensions/spicetify-jarvis/dist/jarvis.js' "$extension/dist/" -Force
 Copy-Item 'extensions/spicetify-jarvis/package.json' "$extension/" -Force
 Copy-Item (Get-Command node.exe).Source "$Package/runtime/node.exe" -Force
 $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
-$crt = & $vswhere -products '*' -find 'VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT\msvcp140.dll' | Select-Object -First 1
+# The newest C++ runtime: the UI may be built with the newest Visual Studio, and the runtime works for older builds too.
+$crt = & $vswhere -products '*' -find 'VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT\msvcp140.dll' |
+    Sort-Object { [version](Get-Item $_).VersionInfo.FileVersionRaw } -Descending | Select-Object -First 1
 if (!$crt) { throw 'Visual Studio x64 C++ runtime missing.' }
+Write-Host "C++ runtime: $crt ($((Get-Item $crt).VersionInfo.FileVersionRaw))"
 Copy-Item "$(Split-Path $crt)\*.dll" "$Package/ui/" -Force
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 "/out:$(Resolve-Path $Package)\NekoSune Jarvis.exe" /win32icon:apps\jarvis_ui\windows\runner\resources\app_icon.ico packaging\windows\Launcher.cs
 if ($LASTEXITCODE) { throw 'Launcher compilation failed.' }
