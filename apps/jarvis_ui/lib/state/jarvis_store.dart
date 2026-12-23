@@ -184,6 +184,20 @@ class JarvisStore extends ChangeNotifier {
     _changed();
   }
 
+  /// The AI used when the active one fails or runs out of time (null: none).
+  Future<void> setAiBackup(String? id) async {
+    try {
+      await client.postJson('/api/v1/ai/backup', {'id': id});
+      await refreshAi();
+    } catch (e) {
+      showPopup(HudPopup(
+          title: 'Could not set the backup AI',
+          body: e.toString(),
+          color: Hud.red,
+          icon: Icons.error_outline));
+    }
+  }
+
   Future<void> activateAiProfile(String id) async {
     try {
       await client.activateAiProfile(id);

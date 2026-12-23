@@ -447,8 +447,11 @@ class Speaker:
         sd.stop()
 
 
-def speak(cfg: argparse.Namespace, speaker: Speaker, text: str, chime: bool = False, repeat: int = 1) -> None:
-    """Speak through the Core's text-to-speech. Failures never stop the satellite."""
+def speak(cfg: argparse.Namespace, speaker: Speaker, text: str, chime: bool = False, repeat: int = 1, during: str = "speaking", after: str = "idle") -> None:
+    """
+    Speak through the Core's text-to-speech. Failures never stop the satellite.
+    during/after are the states shown in the app: "Still thinking." keeps showing thinking.
+    """
     if cfg.mute or not text.strip():
         return
 
@@ -458,7 +461,7 @@ def speak(cfg: argparse.Namespace, speaker: Speaker, text: str, chime: bool = Fa
     except Exception as exc:
         log_event("speech.error", error=str(exc))
 
-    post(cfg, "/api/v1/satellite/state", {"state": "speaking"})
+    post(cfg, "/api/v1/satellite/state", {"state": during})
     try:
         for _ in range(max(1, min(repeat, 5))):
             # The chime still sounds when speech is unavailable, so alarms are heard.
@@ -469,7 +472,7 @@ def speak(cfg: argparse.Namespace, speaker: Speaker, text: str, chime: bool = Fa
     except Exception as exc:
         log_event("speaker.error", error=str(exc))
     finally:
-        post(cfg, "/api/v1/satellite/state", {"state": "idle"})
+        post(cfg, "/api/v1/satellite/state", {"state": after})
 
 
 class Ringer:
@@ -715,7 +718,9 @@ class Conversation:
         if not result:
             return "Sorry, I couldn't reach Jarvis.", 0
         reply = str(result.get("reply") or "")
-        log_event("assistant.reply", text=reply)
+        log_event("assistant.reply", text=reply[:500])
+        # The Core sends a version made for listening (no markdown, long lists cut down).
+        spoken = str(result.get("speech") or reply)
 
         approvals = result.get("approvals") or []
         if approvals and self.cfg.voice_approvals:
@@ -725,9 +730,10 @@ class Conversation:
             return prompt, 8
 
         listen = self.cfg.follow_up
-        if not listen and not self.cfg.no_follow_up_questions and reply.rstrip().endswith("?"):
-            listen = 6
-        return reply, listen
+        asked = bool(result.get("question")) if "question" in result else reply.rstrip().endswith("?")
+        if not listen and not self.cfg.no_follow_up_questions and asked:
+            listen = 8
+        return spoken, listen
 
     def decide(self, decision: str) -> str:
         approvals, self.pending = self.pending, []
@@ -823,8 +829,8 @@ def main() -> int:
             vad.reset()
             kws_stream = kws.create_stream()
 
-        def say(text: str, chime: bool = False, repeat: int = 1) -> None:
-            speak(cfg, speaker, text, chime, repeat)
+        def say(text: str, chime: bool = False, repeat: int = 1, during: str = "speaking", after: str = "idle") -> None:
+            speak(cfg, speaker, text, chime, repeat, during, after)
             drain()
 
         def listen(seconds: float, sound: bool) -> None:
@@ -879,7 +885,8 @@ def main() -> int:
                         post(cfg, "/api/v1/satellite/state", {"state": "idle"})
                 elif not busy["nudged"] and time.time() - busy["started"] > 15:
                     busy["nudged"] = True
-                    say("Still thinking.")
+                    # Still working on it: the app keeps showing "thinking", not "speaking".
+                    say("Still thinking.", during="thinking", after="thinking")
                 continue
 
             if state == "wake":

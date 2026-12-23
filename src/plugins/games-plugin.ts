@@ -35,7 +35,9 @@ export function createGamesPlugin(games: GameAssistant): JarvisPlugin {
         async execute({ game }) {
           const state = await games.state(game);
           return {
-            active: state.game ? { id: state.game.id, name: state.game.name, profile: state.profile, profiles: Object.keys(state.game.profiles ?? {}) } : null,
+            active: state.game ? { id: state.game.id, name: state.game.name, running: state.isRunning, profile: state.profile, profiles: Object.keys(state.game.profiles ?? {}), profileLabels: state.game.profileLabels ?? {}, hint: state.game.hint ?? null, features: state.game.features ?? ["voice-commands"] } : null,
+            // Playing something Jarvis has no commands for yet.
+            other: state.other ?? null,
             keymap: state.keymap,
             boundFromKeymap: state.boundFromKeymap,
             games: games.listGames()

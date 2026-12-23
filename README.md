@@ -217,6 +217,8 @@ The **Voice Control** page shows its state, the microphone and its log, with Sta
 **Choosing the microphone:** Voice Control → This computer lists your microphones; pick the one you talk into. A level bar shows whether it hears you: a red, empty bar means that microphone hears nothing (muted, or the wrong one). Jarvis remembers the microphone by name, so plugging devices in or out does not move it to another one.
 
 **Speaking back:** Jarvis uses Piper with the voice the satellite downloaded, and Edge TTS from the satellite's own Python environment, so both work without extra setup.
+
+**Talking back and forth:** spoken requests get short spoken answers. Long replies, such as a list of 60 VRChat friends, are read as "the first few, and 54 more. The full answer is on screen"; markdown and links are never read out. When Jarvis asks you something ("which topic?"), the microphone stays open for 8 seconds, so just answer without "Hey Jarvis". Jarvis remembers the last two hours of talk and your last web search, so "search for Bon Jovi" then "is he still alive?" searches for whether Bon Jovi is still alive. While it works, "Hey Jarvis" still wakes it (and drops the slow answer); after 15 seconds it says "Still thinking" and the app keeps showing thinking.
 ## Listening Modes
 
 ```text
@@ -1654,6 +1656,9 @@ The provider in `.env` is the built-in profile. Save more in the desktop app (**
 | `DELETE /api/v1/ai/profiles/:id` | remove (admin) |
 | `POST /api/v1/ai/profiles/test` | try `{id}` or unsaved settings |
 | `POST /api/v1/ai/profiles/models` | the models a server offers |
+| `POST /api/v1/ai/backup` | `{id}` sets the backup AI, `{id: null}` clears it (admin) |
+
+**Slow providers:** each profile has a **time limit** (Advanced > Time limit, 5-600 seconds; 60 by default), and one profile can be the **backup** ("Use as backup" on the AI Providers page). When the active AI fails or runs out of time, the backup answers instead, so voice is never left silent. For example: OmniRoute active with a 30 second limit, and local Ollama as the backup. Some OmniRoute routes are slow or do not answer at all (`auto/coding:free` gave nothing in 150 seconds when tested; `ps4llm/Qwen3.5-9B` and `auto/best-chat` took 17-19 seconds for a short reply): use **Test** on the profile to check one before choosing it.
 
 ## LAN security
 
@@ -1679,6 +1684,16 @@ flutter run \
   --dart-define=JARVIS_BASE_URL=http://192.168.1.10:3000 \
   --dart-define=JARVIS_API_TOKEN=replace-with-a-long-random-token
 ```
+
+## Spotify requests (Spicetify)
+
+"Hey Jarvis, play Livin' on a Prayer by Bon Jovi", "queue some Daft Punk", "play my workout playlist", "skip", "like this song". These work through **Jarvis for Spotify**, an extension for the Spotify app that runs with [Spicetify](https://spicetify.app). It uses Spotify's own sign-in in the app, so no Spotify developer app or OAuth is needed.
+
+1. Install Spicetify (PowerShell: `iwr -useb https://raw.githubusercontent.com/spicetify/cli/main/install.ps1 | iex`).
+2. In Jarvis, **Media Centre > Spotify > Install extension**. Jarvis builds the extension, copies it to Spicetify's `Extensions` folder with its pairing code filled in, turns it on and runs `spicetify apply` (Spotify restarts).
+3. Spotify connects to Jarvis by itself whenever both are running.
+
+The extension only does what Jarvis asks (search, play, queue, controls) and only accepts Jarvis on this PC (`ws://127.0.0.1:3000/api/v1/spicetify/ws`, checked with a pairing code from the vault). Tools: `spotify.request`, `spotify.find`, `spotify.app.control`, `spotify.app.now`; they are offered to the AI only while Spotify is connected. Source: `extensions/spicetify-jarvis`; `npm run build:spicetify` builds `dist/jarvis.js`. The **Spotify extension** GitHub workflow builds and checks it on every change, and a `spicetify-v*` tag publishes `jarvis.js` as a release. A copy installed by hand from a release asks once for the pairing code shown on the Media Centre page.
 
 ## Connecting Google and Spotify
 
@@ -2128,7 +2143,8 @@ While a supported game is running and has the focus, say its commands and Jarvis
 - **Safety:** keys only go to the game while it is the active window, with a 1.5 second cooldown. "Self destruct" asks you to read back a code first.
 - **Your own commands:** "when I say open the doors press K" saves a command (`game.command.save`) to `data/games/<game>/commands/custom.json`.
 - **Run as administrator:** Star Citizen ignores keys sent by programs that are not running as administrator, so start the Core from an administrator terminal to play.
-- **Other games:** add a folder under `data/games` (or `GAMES_DIR`) with a `game.json` (`id`, `name`, `processes`, optional `profiles`) and `commands/*.json` in the same format as `games/star-citizen`.
+- **Other games:** add a folder under `data/games` (or `GAMES_DIR`) with a `game.json` (`id`, `name`, `processes`, optional `profiles`, `profileLabels`, `hint` and `features`: `voice-commands`, `profiles`, `keymap`, `atc`) and `commands/*.json` in the same format as `games/star-citizen`.
+- **Auto-detect:** the **Games** page follows the game that is running (checked every 10 seconds) and shows only what that game supports. Playing a game Jarvis has no commands for yet (anything run from a Steam, Epic, GOG, Riot, Ubisoft, EA, Xbox or Games folder) shows its name and hides all options. Pick a game at the top to look through its commands while it is not running; they work once it is.
 
 ## PC care: storage, cleanup and hardware
 
@@ -2151,7 +2167,7 @@ What is never removed, wherever it is:
 
 Each file is checked again just before it goes. Caches are deleted; your own files (old installers) go to the Recycle Bin. `storage.recycle_bin.empty` empties it, only when asked.
 
-**Hardware** (from KitsuMonitor): `hardware.sensors` reads every temperature, fan, clock, load, voltage and power sensor from LibreHardwareMonitor's web server or KitsuMonitor's sensor bridge (`HARDWARE_SENSORS_URL`, default `http://127.0.0.1:8085/data.json`). `hardware.gpu` reads NVIDIA cards through nvidia-smi. `hardware.crashes` lists blue screens, unexpected restarts, app crashes, graphics driver resets, disk and WHEA hardware errors from the event logs, with crash dump files. All of it is on the **PC Care** page.
+**Hardware** (from KitsuMonitor): `hardware.sensors` reads every temperature, fan, clock, load, voltage and power sensor from LibreHardwareMonitor's web server or KitsuMonitor's sensor bridge (`HARDWARE_SENSORS_URL`, default `http://127.0.0.1:8085/data.json`). `hardware.gpu` reads NVIDIA cards through nvidia-smi. `hardware.crashes` lists blue screens, unexpected restarts, app crashes, graphics driver resets, disk and WHEA hardware errors from the event logs, with crash dump files. All of it is on the **PC Care** page. Without either running, Jarvis reads the sensors itself through LibreHardwareMonitor's library: it uses KitsuMonitor's verified copy if there is one, or **Install sensor library** on the PC Care page downloads the official release, checked against GitHub's SHA-256 digest. CPU temperatures also need LibreHardwareMonitor's PawnIO driver (run LibreHardwareMonitor once as administrator).
 
 ## Email over IMAP and SMTP
 

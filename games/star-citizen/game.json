@@ -1,12 +1,48 @@
 {
   "id": "star-citizen",
   "name": "Star Citizen",
-  "processes": ["StarCitizen"],
+  "hint": "Say a command while the game has the focus, such as \"request landing\", \"landing gear\", \"quantum drive\", \"flight ready\", or \"fps mode\" when on foot. Keys come from your own Star Citizen keybinds when found. A button here waits 5 seconds for you to switch to the game. Star Citizen only accepts keys from apps running as administrator, so run the Jarvis Core as administrator.",
+  "features": [
+    "voice-commands",
+    "profiles",
+    "keymap",
+    "atc"
+  ],
+  "processes": [
+    "StarCitizen"
+  ],
   "keymap": "star-citizen",
   "source": "Command packs from CachePilot (https://github.com/cachenetworks/CachePilot), MIT licence: see LICENSE-CachePilot.txt",
   "defaultProfile": "ship",
   "profiles": {
-    "ship": ["atc", "ship_flight", "power", "targeting", "shields_countermeasures", "ship_weapons", "mining", "salvage", "scanning", "mobiglas", "camera", "ui", "checklists", "chitchat", "ground_vehicle"],
-    "fps": ["on_foot", "eva", "mobiglas", "ui", "chitchat", "camera"]
+    "ship": [
+      "atc",
+      "ship_flight",
+      "power",
+      "targeting",
+      "shields_countermeasures",
+      "ship_weapons",
+      "mining",
+      "salvage",
+      "scanning",
+      "mobiglas",
+      "camera",
+      "ui",
+      "checklists",
+      "chitchat",
+      "ground_vehicle"
+    ],
+    "fps": [
+      "on_foot",
+      "eva",
+      "mobiglas",
+      "ui",
+      "chitchat",
+      "camera"
+    ]
+  },
+  "profileLabels": {
+    "ship": "In a ship",
+    "fps": "On foot"
   }
 }

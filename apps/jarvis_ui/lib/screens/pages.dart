@@ -6,6 +6,7 @@ import '../state/jarvis_store.dart';
 import '../widgets/app_browser_view.dart';
 import '../theme/hud.dart';
 import 'accounts.dart';
+import 'spotify.dart';
 import '../widgets/arc_reactor.dart';
 import '../widgets/gauges.dart';
 import 'home.dart';
@@ -837,6 +838,8 @@ class MediaPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(children: [
       SizedBox(height: 280, child: MediaPanel(store: store)),
+      const SizedBox(height: 12),
+      SpotifyPanel(store: store),
       const SizedBox(height: 12),
       Expanded(
         child: AsyncPanel(

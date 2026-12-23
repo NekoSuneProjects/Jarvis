@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../state/jarvis_store.dart';
@@ -67,8 +68,8 @@ class _PcCarePageState extends State<PcCarePage> {
       });
 
   Future<void> _scan() => _run('scan', () async {
-        final result = await store.runTool(
-            'storage.scan', {'path': scanPath, 'seconds': 60}, 'Scanned $scanPath');
+        final result = await store.runTool('storage.scan',
+            {'path': scanPath, 'seconds': 60}, 'Scanned $scanPath');
         if (result is Map) scan = result.cast<String, dynamic>();
       });
 
@@ -78,9 +79,12 @@ class _PcCarePageState extends State<PcCarePage> {
         final result = await store.runTool(
             'storage.cleanup.plan',
             root != null
-                ? {'roots': [root]}
+                ? {
+                    'roots': [root]
+                  }
                 : {
-                    if (extras.isNotEmpty) 'categories': ['general', 'programs', ...extras],
+                    if (extras.isNotEmpty)
+                      'categories': ['general', 'programs', ...extras],
                   },
             root != null ? 'Looked for leftovers on $root' : 'Looked for junk');
         if (result is Map) {
@@ -108,12 +112,31 @@ class _PcCarePageState extends State<PcCarePage> {
 
   Future<void> _sensors() => _run('sensors', () async {
         try {
-          final result = await store.client
-              .runTool('hardware.sensors', {'limit': 200});
+          final result =
+              await store.client.runTool('hardware.sensors', {'limit': 200});
           if (result is Map) sensors = result.cast<String, dynamic>();
         } catch (e) {
           sensors = {'error': e.toString()};
         }
+      });
+
+  Future<void> _installSensors() => _run('lhm', () async {
+        try {
+          final r =
+              await store.client.postJson('/api/v1/hardware/sensors/install');
+          store.showPopup(HudPopup(
+              title: 'Sensor library installed',
+              body: 'LibreHardwareMonitor ${r['version']} (SHA-256 checked).',
+              icon: Icons.check_circle_outline,
+              color: Hud.green));
+        } catch (e) {
+          store.showPopup(HudPopup(
+              title: 'Sensor library',
+              body: e.toString(),
+              icon: Icons.error_outline,
+              color: Hud.red));
+        }
+        await _sensors();
       });
 
   Future<void> _crashes() => _run('crashes', () async {
@@ -223,7 +246,8 @@ class _PcCarePageState extends State<PcCarePage> {
                   Text('Leftovers seen on the way: ${scan!['junk']['size']}',
                       style: const TextStyle(color: Hud.amber, fontSize: 13)),
                   for (final k in (scan!['junk']['kinds'] as List? ?? []))
-                    _row(Icons.auto_delete_outlined,
+                    _row(
+                        Icons.auto_delete_outlined,
                         '${k['kind']}: ${k['files']} files, e.g. ${(k['examples'] as List?)?.first ?? ''}',
                         k['size'].toString()),
                   Padding(
@@ -262,27 +286,39 @@ class _PcCarePageState extends State<PcCarePage> {
                 FilterChip(
                   label: Text(e.value, style: const TextStyle(fontSize: 11)),
                   selected: extras.contains(e.key),
-                  onSelected: (on) => setState(() => on ? extras.add(e.key) : extras.remove(e.key)),
+                  onSelected: (on) => setState(
+                      () => on ? extras.add(e.key) : extras.remove(e.key)),
                 ),
             ]),
             const SizedBox(height: 8),
             Row(children: [
               HudButton(
-                  label: busy.contains('plan') ? 'Looking (up to 2 minutes)...' : 'Find junk on this PC',
+                  label: busy.contains('plan')
+                      ? 'Looking (up to 2 minutes)...'
+                      : 'Find junk on this PC',
                   icon: Icons.search,
                   onPressed: busy.contains('plan') ? null : () => _plan()),
             ]),
           ] else ...[
             if (planRoot != null)
-              Text('Leftovers on $planRoot', style: Hud.title.copyWith(fontSize: 13)),
+              Text('Leftovers on $planRoot',
+                  style: Hud.title.copyWith(fontSize: 13)),
             for (final c in (plan!['categories'] as List? ?? [])) ...[
               if (planRoot == null &&
                   (c == (plan!['categories'] as List).first ||
-                      (plan!['categories'] as List)[(plan!['categories'] as List).indexOf(c) - 1]['group'] != c['group']))
+                      (plan!['categories'] as List)[
+                                  (plan!['categories'] as List).indexOf(c) - 1]
+                              ['group'] !=
+                          c['group']))
                 Padding(
                   padding: const EdgeInsets.only(top: 8, bottom: 2),
                   child: Text(
-                      {'general': 'Windows-wide places', 'programs': 'Programs', 'found': 'Found on drives'}[c['group']] ?? '${c['group']}',
+                      {
+                            'general': 'Windows-wide places',
+                            'programs': 'Programs',
+                            'found': 'Found on drives'
+                          }[c['group']] ??
+                          '${c['group']}',
                       style: Hud.title.copyWith(fontSize: 12, color: Hud.cyan)),
                 ),
               CheckboxListTile(
@@ -303,7 +339,9 @@ class _PcCarePageState extends State<PcCarePage> {
             ],
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Text('Total: ${plan!['total']}. Nothing has been removed yet.', style: Hud.label),
+              child: Text(
+                  'Total: ${plan!['total']}. Nothing has been removed yet.',
+                  style: Hud.label),
             ),
             Row(children: [
               HudButton(
@@ -340,35 +378,70 @@ class _PcCarePageState extends State<PcCarePage> {
             ? const SizedBox.shrink()
             : sensors!['error'] != null
                 ? Text(sensors!['error'].toString(), style: Hud.label)
-                : Wrap(spacing: 10, runSpacing: 8, children: [
-                    for (final s in (sensors!['sensors'] as List? ?? [])
-                        .where((s) => ['temperature', 'fan', 'load', 'power']
-                            .contains(s['type'].toString().toLowerCase()))
-                        .take(48))
-                      Container(
-                        width: 210,
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                            color: Hud.panelHi.withValues(alpha: .5),
-                            border: Border.all(color: Hud.faint)),
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('${s['device']}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                      color: Hud.dim, fontSize: 10)),
-                              Text('${s['name']}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                      color: Hud.text, fontSize: 12)),
-                              Text('${s['value']} ${s['unit']}',
-                                  style: Hud.title.copyWith(fontSize: 16)),
+                : sensors!['available'] == false
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                            Text('${sensors!['message']}', style: Hud.label),
+                            if (sensors!['canInstall'] == true)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 8),
+                                child: HudButton(
+                                    label: busy.contains('lhm')
+                                        ? 'Installing...'
+                                        : 'Install sensor library',
+                                    icon: Icons.download_outlined,
+                                    onPressed: busy.contains('lhm')
+                                        ? null
+                                        : _installSensors),
+                              ),
+                          ])
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                            Text(
+                                'From ${sensors!['source'] ?? 'sensors'}${sensors!['note'] != null ? '. ${sensors!['note']}' : ''}',
+                                style: const TextStyle(
+                                    color: Hud.dim, fontSize: 11)),
+                            const SizedBox(height: 6),
+                            Wrap(spacing: 10, runSpacing: 8, children: [
+                              for (final s in (sensors!['sensors'] as List? ??
+                                      [])
+                                  .where((s) => [
+                                        'temperature',
+                                        'fan',
+                                        'load',
+                                        'power'
+                                      ].contains(
+                                          s['type'].toString().toLowerCase()))
+                                  .take(48))
+                                Container(
+                                  width: 210,
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: BoxDecoration(
+                                      color: Hud.panelHi.withValues(alpha: .5),
+                                      border: Border.all(color: Hud.faint)),
+                                  child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text('${s['device']}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                                color: Hud.dim, fontSize: 10)),
+                                        Text('${s['name']}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                                color: Hud.text, fontSize: 12)),
+                                        Text('${s['value']} ${s['unit']}',
+                                            style: Hud.title
+                                                .copyWith(fontSize: 16)),
+                                      ]),
+                                ),
                             ]),
-                      ),
-                  ]),
+                          ]),
       ),
       const SizedBox(height: 12),
       HudPanel(
@@ -379,7 +452,8 @@ class _PcCarePageState extends State<PcCarePage> {
           HudButton(label: 'Check', dense: true, onPressed: _crashes),
         ]),
         child: crashes == null
-            ? Text('Blue screens, unexpected restarts, app crashes, driver resets and disk errors.',
+            ? Text(
+                'Blue screens, unexpected restarts, app crashes, driver resets and disk errors.',
                 style: Hud.label)
             : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 for (final e in ((crashes!['summary'] as Map?) ?? {}).entries)
@@ -390,7 +464,10 @@ class _PcCarePageState extends State<PcCarePage> {
                       style: TextStyle(color: Hud.green)),
                 const SizedBox(height: 6),
                 for (final e in ((crashes!['events'] as List?) ?? []).take(15))
-                  _row(Icons.circle, '${e['time'].toString().split('.').first.replaceAll('T', ' ')}  ${e['meaning']}: ${e['message']}', e['source'].toString()),
+                  _row(
+                      Icons.circle,
+                      '${e['time'].toString().split('.').first.replaceAll('T', ' ')}  ${e['meaning']}: ${e['message']}',
+                      e['source'].toString()),
                 if (((crashes!['dumps'] as List?) ?? []).isNotEmpty)
                   Text('${(crashes!['dumps'] as List).length} crash dump files',
                       style: Hud.label),
@@ -429,117 +506,219 @@ class _GamesPageState extends State<GamesPage> {
   JarvisStore get store => widget.store;
   Map<String, dynamic>? status;
   Map<String, dynamic>? commands;
-  String gameId = 'star-citizen';
+
+  /// null: follow whichever supported game is running. Otherwise a game picked to look at.
+  String? picked;
   String filter = '';
   String? category;
+  Timer? poll;
+  String? shownGame;
 
   @override
   void initState() {
     super.initState();
     _load();
+    // New games turn on by themselves: check what is running every 10 seconds.
+    poll =
+        Timer.periodic(const Duration(seconds: 10), (_) => _load(quiet: true));
   }
 
-  Future<void> _load() async {
-    final s = await store.runTool('game.status', {});
-    if (s is Map) {
-      status = s.cast<String, dynamic>();
-      final active = status!['active'];
-      if (active is Map) gameId = active['id'].toString();
+  @override
+  void dispose() {
+    poll?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load({bool quiet = false}) async {
+    dynamic s;
+    try {
+      s = quiet
+          ? await store.client
+              .runTool('game.status', {if (picked != null) 'game': picked})
+          : await store
+              .runTool('game.status', {if (picked != null) 'game': picked});
+    } catch (_) {
+      return;
     }
-    final c = await store.runTool('game.commands', {'game': gameId, 'limit': 300});
-    if (c is Map) commands = c.cast<String, dynamic>();
+    if (s is! Map) return;
+    status = s.cast<String, dynamic>();
+    final active = status!['active'];
+    final id = active is Map ? active['id'].toString() : null;
+    if (id == null) {
+      commands = null;
+      shownGame = null;
+    } else if (id != shownGame || !quiet) {
+      // Commands load only for the game shown, and again only when it changes.
+      try {
+        final c = await store.client
+            .runTool('game.commands', {'game': id, 'limit': 300});
+        if (c is Map) commands = c.cast<String, dynamic>();
+        shownGame = id;
+        category = null;
+      } catch (_) {}
+    }
     if (mounted) setState(() {});
+  }
+
+  void _pick(String? id) {
+    picked = id;
+    shownGame = null;
+    _load();
   }
 
   @override
   Widget build(BuildContext context) {
     final active = status?['active'] as Map?;
+    final other = status?['other'] as Map?;
+    final games = (status?['games'] as List?) ?? [];
+    final features =
+        ((active?['features'] as List?) ?? []).map((f) => '$f').toSet();
+    final running = active?['running'] == true;
     final list = ((commands?['commands'] as List?) ?? [])
         .where((c) =>
             (category == null || c['category'] == category) &&
             (filter.isEmpty || c['phrase'].toString().contains(filter)))
         .toList();
     final categories = {
-      for (final c in (commands?['commands'] as List?) ?? []) c['category'].toString()
+      for (final c in (commands?['commands'] as List?) ?? [])
+        c['category'].toString()
     }.toList()
       ..sort();
+    final labels =
+        ((active?['profileLabels'] as Map?) ?? {}).cast<String, dynamic>();
+
     return ListView(children: [
       HudPanel(
-        title: active == null ? 'No game running' : '${active['name']} · running',
+        title: 'Game',
         icon: Icons.sports_esports,
-        highlight: active != null,
         trailing: IconButton(
             onPressed: _load,
             icon: const Icon(Icons.refresh, color: Hud.cyan, size: 18)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(
-              'Say a command while the game has the focus, such as "request landing", '
-              '"landing gear", "quantum drive", "flight ready", or "fps mode" when on foot. '
-              'Keys come from your own Star Citizen keybinds when found. '
-              'A button here waits 5 seconds for you to switch to the game. '
-              'Star Citizen only accepts keys from apps running as administrator, so run the Jarvis Core as administrator.',
-              style: Hud.label),
-          const SizedBox(height: 8),
-          Wrap(spacing: 8, children: [
-            for (final p in ((active?['profiles'] as List?) ?? ['ship', 'fps']))
-              ChoiceChip(
-                label: Text(p.toString()),
-                selected: (active?['profile'] ?? commands?['profile']) == p,
-                onSelected: (_) async {
-                  await store.runTool('game.profile', {'profile': p, 'game': gameId});
-                  _load();
-                },
-              ),
-          ]),
-          const SizedBox(height: 6),
-          Text(
-              status?['keymap'] == null
-                  ? 'Keybinds: CachePilot defaults (no Star Citizen keybind file found)'
-                  : 'Keybinds: ${status!['keymap']} (${status!['boundFromKeymap']} actions bound)',
-              style: const TextStyle(color: Hud.dim, fontSize: 11)),
-        ]),
-      ),
-      const SizedBox(height: 12),
-      HudPanel(
-        title: 'Commands (${list.length})',
-        icon: Icons.record_voice_over_outlined,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          TextField(
-            style: const TextStyle(color: Hud.text),
-            decoration: const InputDecoration(
-                hintText: 'Filter', isDense: true, prefixIcon: Icon(Icons.search, size: 16)),
-            onChanged: (v) => setState(() => filter = v.toLowerCase()),
-          ),
-          const SizedBox(height: 8),
-          Wrap(spacing: 6, runSpacing: 6, children: [
+          Wrap(spacing: 8, runSpacing: 6, children: [
             ChoiceChip(
-                label: const Text('all'),
-                selected: category == null,
-                onSelected: (_) => setState(() => category = null)),
-            for (final c in categories)
+              label: const Text('Auto-detect'),
+              selected: picked == null,
+              onSelected: (_) => _pick(null),
+            ),
+            for (final g in games)
               ChoiceChip(
-                  label: Text(c),
-                  selected: category == c,
-                  onSelected: (_) => setState(() => category = c)),
+                label: Text('${g['name']}'),
+                selected: picked == g['id'],
+                onSelected: (_) => _pick('${g['id']}'),
+              ),
           ]),
           const SizedBox(height: 10),
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            for (final c in list.take(200))
-              Tooltip(
-                message: 'Keys: ${c['keys']}${c['fromKeymap'] == true ? ' (your keybinds)' : ''}',
-                child: HudButton(
-                  label: c['phrase'].toString(),
-                  dense: true,
-                  color: c['custom'] == true ? Hud.purple : Hud.cyan,
-                  onPressed: () => store.runTool(
-                      'game.run',
-                      {'command': c['phrase'], 'game': gameId, 'waitForFocusSeconds': 5},
-                      'Game: ${c['phrase']}'),
-                ),
-              ),
-          ]),
+          if (active != null)
+            Text(
+                running
+                    ? '${active['name']} is running: its features are on.'
+                    : '${active['name']} is not running. You can look through its commands; they work once the game is running.',
+                style: TextStyle(
+                    color: running ? Hud.green : Hud.amber, fontSize: 13))
+          else if (other != null)
+            Text(
+                'Playing ${other['name']}. Jarvis has no commands for this game yet, so its options are hidden. '
+                'Supported games: ${games.map((g) => g['name']).join(', ')}.',
+                style: const TextStyle(color: Hud.amber, fontSize: 13))
+          else
+            Text(
+                'No supported game is running. Start one and its features turn on here by themselves. '
+                'Supported: ${games.isEmpty ? 'none yet' : games.map((g) => g['name']).join(', ')}.',
+                style: Hud.label),
         ]),
       ),
+      if (active != null) ...[
+        const SizedBox(height: 12),
+        HudPanel(
+          title: '${active['name']}${running ? ' · running' : ''}',
+          icon: Icons.videogame_asset_outlined,
+          highlight: running,
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (active['hint'] != null)
+              Text('${active['hint']}', style: Hud.label),
+            if (features.contains('profiles') &&
+                ((active['profiles'] as List?) ?? []).isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Wrap(spacing: 8, children: [
+                for (final p in (active['profiles'] as List))
+                  ChoiceChip(
+                    label: Text('${labels[p] ?? p}'),
+                    selected: active['profile'] == p,
+                    onSelected: (_) async {
+                      await store.runTool(
+                          'game.profile', {'profile': p, 'game': active['id']});
+                      shownGame = null;
+                      _load();
+                    },
+                  ),
+              ]),
+            ],
+            if (features.contains('keymap')) ...[
+              const SizedBox(height: 6),
+              Text(
+                  status?['keymap'] == null
+                      ? 'Keybinds: built-in defaults (no keybind file of yours found)'
+                      : 'Keybinds: ${status!['keymap']} (${status!['boundFromKeymap']} actions bound)',
+                  style: const TextStyle(color: Hud.dim, fontSize: 11)),
+            ],
+          ]),
+        ),
+        if (features.contains('voice-commands')) ...[
+          const SizedBox(height: 12),
+          HudPanel(
+            title: 'Commands (${list.length})',
+            icon: Icons.record_voice_over_outlined,
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              TextField(
+                style: const TextStyle(color: Hud.text),
+                decoration: const InputDecoration(
+                    hintText: 'Filter',
+                    isDense: true,
+                    prefixIcon: Icon(Icons.search, size: 16)),
+                onChanged: (v) => setState(() => filter = v.toLowerCase()),
+              ),
+              const SizedBox(height: 8),
+              Wrap(spacing: 6, runSpacing: 6, children: [
+                ChoiceChip(
+                    label: const Text('all'),
+                    selected: category == null,
+                    onSelected: (_) => setState(() => category = null)),
+                for (final c in categories)
+                  ChoiceChip(
+                      label: Text(c),
+                      selected: category == c,
+                      onSelected: (_) => setState(() => category = c)),
+              ]),
+              const SizedBox(height: 10),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final c in list.take(200))
+                  Tooltip(
+                    message:
+                        'Keys: ${c['keys']}${c['fromKeymap'] == true ? ' (your keybinds)' : ''}',
+                    child: HudButton(
+                      label: c['phrase'].toString(),
+                      dense: true,
+                      color: c['custom'] == true ? Hud.purple : Hud.cyan,
+                      onPressed: running
+                          ? () => store.runTool(
+                              'game.run',
+                              {
+                                'command': c['phrase'],
+                                'game': active['id'],
+                                'waitForFocusSeconds': 5
+                              },
+                              'Game: ${c['phrase']}')
+                          : null,
+                    ),
+                  ),
+              ]),
+            ]),
+          ),
+        ],
+      ],
     ]);
   }
 }

@@ -48,7 +48,9 @@ export const profileInputSchema = z.object({
   temperature: z.number().min(0).max(2).optional(),
   headers: z.record(z.string()).optional(),
   requestTemplate: z.string().optional(),
-  responsePath: z.string().optional()
+  responsePath: z.string().optional(),
+  /** How long to wait for an answer; slow servers need longer, and a short limit lets the backup take over sooner. */
+  timeoutSeconds: z.number().int().min(5).max(600).optional()
 });
 export type ProfileInput = z.input<typeof profileInputSchema>;
 
@@ -62,12 +64,15 @@ interface StoredProfile {
   headers?: Record<string, string>;
   requestTemplate?: string;
   responsePath?: string;
+  timeoutSeconds?: number;
 }
 
 export interface ProfileView extends StoredProfile {
   builtIn: boolean;
   hasKey: boolean;
   active: boolean;
+  /** Used when the active profile fails or runs out of time. */
+  backup: boolean;
 }
 
 interface SettingsStore {
@@ -116,9 +121,10 @@ export class AiProfiles {
         model: env.model,
         builtIn: true,
         hasKey: Boolean(env.apiKey),
-        active: active === ENV_PROFILE
+        active: active === ENV_PROFILE,
+        backup: this.backupId() === ENV_PROFILE
       },
-      ...this.stored().map((p) => ({ ...p, builtIn: false, hasKey: Boolean(this.keys.get(keyName(p.id))), active: active === p.id }))
+      ...this.stored().map((p) => ({ ...p, builtIn: false, hasKey: Boolean(this.keys.get(keyName(p.id))), active: active === p.id, backup: this.backupId() === p.id }))
     ];
   }
 
@@ -133,7 +139,8 @@ export class AiProfiles {
         temperature: profile.temperature,
         headers: profile.headers,
         requestTemplate: profile.requestTemplate,
-        responsePath: profile.responsePath
+        responsePath: profile.responsePath,
+        timeoutMs: profile.timeoutSeconds ? profile.timeoutSeconds * 1000 : undefined
       },
       process.env
     );
@@ -152,7 +159,8 @@ export class AiProfiles {
       temperature: value.temperature,
       headers: value.headers,
       requestTemplate: value.requestTemplate,
-      responsePath: value.responsePath
+      responsePath: value.responsePath,
+      timeoutSeconds: value.timeoutSeconds
     };
     const key = value.apiKey === undefined ? this.keys.get(keyName(id)) : value.apiKey;
     // Throws with a clear message when the provider needs a key, model or URL.
@@ -178,16 +186,38 @@ export class AiProfiles {
     return true;
   }
 
-  /** The provider for a profile, with the .env fallbacks behind it. */
-  build(id: string): AiProvider {
-    const primary = id === ENV_PROFILE ? this.envSettings : (() => {
-      const profile = this.stored().find((p) => p.id === id);
-      if (!profile) throw new Error(`No AI profile called "${id}"`);
-      return this.settingsFor(profile);
-    })();
-    const chain = [primary, ...this.envSettings.fallbacks.filter((f) => !(f.baseUrl === primary.baseUrl && f.model === primary.model))].map(createProvider);
-    return chain.length === 1 ? chain[0] : new FallbackProvider(chain);
+  /** The profile used when the active one fails or is too slow, if one is chosen. */
+  backupId(): string | null {
+    const id = this.settings.get<string | null>("ai.backup", null);
+    return id && (id === ENV_PROFILE || this.stored().some((p) => p.id === id)) ? id : null;
   }
+
+  setBackup(id: string | null) {
+    if (id && id !== ENV_PROFILE && !this.stored().some((p) => p.id === id)) throw new Error(`No AI profile called "${id}"`);
+    this.settings.set("ai.backup", id || null);
+    // Rebuild the live chain so the backup applies straight away.
+    this.activate(this.activeId());
+  }
+
+  private settingsOf(id: string): AiSettings {
+    if (id === ENV_PROFILE) return this.envSettings;
+    const profile = this.stored().find((p) => p.id === id);
+    if (!profile) throw new Error(`No AI profile called "${id}"`);
+    return this.settingsFor(profile);
+  }
+
+  /** The provider for a profile, with the chosen backup and the .env fallbacks behind it. */
+  build(id: string): AiProvider {
+    const primary = this.settingsOf(id);
+    const backup = this.backupId();
+    const extra = backup && backup !== id ? [this.settingsOf(backup)] : [];
+    const same = (a: AiSettings, b: AiSettings) => a.baseUrl === b.baseUrl && a.model === b.model && a.provider === b.provider;
+    const chain: AiSettings[] = [];
+    for (const settings of [primary, ...extra, ...this.envSettings.fallbacks]) if (!chain.some((c) => same(c, settings))) chain.push(settings);
+    const built = chain.map(createProvider);
+    return built.length === 1 ? built[0] : new FallbackProvider(built);
+  }
+
 
   activate(id: string): ProfileView {
     this.aiSwitch.set(this.build(id));

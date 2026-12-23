@@ -45,6 +45,33 @@ export interface GameDefinition {
   defaultProfile?: string;
   profiles?: Record<string, string[]>;
   folder: string;
+  /** What the game page says about it (how to use it, what it needs). */
+  hint?: string;
+  /** What Jarvis can do in it: voice-commands, profiles, keymap, atc... The page shows only these. */
+  features?: string[];
+  /** Names for the profiles, such as {"ship": "In a ship", "fps": "On foot"}. */
+  profileLabels?: Record<string, string>;
+}
+
+/** A game being played that Jarvis has no commands for yet. */
+export interface OtherGame {
+  name: string;
+  process: string;
+  path: string;
+}
+
+/** Folders games install to, so a game Jarvis does not support yet is still recognised. */
+const GAME_FOLDERS = /\\(steamapps\\common|epic games|gog galaxy\\games|gog games|riot games|ubisoft game launcher\\games|ea games|origin games|xboxgames|windowsapps\\[^\\]*(game|xbox)[^\\]*|roberts space industries|games)\\/i;
+const LAUNCHERS = /^(steam|steamwebhelper|epicgameslauncher|galaxyclient|riotclientservices|upc|ubisoftconnect|eadesktop|origin|battle\.net|xboxapp|gamebar|explorer)$/i;
+
+/** The game a foreground program belongs to, if it looks like one. */
+export function otherGameFrom(fg: { process?: string; title?: string; path?: string }): OtherGame | null {
+  const file = String(fg.path ?? "");
+  const process = String(fg.process ?? "");
+  if (!file || !GAME_FOLDERS.test(file) || LAUNCHERS.test(process)) return null;
+  const steam = /\\steamapps\\common\\([^\\]+)/i.exec(file)?.[1];
+  const title = String(fg.title ?? "").trim();
+  return { name: steam ?? (title && title.length < 60 ? title : process), process, path: file };
 }
 
 // ------------------------------------------------------------ key names
@@ -244,6 +271,10 @@ export function loadGames(folders: string[]): Map<string, GameDefinition> {
 
 export interface GameState {
   game: GameDefinition | null;
+  /** True when that game is running now (not just picked). */
+  isRunning?: boolean;
+  /** A game being played that has no commands in Jarvis yet. */
+  other?: OtherGame | null;
   profile: string;
   running: string[];
   keymap: string | null;
@@ -315,7 +346,7 @@ export class GameAssistant {
   }
 
   listGames() {
-    return [...this.games.values()].map((g) => ({ id: g.id, name: g.name, processes: g.processes, commands: this.commands.get(g.id)?.length ?? 0, profiles: Object.keys(g.profiles ?? {}) }));
+    return [...this.games.values()].map((g) => ({ id: g.id, name: g.name, processes: g.processes, commands: this.commands.get(g.id)?.length ?? 0, profiles: Object.keys(g.profiles ?? {}), profileLabels: g.profileLabels ?? {}, hint: g.hint ?? null, features: g.features ?? ["voice-commands"] }));
   }
 
   /** Running process names, refreshed at most every 10 seconds. */
@@ -379,10 +410,33 @@ export class GameAssistant {
     this.keymaps.delete(game.id);
   }
 
+  private lastOther: { game: OtherGame; at: number } | null = null;
+
+  /**
+   * A game being played that Jarvis does not support: the program in front, if it
+   * lives in a games folder. Remembered for two minutes, so switching to Jarvis to
+   * look does not lose it.
+   */
+  async otherGame(): Promise<OtherGame | null> {
+    try {
+      const fg = await this.options.desk.call<{ process: string; title: string; path: string }>("foreground");
+      const supported = [...this.games.values()].some((g) => g.processes.some((p) => p.toLowerCase().replace(/\.exe$/, "") === String(fg.process).toLowerCase()));
+      const found = supported ? null : otherGameFrom(fg);
+      if (found) this.lastOther = { game: found, at: Date.now() };
+    } catch {
+      // No desktop helper: nothing to add.
+    }
+    if (this.lastOther && Date.now() - this.lastOther.at > 120_000) this.lastOther = null;
+    if (this.lastOther && !(await this.processes()).some((p) => p.toLowerCase() === this.lastOther!.game.process.toLowerCase())) this.lastOther = null;
+    return this.lastOther?.game ?? null;
+  }
+
   async state(id?: string): Promise<GameState> {
-    const game = await this.activeGame(id);
+    const runningGame = await this.activeGame();
+    const game = id ? this.games.get(id) ?? null : runningGame;
     const keymap = game ? this.keymap(game) : null;
-    return { game, profile: game ? this.profileOf(game) : "", running: game ? game.processes : [], keymap: keymap?.path ?? null, boundFromKeymap: keymap?.binds.size ?? 0 };
+    const other = runningGame ? null : await this.otherGame();
+    return { game, isRunning: Boolean(game && runningGame && game.id === runningGame.id), other, profile: game ? this.profileOf(game) : "", running: game ? game.processes : [], keymap: keymap?.path ?? null, boundFromKeymap: keymap?.binds.size ?? 0 };
   }
 
   /** Commands usable now: global ones, plus those in the active profile. */

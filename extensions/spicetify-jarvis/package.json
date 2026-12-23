@@ -1,0 +1,7 @@
+{
+  "name": "spicetify-jarvis",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Spicetify extension that lets Jarvis play and control Spotify",
+  "type": "module"
+}

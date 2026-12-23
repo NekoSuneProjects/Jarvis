@@ -303,3 +303,71 @@ test("junk finder knows leftovers on any drive and keeps database logs", async (
   assert.ok(protectedPath("C:\\Program Files (x86)\\Steam\\logs\\content_log.txt", { allowProgramFiles: true }));
   assert.ok(protectedPath("C:\\Program Files\\WindowsApps\\x\\a.log", { allowProgramFiles: true }));
 });
+
+test("replies are made speakable and questions keep the microphone open", async () => {
+  const { spokenText, asksQuestion } = await import("../src/voice/spoken.js");
+  const names = Array.from({ length: 40 }, (_, i) => `- Friend${i}`).join("\n");
+  const speech = spokenText(`Here's who's online on VRChat:\n\n**In a world (can join):**\n${names}`);
+  assert.ok(!speech.includes("**") && !speech.includes("- "), speech);
+  assert.match(speech, /Friend0, Friend1/);
+  assert.match(speech, /and 34 more/);
+  assert.match(speech, /full answer is on screen/);
+  assert.equal(spokenText("See [BBC News](https://bbc.co.uk/news) for more."), "See BBC News for more.");
+  assert.ok(asksQuestion("I can search the news. Which topic would you like? For example politics or sport."));
+  assert.ok(asksQuestion("Would you like to know more about Bon Jovi."));
+  assert.ok(!asksQuestion("Bon Jovi is still alive and touring."));
+  assert.ok(!asksQuestion("Read more [here](https://news.google.com/rss/articles/x?oc=5)."));
+});
+
+test("Spicetify bridge pairs, accepts only this PC, and passes requests to Spotify", async () => {
+  const { SpicetifyBridge } = await import("../src/integrations/spicetify.js");
+  const vault = new Map<string, string>();
+  const published: string[] = [];
+  const bridge = new SpicetifyBridge({ get: (k) => vault.get(k), set: (k, v) => void vault.set(k, v) }, { publish: (t) => void published.push(t) }, "http://127.0.0.1:3000");
+  const fake = () => {
+    const handlers: Record<string, (data?: any) => void> = {};
+    const sock = {
+      readyState: 1, OPEN: 1, sent: [] as string[], closed: 0 as number,
+      send(data: string) {
+        this.sent.push(data);
+        const command = JSON.parse(data);
+        // Spotify's side: answers the play request.
+        setTimeout(() => handlers.message?.(JSON.stringify({ type: "result", id: command.id, ok: true, played: { name: "Livin' on a Prayer", artists: ["Bon Jovi"], uri: "spotify:track:x" }, state: { playing: true, track: "Livin' on a Prayer", artists: ["Bon Jovi"] } })), 5);
+      },
+      close(code?: number) { this.closed = code ?? 1000; this.readyState = 3; handlers.close?.(); },
+      on(event: string, listener: (data?: any) => void) { handlers[event] = listener; }
+    };
+    return sock;
+  };
+  const code = bridge.token();
+  const wrong = fake();
+  assert.equal(bridge.attach(wrong as any, "nope", "127.0.0.1"), false);
+  assert.equal(wrong.closed, 4001);
+  const remote = fake();
+  assert.equal(bridge.attach(remote as any, code, "192.168.1.5"), false);
+  assert.equal(remote.closed, 4003);
+  await assert.rejects(bridge.call("state"), /not connected/);
+  const good = fake();
+  assert.equal(bridge.attach(good as any, code, "::1"), true);
+  assert.ok(bridge.connected);
+  const result = await bridge.call("play", { query: "livin on a prayer", kind: "track" });
+  assert.equal(result.played.artists[0], "Bon Jovi");
+  assert.equal(bridge.status().state?.track, "Livin' on a Prayer");
+  assert.equal(JSON.parse(good.sent[0]).action, "play");
+});
+
+test("games Jarvis does not support yet are still recognised", async () => {
+  const { otherGameFrom } = await import("../src/games/game-assistant.js");
+  assert.equal(otherGameFrom({ process: "eldenring", title: "ELDEN RING", path: "D:\\SteamLibrary\\steamapps\\common\\ELDEN RING\\Game\\eldenring.exe" })?.name, "ELDEN RING");
+  assert.equal(otherGameFrom({ process: "FiveM", title: "FiveM", path: "E:\\Games\\FiveMLegacy\\FiveM.exe" })?.name, "FiveM");
+  assert.equal(otherGameFrom({ process: "steam", title: "Steam", path: "C:\\Program Files (x86)\\Steam\\steam.exe" }), null);
+  assert.equal(otherGameFrom({ process: "Code", title: "VS Code", path: "C:\\Users\\me\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe" }), null);
+});
+
+test("mail errors say what to do", async () => {
+  const { mailHelp } = await import("../src/integrations/mail-accounts.js");
+  const zoho = { imap: { host: "imap.zoho.com", port: 993, secure: true }, smtp: { host: "smtp.zoho.com", port: 465, secure: true } };
+  assert.match(mailHelp("You are yet to enable IMAP for your account. Please contact your administrator (Failure)", zoho), /Settings > Mail Accounts > IMAP/);
+  assert.match(mailHelp("Application-specific password required", { imap: { host: "imap.gmail.com", port: 993, secure: true } }), /app password/);
+  assert.equal(mailHelp("Connection timed out", zoho), "Connection timed out");
+});

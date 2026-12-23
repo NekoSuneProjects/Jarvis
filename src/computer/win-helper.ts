@@ -178,7 +178,7 @@ while ($true) {
       'scroll' { [JarvisDesk]::Scroll([int]$m.notches); @{ done = $true } }
       'key' { [JarvisDesk]::Key([uint16]$m.scan, [bool]$m.extended, [bool]$m.down); @{ done = $true } }
       'type' { [JarvisDesk]::Type([string]$m.text); @{ done = $true } }
-      'foreground' { $p = [uint32]0; $t = [JarvisDesk]::Foreground([ref]$p); $name = ''; try { $name = (Get-Process -Id ([int]$p)).ProcessName } catch {}; @{ title = $t; pid = [int]$p; process = $name } }
+      'foreground' { $p = [uint32]0; $t = [JarvisDesk]::Foreground([ref]$p); $name = ''; $exe = ''; try { $proc = Get-Process -Id ([int]$p); $name = $proc.ProcessName; $exe = [string]$proc.Path } catch {}; @{ title = $t; pid = [int]$p; process = $name; path = $exe } }
       'elements' { Get-Elements ([int]$m.max) }
       'invoke' { Invoke-Element ([int]$m.index) $m.text }
       'ocr' { Read-Ocr ([string]$m.path) }

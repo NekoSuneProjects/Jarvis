@@ -1133,3 +1133,14 @@ Implemented in the repository so far:
 - [x] Email over IMAP / SMTP: presets for Gmail, Yahoo, iCloud, Zoho, Fastmail, GMX, AOL, Proton Bridge, custom servers and SMTP relays
 - [x] Windows calendar: read every synced calendar and Outlook, add and remove events in a Jarvis calendar
 - [x] VRChat: password with 2FA or QR code sign-in, events, friends online, event reminders
+
+## Voice, AI, games, Spotify and sensors (December 2026)
+
+- [x] Spoken replies made for listening (no markdown or links, long lists cut down), so long answers are still spoken
+- [x] Microphone stays open after any question Jarvis asks; follow-ups use the last two hours of talk and the last web search
+- [x] Searches and news run straight away instead of asking for a topic
+- [x] "Still thinking" keeps the thinking animation
+- [x] Per-profile AI time limit and a backup AI for when the active one fails or is too slow
+- [x] Games page follows the running game, shows only its features, and recognises unsupported games; game.json describes each game
+- [x] Jarvis for Spotify: Spicetify extension (song requests, queue, controls) with one-click install, pairing, and a GitHub Actions build and release
+- [x] Hardware sensors without LibreHardwareMonitor running: built-in reader of its verified library, with a verified installer

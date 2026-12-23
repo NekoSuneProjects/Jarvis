@@ -214,7 +214,11 @@ class _AiProvidersPageState extends State<AiProvidersPage> {
             if (active)
               const Text('ACTIVE',
                   style: TextStyle(
-                      color: Hud.green, fontSize: 11, letterSpacing: 1.5)),
+                      color: Hud.green, fontSize: 11, letterSpacing: 1.5))
+            else if (p['backup'] == true)
+              const Text('BACKUP',
+                  style: TextStyle(
+                      color: Hud.amber, fontSize: 11, letterSpacing: 1.5)),
           ]),
           const SizedBox(height: 8),
           Wrap(spacing: 6, runSpacing: 6, children: [
@@ -225,6 +229,13 @@ class _AiProvidersPageState extends State<AiProvidersPage> {
                   dense: true,
                   color: Hud.green,
                   onPressed: () => store.activateAiProfile(id)),
+            if (!active)
+              HudButton(
+                  label: p['backup'] == true ? 'Backup (on)' : 'Use as backup',
+                  icon: Icons.support_outlined,
+                  dense: true,
+                  color: p['backup'] == true ? Hud.amber : Hud.cyan,
+                  onPressed: () => store.setAiBackup(p['backup'] == true ? null : id)),
             HudButton(
                 label: testing.contains(id) ? 'Testing...' : 'Test',
                 icon: Icons.network_check,
@@ -296,6 +307,8 @@ class _ProfileEditorState extends State<_ProfileEditor> {
   final apiKey = TextEditingController();
   late final temperature = TextEditingController(
       text: widget.profile?['temperature']?.toString() ?? '');
+  late final timeout = TextEditingController(
+      text: widget.profile?['timeoutSeconds']?.toString() ?? '');
   late final headers = TextEditingController(
       text: widget.profile?['headers'] == null
           ? ''
@@ -325,6 +338,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
       model,
       apiKey,
       temperature,
+      timeout,
       headers,
       requestTemplate,
       responsePath
@@ -344,6 +358,8 @@ class _ProfileEditorState extends State<_ProfileEditor> {
       if (model.text.trim().isNotEmpty) 'model': model.text.trim(),
       if (temperature.text.trim().isNotEmpty)
         'temperature': double.parse(temperature.text.trim()),
+      if (int.tryParse(timeout.text.trim()) != null)
+        'timeoutSeconds': int.parse(timeout.text.trim()).clamp(5, 600),
     };
     // A blank key keeps the saved one; a new value replaces it.
     if (apiKey.text.isNotEmpty) input['apiKey'] = apiKey.text;
@@ -564,6 +580,10 @@ class _ProfileEditorState extends State<_ProfileEditor> {
               Text('ADVANCED', style: Hud.label.copyWith(letterSpacing: 1.4)),
           children: [
             _field('Temperature', temperature, hint: '0.2'),
+            _field('Time limit (seconds)', timeout,
+                hint: '60',
+                help:
+                    'How long to wait for an answer. Slow servers need longer; a short limit lets the backup provider take over sooner.'),
             _field('Extra headers (JSON)', headers,
                 lines: 3, hint: '{"X-Org": "my-team"}'),
             if (provider == 'custom-http') ...[

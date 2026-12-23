@@ -193,13 +193,19 @@ export async function crashDumps() {
   return dumps.sort((a, b) => b.time.localeCompare(a.time)).slice(0, 50);
 }
 
-export function createHardwarePlugin(options: { lhmUrl: string }): JarvisPlugin {
-  const readSensors = async () => {
-    const response = await fetch(options.lhmUrl, { signal: AbortSignal.timeout(4000) }).catch(() => null);
-    if (!response?.ok) {
-      throw new Error(`No sensor source at ${options.lhmUrl}. Start LibreHardwareMonitor's web server, or KitsuMonitor's sensor bridge (All Sensors > Start local sensor bridge).`);
+export function createHardwarePlugin(options: { lhmUrl: string; reader?: { read(): Promise<any>; source?: string } }): JarvisPlugin {
+  /** LibreHardwareMonitor's or KitsuMonitor's web server if one is running, else Jarvis's own reader of the library. */
+  const readSensors = async (): Promise<{ sensors: Sensor[]; source: string } | { unavailable: string; canInstall: boolean }> => {
+    const response = await fetch(options.lhmUrl, { signal: AbortSignal.timeout(1500) }).catch(() => null);
+    if (response?.ok) return { sensors: parseLhm(await response.json()), source: options.lhmUrl };
+    if (!options.reader || process.platform !== "win32") return { unavailable: `No sensor source at ${options.lhmUrl}.`, canInstall: false };
+    try {
+      return { sensors: parseLhm(await options.reader.read()), source: options.reader.source ?? "LibreHardwareMonitor library" };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (message === "NO_LIBRARY") return { unavailable: "The sensor library (LibreHardwareMonitor) is not installed yet. Install it from the PC Care page: Jarvis downloads the official release and checks it against GitHub's SHA-256 digest.", canInstall: true };
+      return { unavailable: message, canInstall: false };
     }
-    return parseLhm(await response.json());
   };
   return {
     id: "hardware",
@@ -213,9 +219,16 @@ export function createHardwarePlugin(options: { lhmUrl: string }): JarvisPlugin 
         capability: "system.read",
         input: z.object({ family: z.string().optional(), type: z.string().optional(), limit: z.number().int().min(1).max(400).default(80) }),
         async execute({ family, type, limit }) {
-          const sensors = (await readSensors()).filter((s) => s.value !== null && (!family || s.family.toLowerCase() === family.toLowerCase()) && (!type || s.type.toLowerCase().startsWith(type.toLowerCase())));
+          const read = await readSensors();
+          if ("unavailable" in read) return { available: false, message: read.unavailable, canInstall: read.canInstall, gpus: await nvidiaGpus().catch(() => []) };
+          const cpuTemps = read.sensors.filter((s) => s.family === "CPU" && s.type.toLowerCase() === "temperature");
+          const cpuTempsMissing = cpuTemps.length > 0 && cpuTemps.every((s) => s.value === null);
+          const sensors = read.sensors.filter((s) => s.value !== null && (!family || s.family.toLowerCase() === family.toLowerCase()) && (!type || s.type.toLowerCase().startsWith(type.toLowerCase())));
           const hottest = sensors.filter((s) => s.unit === "°C").sort((a, b) => (b.value ?? 0) - (a.value ?? 0)).slice(0, 5);
           return {
+            available: true,
+            source: read.source,
+            note: cpuTempsMissing ? "CPU temperatures need LibreHardwareMonitor's PawnIO driver: run LibreHardwareMonitor once as administrator and let it install the driver." : undefined,
             hottest: hottest.map((s) => `${s.device} ${s.name}: ${s.value?.toFixed(1)} °C (max ${s.max?.toFixed(1) ?? "?"})`),
             sensors: sensors.slice(0, limit).map((s) => ({ device: s.device, name: s.name, family: s.family, type: s.type, value: s.value === null ? null : Math.round(s.value * 10) / 10, unit: s.unit, max: s.max }))
           };

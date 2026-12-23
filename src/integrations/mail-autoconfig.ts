@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import dns from "node:dns/promises";
 import net from "node:net";
 import tls from "node:tls";
@@ -41,6 +42,38 @@ type Server = { type: string; host: string; port: number; socket: string; userna
 const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: "@", isArray: (name) => ["incomingServer", "outgoingServer", "authentication", "emailProvider", "domain"].includes(name) });
 
 const FETCH_TIMEOUT = 8000;
+
+function windowsDns(name: string, type: "MX" | "SRV"): Promise<any[]> {
+  if (process.platform !== "win32" || !/^[a-z0-9._-]+$/i.test(name)) return Promise.resolve([]);
+  const script = `Resolve-DnsName -Name '${name}' -Type ${type} -DnsOnly -ErrorAction Stop | Where-Object { $_.Type -eq '${type}' } | Select-Object NameExchange,Preference,NameTarget,Port,Priority,Weight | ConvertTo-Json -Compress`;
+  return new Promise((resolve) =>
+    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { windowsHide: true, timeout: 10_000 }, (error, stdout) => {
+      if (error) return resolve([]);
+      try {
+        const parsed = JSON.parse(String(stdout).trim() || "[]");
+        resolve(Array.isArray(parsed) ? parsed : [parsed]);
+      } catch {
+        resolve([]);
+      }
+    })
+  );
+}
+
+/**
+ * MX records. Node asks the DNS server it found itself, which on some PCs (a local
+ * DNS proxy, a VPN) does not answer; Windows' own resolver is asked then instead.
+ */
+export async function resolveMx(domain: string): Promise<Array<{ exchange: string; priority: number }>> {
+  const records = await dns.resolveMx(domain).catch(() => null);
+  if (records?.length) return records;
+  return (await windowsDns(domain, "MX")).filter((r) => r.NameExchange).map((r) => ({ exchange: String(r.NameExchange), priority: Number(r.Preference) || 0 }));
+}
+
+async function resolveSrv(name: string): Promise<Array<{ name: string; port: number; priority: number; weight: number }>> {
+  const records = await dns.resolveSrv(name).catch(() => null);
+  if (records?.length) return records;
+  return (await windowsDns(name, "SRV")).filter((r) => r.NameTarget).map((r) => ({ name: String(r.NameTarget), port: Number(r.Port), priority: Number(r.Priority) || 0, weight: Number(r.Weight) || 0 }));
+}
 
 async function fetchText(url: string): Promise<string | undefined> {
   try {
@@ -126,7 +159,7 @@ async function fromIspdb(domain: string, email: string, source: "ispdb" | "mx" =
 }
 
 async function fromMx(domain: string, email: string) {
-  const records = await dns.resolveMx(domain).catch(() => []);
+  const records = await resolveMx(domain);
   const best = records.sort((a, b) => a.priority - b.priority)[0];
   if (!best) return undefined;
   const mxBase = baseDomain(best.exchange);
@@ -138,7 +171,7 @@ async function fromMx(domain: string, email: string) {
 
 async function fromSrv(domain: string, email: string): Promise<AutoconfigResult | undefined> {
   const lookup = async (name: string) => {
-    const records = await dns.resolveSrv(`${name}.${domain}`).catch(() => []);
+    const records = await resolveSrv(`${name}.${domain}`);
     const best = records.filter((r) => r.name && r.name !== ".").sort((a, b) => a.priority - b.priority || b.weight - a.weight)[0];
     return best ? { host: best.name.replace(/\.$/, ""), port: best.port } : undefined;
   };
@@ -193,7 +226,7 @@ export async function autoconfig(email: string, presets: Record<string, { label:
   for (const [id, preset] of Object.entries(presets)) {
     if (preset.domains?.includes(domain)) return { source: "preset", domain, provider: id, displayName: preset.label, imap: preset.imap, smtp: preset.smtp, username: email.trim(), notes: preset.note ? [preset.note] : [] };
   }
-  const microsoft = /^(outlook|hotmail|live|msn|passport)\.[a-z.]+$/.test(domain) || (await dns.resolveMx(domain).catch(() => [])).some((r) => /\.(protection\.outlook\.com|outlook\.com)$/i.test(r.exchange));
+  const microsoft = /^(outlook|hotmail|live|msn|passport)\.[a-z.]+$/.test(domain) || (await resolveMx(domain)).some((r) => /\.(protection\.outlook\.com|outlook\.com)$/i.test(r.exchange));
   if (microsoft) {
     return {
       source: "mx", domain, displayName: "Microsoft (Outlook.com / Microsoft 365)",

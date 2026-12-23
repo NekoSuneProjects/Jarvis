@@ -16,6 +16,9 @@ function localTime(): string {
   }) + ` (${timezone})`;
 }
 
+/** The last web search in each conversation, so "is he still alive?" after "search for Bon Jovi" means Bon Jovi. */
+const lastSearches = new Map<string, { query: string; at: number }>();
+
 export class JarvisAgent {
   constructor(
     private readonly ai: AiProvider,
@@ -30,8 +33,10 @@ export class JarvisAgent {
     messages: ChatMessage[],
     conversationId: string | null = null,
     onDelta?: (text: string, step: number) => void,
-    context: { deviceId?: string | null } = {}
+    context: { deviceId?: string | null; voice?: boolean } = {}
   ) {
+    const lastSearch = conversationId ? lastSearches.get(conversationId) : undefined;
+    const recentSearch = lastSearch && Date.now() - lastSearch.at < 30 * 60_000 ? lastSearch : undefined;
     const working: ChatMessage[] = [
       {
         role: "system",
@@ -42,7 +47,13 @@ export class JarvisAgent {
           "To look something up or search the web, prefer browser.search: the results open in the user's browser and you answer from them, naming the sites. " +
           "Before suggesting files be deleted, read them with storage.inspect; never delete unless the owner asked to. " +
           "Never claim a tool action succeeded unless the tool result confirms it. " +
-          "If a tool reports that approval is required, it has NOT run. Tell the user what is waiting for their approval and do not call the same tool again."
+          "If a tool reports that approval is required, it has NOT run. Tell the user what is waiting for their approval and do not call the same tool again. " +
+          "When asked to search, look something up or get the news, do it straight away with what you were given (\"United Kingdom news\" means search for the latest UK news); only ask a question if you truly cannot act. " +
+          "A short follow-up (\"is he still alive?\", \"what about tomorrow?\") is about the topic just discussed: search for the topic together with the follow-up." +
+          (recentSearch ? ` The last web search in this conversation was "${recentSearch.query}".` : "") +
+          (context.voice
+            ? " This request was spoken and your reply will be read aloud: answer in one to three short sentences of plain speech, with no markdown, lists or links; summarise long results and say the full details are on screen. If you need an answer from the user, end with a direct question."
+            : "")
       },
       ...messages
     ];
@@ -119,6 +130,9 @@ export class JarvisAgent {
           arguments: call.arguments
         });
 
+        if (conversationId && call.name === "browser.search" && typeof call.arguments.query === "string") {
+          lastSearches.set(conversationId, { query: call.arguments.query, at: Date.now() });
+        }
         try {
           const result = await this.tools.execute(call.name, call.arguments, {
             deviceId: context.deviceId

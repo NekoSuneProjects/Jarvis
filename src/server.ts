@@ -64,6 +64,8 @@ import { createLanSmartHomePlugin } from "./plugins/lan-smart-home-plugin.js";
 import { createSearchPlugin } from "./plugins/search-plugin.js";
 import { powerPlugin } from "./plugins/power-plugin.js";
 import { createSpotifyPlugin } from "./plugins/spotify-plugin.js";
+import { createSpicetifyPlugin } from "./plugins/spicetify-plugin.js";
+import { SpicetifyBridge } from "./integrations/spicetify.js";
 import { shellPlugin } from "./plugins/shell-plugin.js";
 import { createSshPlugin } from "./plugins/ssh-plugin.js";
 import { createWeatherPlugin, WeatherPlaces } from "./plugins/weather-plugin.js";
@@ -128,11 +130,13 @@ import { StorageCleaner } from "./computer/storage.js";
 import { DevWorkspace } from "./computer/dev-tools.js";
 import { createComputerUsePlugin } from "./plugins/computer-use-plugin.js";
 import { createHardwarePlugin } from "./plugins/hardware-plugin.js";
+import { LhmReader, installLibrary } from "./computer/lhm-sensors.js";
 import { createGamesPlugin } from "./plugins/games-plugin.js";
 import { createStoragePlugin } from "./plugins/storage-plugin.js";
 import { createDevPlugin } from "./plugins/dev-plugin.js";
 import { MailAccounts, MAIL_PRESETS } from "./integrations/mail-accounts.js";
 import { autoconfig } from "./integrations/mail-autoconfig.js";
+import { asksQuestion, spokenText } from "./voice/spoken.js";
 import { VrChatService } from "./integrations/vrchat.js";
 import { createAccountsPlugin, startVrchatReminders } from "./plugins/accounts-plugin.js";
 import { CORE_VERSION } from "./plugins/manifest.js";
@@ -171,10 +175,14 @@ function adminOnly(method: string, url: string): boolean {
   if (/^\/api\/v1\/permissions(\/|$)/.test(path) && method !== "GET") return true;
   // Saving or switching AI providers handles API keys; testing and listing models do not.
   if (/^\/api\/v1\/ai\/profiles(\/[^/]+(\/activate)?)?$/.test(path) && method !== "GET" && !/\/(test|models)$/.test(path)) return true;
+  if (path === "/api/v1/ai/backup") return true;
   if (/^\/api\/v1\/voice\/satellite\/local\//.test(path) && method !== "GET") return true;
   // Adding mail accounts and signing in to VRChat handle passwords.
   if (/^\/api\/v1\/(mail|vrchat)(\/|$)/.test(path) && method !== "GET") return true;
   if (/^\/api\/v1\/(integrations|devices)\/[^/]+\/revoke$/.test(path)) return true;
+  // Installs software (the sensor library, the Spotify extension); shows the Spotify pairing code.
+  if (path === "/api/v1/hardware/sensors/install") return true;
+  if (/^\/api\/v1\/spicetify\/(install|pairing)/.test(path)) return true;
   if (/^\/api\/v1\/devices\/[^/]+\/permissions/.test(path) && method !== "GET") return true;
   return false;
 }
@@ -385,6 +393,8 @@ export async function createServer(initialAi: AiProvider) {
     settings
   });
   const mailAccounts = new MailAccounts(settings, secrets);
+  const sensorReader = new LhmReader(config.dataDir);
+  const spicetify = new SpicetifyBridge(secrets, events, `http://127.0.0.1:${config.port}`);
   const vrchat = new VrChatService(
     { get: () => secrets.get("vrchat.session"), set: (value) => secrets.set("vrchat.session", value), delete: () => secrets.delete("vrchat.session") },
     { name: "NekoSune-Jarvis", version: CORE_VERSION, contact: config.vrchat.contact || "self-hosted Jarvis assistant" },
@@ -496,11 +506,12 @@ export async function createServer(initialAi: AiProvider) {
       stopped,
       onStep: (step) => events.publish("computer.step", step)
     }),
-    createHardwarePlugin({ lhmUrl: config.hardware.sensorsUrl }),
+    createHardwarePlugin({ lhmUrl: config.hardware.sensorsUrl, reader: sensorReader }),
     createGamesPlugin(games),
     createStoragePlugin(cleaner, { stopped }),
     createDevPlugin(devWorkspace, (round) => events.publish("dev.fix.round", round)),
     createAccountsPlugin({ mail: mailAccounts, vrchat }),
+    createSpicetifyPlugin(spicetify),
     createWorldPlugin({
       intel: worldIntel,
       receiver: atcReceiver,
@@ -608,6 +619,9 @@ export async function createServer(initialAi: AiProvider) {
     // Incoming webhooks carry their own per-source secret.
     if (request.url.startsWith("/api/v1/webhooks/in/")) return;
 
+    // The Jarvis extension inside Spotify checks its own pairing code, from this PC only.
+    if (request.url.split("?")[0] === "/api/v1/spicetify/ws") return;
+
     // Signing in checks its own credentials.
     const path = request.url.split("?")[0];
     if (path === "/api/v1/auth/login" || path === "/api/v1/auth/refresh" || path === "/api/v1/auth/status") return;
@@ -701,6 +715,7 @@ export async function createServer(initialAi: AiProvider) {
 
   app.addHook("onClose", async () => {
     atcReceiver.stop();
+    sensorReader.stop();
     localSatellite.stop();
     scheduler.stop();
     alerts.stop();
@@ -1033,6 +1048,16 @@ export async function createServer(initialAi: AiProvider) {
 
   const failed = (reply: any, error: unknown, code = 400) =>
     reply.code(code).send({ ok: false, error: error instanceof Error ? error.message : String(error) });
+  // Installs the official LibreHardwareMonitor library (SHA-256 checked) for hardware.sensors.
+  app.post("/api/v1/hardware/sensors/install", async (_request, reply) => {
+    try {
+      const result = await installLibrary(config.dataDir);
+      store.audit("api", "hardware.sensors.installed", { version: result.version });
+      return { ok: true, ...result };
+    } catch (error) {
+      return reply.code(500).send({ ok: false, error: error instanceof Error ? error.message : String(error) });
+    }
+  });
   app.get("/api/v1/mail/presets", async () => ({ presets: MAIL_PRESETS }));
   // Thunderbird-style lookup of the IMAP / SMTP settings for an address (only the domain leaves this PC).
   app.post<{ Body: { email?: string } }>("/api/v1/mail/autoconfig", async (request, reply) => {
@@ -1227,6 +1252,26 @@ export async function createServer(initialAi: AiProvider) {
     });
 
     socket.on("close", unsubscribe);
+  });
+
+  // ---------------------------------------------------------------- Spotify through Spicetify
+  app.get<{ Querystring: { token?: string } }>("/api/v1/spicetify/ws", { websocket: true }, (socket, request) => {
+    spicetify.attach(socket as any, String(request.query?.token ?? ""), request.ip);
+  });
+  app.get("/api/v1/spicetify", async () => ({ ...spicetify.status(), spicetifyInstalled: Boolean(await spicetify.spicetifyExe()) }));
+  app.get("/api/v1/spicetify/pairing", async () => ({ code: spicetify.token() }));
+  app.post("/api/v1/spicetify/pairing", async () => {
+    store.audit("api", "spicetify.pairing.changed", {});
+    return { code: spicetify.newToken() };
+  });
+  app.post("/api/v1/spicetify/install", async (_request, reply) => {
+    try {
+      const result = await spicetify.install();
+      store.audit("api", "spicetify.installed", { file: result.file });
+      return { ok: true, ...result };
+    } catch (error) {
+      return reply.code(500).send({ ok: false, error: error instanceof Error ? error.message : String(error) });
+    }
   });
 
   app.get("/api/v1/permissions", async () => ({
@@ -1673,7 +1718,19 @@ export async function createServer(initialAi: AiProvider) {
 
   // ---------------------------------------------------------------- switchable AI profiles
 
+  // The profile used when the active one fails or runs out of time.
+  app.post<{ Body: { id?: string | null } }>("/api/v1/ai/backup", async (request, reply) => {
+    try {
+      aiProfiles.setBackup(request.body?.id ?? null);
+      store.audit(requestUser(request)?.username ?? "api", "ai.profile.backup", { id: request.body?.id ?? null });
+      return { ok: true, backup: aiProfiles.backupId() };
+    } catch (error) {
+      return reply.code(400).send({ ok: false, error: error instanceof Error ? error.message : "Could not set the backup" });
+    }
+  });
+
   app.get("/api/v1/ai/profiles", async () => ({
+    backup: aiProfiles.backupId(),
     active: aiProfiles.activeId(),
     model: ai.info?.model ?? null,
     profiles: aiProfiles.list(),
@@ -2599,10 +2656,16 @@ export async function createServer(initialAi: AiProvider) {
       }
 
       const conversationId = `satellite:${request.body.deviceId ?? "default"}`;
-      const history = store.conversationMessages(conversationId, 24) as Array<{
+      // The last two hours of talk, so follow-ups work but yesterday's topics do not linger.
+      const since = Date.now() - 2 * 3_600_000;
+      const history = (store.conversationMessages(conversationId, 24) as Array<{
         role: "user" | "assistant";
         content: string;
-      }>;
+        created_at?: string;
+      }>).filter((item) => {
+        const at = item.created_at ? Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(item.created_at) ? item.created_at : `${item.created_at.replace(" ", "T")}Z`) : NaN;
+        return !Number.isFinite(at) || at >= since;
+      });
       store.appendConversationMessage(conversationId, "user", request.body.text);
 
       let response: Awaited<ReturnType<typeof agent.chat>>;
@@ -2610,7 +2673,7 @@ export async function createServer(initialAi: AiProvider) {
         response = await agent.chat([
           ...history.map((item) => ({ role: item.role, content: item.content })),
           { role: "user", content: request.body.text }
-        ], conversationId, undefined, { deviceId: request.body.deviceId ?? null });
+        ], conversationId, undefined, { deviceId: request.body.deviceId ?? null, voice: true });
       } catch (error) {
         // Said out loud, so the person is not left waiting in silence.
         const message = error instanceof Error ? error.message : String(error);
@@ -2620,7 +2683,7 @@ export async function createServer(initialAi: AiProvider) {
           : `My AI is not working right now: ${message.slice(0, 120)}`;
         request.log.warn({ error: message }, "voice request failed");
         events.publish("voice.reply", { text: reply, deviceId: request.body.deviceId ?? null });
-        return { ok: false, reply, approvals: [], conversationId };
+        return { ok: false, reply, speech: reply, approvals: [], conversationId };
       }
 
       store.appendConversationMessage(conversationId, "assistant", response.content);
@@ -2633,6 +2696,11 @@ export async function createServer(initialAi: AiProvider) {
       return {
         ok: true,
         reply: response.content,
+        // What the satellite says: plain speech, long lists cut down.
+        speech: spokenText(response.content),
+        // Keep the microphone open for the answer when Jarvis asked something.
+        question: asksQuestion(response.content),
+        ...(response.fallbackFrom ? { fallbackFrom: response.fallbackFrom } : {}),
         trace: response.trace,
         // Actions waiting for permission, so a satellite can ask out loud.
         approvals: (response.approvals ?? []).map((approval) => ({

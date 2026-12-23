@@ -46,6 +46,18 @@ export const MAIL_PRESETS: Record<string, { label: string; domains?: string[]; i
   "smtp-only": { label: "SMTP only (sending)", smtp: { host: "", port: 587, secure: false }, note: "For a relay such as Brevo, Mailgun, SendGrid or your own server." }
 };
 
+/** Adds what to do to the errors providers give when mail apps are not allowed in yet. */
+export function mailHelp(message: string, account: Pick<MailAccount, "imap" | "smtp">): string {
+  const host = `${account.imap?.host ?? ""} ${account.smtp?.host ?? ""}`.toLowerCase();
+  if (/enable imap|imap.*(disabled|not enabled)/i.test(message) && /zoho/.test(host)) {
+    return `${message}. Zoho turns IMAP off until you switch it on: in Zoho Mail open Settings > Mail Accounts > IMAP and tick IMAP Access, then Save (it can take a few minutes). If the option is missing, the organisation admin turns it on in the Zoho Mail Admin Console > Users > (the user) > Mail Accounts > IMAP. With two-factor sign-in on, use an app password from accounts.zoho.com > Security > App Passwords.`;
+  }
+  if (/enable imap|imap.*(disabled|not enabled)/i.test(message)) return `${message}. Turn on IMAP access in your mail provider's settings, then test again.`;
+  if (/application-specific password|app password|web login required|InvalidSecondFactor/i.test(message)) return `${message}. This account needs an app password instead of your normal password: make one in your account's security settings.`;
+  if (/authenticat|invalid credentials|login failed|535/i.test(message) && /zoho/.test(host)) return `${message}. Check the password (an app password if two-factor sign-in is on). Accounts in Zoho's EU, India or Australia data centres use imap.zoho.eu / .in / .com.au instead of .com.`;
+  return message;
+}
+
 export interface MailSummary {
   uid: number;
   from: string;
@@ -150,7 +162,7 @@ export class MailAccounts {
           return `ok (${status ? (status.unseen ?? 0) : 0} unread)`;
         });
       } catch (error) {
-        result.imap = `failed: ${error instanceof Error ? (error as any).responseText ?? error.message : String(error)}`;
+        result.imap = `failed: ${mailHelp(error instanceof Error ? (error as any).responseText ?? error.message : String(error), account)}`;
       }
     }
     if (account.smtp) {
@@ -158,7 +170,7 @@ export class MailAccounts {
         await this.transport(account).verify();
         result.smtp = "ok";
       } catch (error) {
-        result.smtp = `failed: ${error instanceof Error ? error.message : String(error)}`;
+        result.smtp = `failed: ${mailHelp(error instanceof Error ? error.message : String(error), account)}`;
       }
     }
     return result;
