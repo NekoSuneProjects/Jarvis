@@ -8,7 +8,7 @@ import type { ToolRouter } from "../tools/tool-router.js";
 import { FIND_TOOLS, rankTools, selectTools } from "../tools/tool-selector.js";
 import { findRegion } from "../integrations/news.js";
 import { newsBrief, newsIntent, type LastNews } from "./news-intent.js";
-import { musicIntent } from "./music-intent.js";
+import { musicIntent, playsPrevious, type MusicIntent } from "./music-intent.js";
 
 /** The news each conversation was just given, for "read them" and follow-ups. */
 const lastNews = new Map<string, LastNews>();
@@ -84,7 +84,25 @@ export class JarvisAgent {
     const lastUser = [...messages].reverse().find((message) => message.role === "user")?.content ?? "";
     const previous = conversationId ? lastNews.get(conversationId) : undefined;
     // "Play X": straight to Spotify, so the reply says what really played.
-    const music = typeof lastUser === "string" ? musicIntent(lastUser) : null;
+    let music = typeof lastUser === "string" ? musicIntent(lastUser) : null;
+    // "Play it (now, on Spotify)": the song the last few messages were about.
+    const again = !music && typeof lastUser === "string" ? playsPrevious(lastUser) : null;
+    if (again) {
+      const earlier = messages.filter((message) => message.role === "user" && typeof message.content === "string").slice(0, -1).reverse().slice(0, 4);
+      let found: MusicIntent | null = null;
+      for (const message of earlier) {
+        const text = String(message.content);
+        found = musicIntent(text);
+        if (found) break;
+        const searched = /^(?:hey jarvis[,\s]+)?(?:can you\s+)?(?:search|look up|find)(?: for| up)?\s+(.+?)(?:\s+on spotify)?[.!?]*$/i.exec(text.trim());
+        if (searched) {
+          found = { query: searched[1], kind: "track", queue: false };
+          break;
+        }
+      }
+      if (!found && lastSearch && Date.now() - lastSearch.at < 30 * 60_000) found = { query: lastSearch.query, kind: "track", queue: false };
+      if (found) music = { ...found, kind: found.kind === "artist" && again.queue ? "track" : found.kind, queue: again.queue };
+    }
     const official = available.some((tool) => tool.name === "spotify.play");
     if (music && !available.some((tool) => tool.name === "spotify.request") && !official) {
       // Without Spotify the AI would only web-search the song and read out links.

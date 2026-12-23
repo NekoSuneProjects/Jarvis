@@ -65,7 +65,7 @@ Alarms and timers ring until you stop them, they are dismissed in the app, or `-
 
 - `--name bedroom`: the name used to announce to this satellite. Defaults to the computer's name.
 - `--device` and `--output-device`: microphone and speaker. List them with `python -m sounddevice`.
-- `--asr whisper-tiny-en`: a smaller, English-only speech model for a Raspberry Pi. The default `sensevoice` also understands Chinese, Japanese, Korean and Cantonese; set `--language auto`.
+- `--asr`: the speech model. `parakeet-en` (default) is NVIDIA Parakeet TDT 0.6B v2, the most accurate for English. `sensevoice` also understands Chinese, Japanese, Korean and Cantonese (set `--language auto`). Whisper: `whisper-tiny-en`, `whisper-base-en`, `whisper-small-en`, `whisper-medium-en` (English only), `whisper-large-v2`, `whisper-large-v3` and `whisper-turbo` (many languages; `--language` picks one, `auto` detects it). `whisper-tiny-en` suits a Raspberry Pi.
 - `--num-threads 1`: fewer CPU threads (default 2).
 - `--provider cuda`: use a GPU, if your onnxruntime has it. The default is `cpu`.
 - `--mute`: never play audio.

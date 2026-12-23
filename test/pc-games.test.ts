@@ -396,6 +396,11 @@ test("play requests go straight to Spotify", async () => {
   assert.deepEqual(musicIntent("add Bangarang to the queue"), { query: "Bangarang", kind: "track", queue: true });
   assert.deepEqual(musicIntent("Q Unlimited Hyperlink by Cabario."), { query: "Unlimited Hyperlink Cabario", kind: "track", queue: true });
   assert.equal(musicIntent("play the next song"), null);
+  const { playsPrevious } = await import("../src/agent/music-intent.js");
+  assert.equal(musicIntent("play it immediately on spotify"), null);
+  assert.deepEqual(playsPrevious("play it immediately on spotify"), { queue: false });
+  assert.deepEqual(playsPrevious("queue it"), { queue: true });
+  assert.equal(playsPrevious("play Bangarang"), null);
   assert.equal(musicIntent("play a youtube video"), null);
   assert.equal(musicIntent("turn the lights off"), null);
 });

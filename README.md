@@ -211,7 +211,19 @@ Hey NekoSune
 
 The desktop app has no microphone of its own: the wake word is heard by the voice satellite. The Core now runs one itself on the computer it runs on (`VOICE_SATELLITE_LOCAL=auto`). The first start needs Python 3.10–3.12 installed; the Core makes a virtual environment in its data folder, installs `services/voice_satellite/requirements.txt` and downloads the models (a few minutes), then listens for "hey jarvis" and "jarvis". It signs in with a token that changes on every start, so it works with `JARVIS_API_TOKEN` and accounts on.
 
-The **Voice Control** page shows its state, the microphone and its log, with Start, Stop and Restart. The models take about 350 MB (the first download briefly needs about 1.3 GB free); put them on another drive with `VOICE_SATELLITE_MODELS_DIR`, or use the smaller English-only Whisper with `VOICE_SATELLITE_ARGS=--asr whisper-tiny-en`. Pick another microphone with `VOICE_SATELLITE_ARGS=--device N` (`python -m sounddevice` lists them). `GET /api/v1/voice/satellite/local` gives the same status; `POST .../start|stop|restart` are admin-only.
+The **Voice Control** page shows its state, the microphone and its log, with Start, Stop and Restart. Pick the **speech recognition model** under the microphone; the satellite restarts and downloads it the first time:
+
+| Model | Languages | Download | Notes |
+| --- | --- | --- | --- |
+| Parakeet TDT 0.6B v2 (default) | English | 480 MB | The most accurate here, best with names, artists and songs; fast on a CPU |
+| SenseVoice | English, Chinese, Japanese, Korean, Cantonese | 1 GB | Weaker on English names |
+| Whisper tiny / base / small / medium (`.en`) | English | 112 / 198 / 606 / 1817 MB | Bigger is more accurate and slower; medium takes a few seconds per command on a CPU |
+| Whisper large v2 / large v3 | Many | 1.1 / 1 GB | Very accurate, slow on a CPU |
+| Whisper large v3 turbo | Many | 537 MB | Nearly large v3 accuracy, much faster |
+
+Only the int8 copies are unpacked. Put the models on another drive with `VOICE_SATELLITE_MODELS_DIR`. The API: `GET /api/v1/voice/satellite/local/speech-models`, `POST .../speech-model {model}` (admin).
+
+"Play Bangarang by Skrillex", "queue Livin' on a Prayer", "play my workout playlist", and "play it now" (the song you just asked about) go straight to Spotify without the AI, so the answer is always what really played; if Spotify is not connected, Jarvis says so. Pick another microphone with `VOICE_SATELLITE_ARGS=--device N` (`python -m sounddevice` lists them). `GET /api/v1/voice/satellite/local` gives the same status; `POST .../start|stop|restart` are admin-only.
 
 
 **Choosing the microphone:** Voice Control → This computer lists your microphones; pick the one you talk into. A level bar shows whether it hears you: a red, empty bar means that microphone hears nothing (muted, or the wrong one). Jarvis remembers the microphone by name, so plugging devices in or out does not move it to another one.
