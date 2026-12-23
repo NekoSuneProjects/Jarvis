@@ -1,16 +1,17 @@
-NekoSune Jarvis 2.0.0 for Windows: the Jarvis UI and its backend (the Core) in one install. Nothing else to set up to start it.
+NekoSune Jarvis 2.0.0 for Windows and Linux: the Jarvis UI and its backend (the Core) in one download. Nothing else to set up to start it.
 
 ## Download
 
 - **NekoSune-Jarvis-2.0.0-Setup.exe**: installs for your user (no admin needed), with Start menu and desktop shortcuts.
 - **NekoSune-Jarvis-2.0.0-Windows-Portable.zip**: unzip anywhere and run `NekoSune Jarvis.exe`.
-- **SHA256SUMS.txt**: checksums for both.
+- **NekoSune-Jarvis-2.0.0-Linux-x64.tar.gz**: for 64-bit Linux (Ubuntu 22.04, Debian 12, Fedora 38 or newer). Unpack it, run `./nekosune-jarvis`, and run `./install.sh` once to add it to your applications menu.
+- **SHA256SUMS.txt**: checksums for all of them.
 
-Starting **NekoSune Jarvis** starts the Core on `http://127.0.0.1:3000` and opens the UI. Settings are in `core\.env` (Start menu: *NekoSune Jarvis Settings*); logs are in `logs\`.
+Starting **NekoSune Jarvis** starts the Core on `http://127.0.0.1:3000` and opens the UI. Settings are in `core/.env` (on Windows also in the Start menu: *NekoSune Jarvis Settings*), and logs are in `logs/`.
 
 ## What you need
 
-- Windows 10 or 11, 64-bit.
+- Windows 10 or 11, 64-bit, or 64-bit Linux with a desktop (GTK 3). The built-in browser and the Windows calendar work on Windows only.
 - An AI to talk to: [Ollama](https://ollama.com) on this PC by default, or any provider added on the **AI Providers** page (OpenAI-compatible, OpenAI, Anthropic, Gemini, Groq, OpenRouter, OmniRoute and more).
 - For "Hey Jarvis": Python 3.10 to 3.12 from python.org. The first start downloads the speech models.
 

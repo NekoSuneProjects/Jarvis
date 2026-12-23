@@ -1149,3 +1149,4 @@ Implemented in the repository so far:
 - [x] Speech recognition: Parakeet TDT 0.6B v2 (new default, far better with names) plus Whisper tiny, base, small, medium, large v2, large v3 and turbo, chosen on the Voice page
 - [x] "Play X", "queue X" and "play it now" go straight to Spotify, so the reply is what really played; says when Spotify is not connected
 - [x] Windows release 2.0.0: GitHub Actions builds the Core and the Jarvis UI into a Setup EXE and a portable ZIP, smoke-tests them, and publishes a GitHub Release on a v* tag
+- [x] Linux build: the release workflow also builds a Linux x64 tar.gz (Core, Node, Jarvis UI, launcher and menu installer), smoke-tested on a virtual display

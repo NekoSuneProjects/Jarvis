@@ -15,9 +15,14 @@ The goal is to provide one shared assistant ecosystem where desktops, laptops, R
 
 ---
 
-## Download for Windows
+## Download for Windows and Linux
 
-Get the latest **Setup EXE** or **portable ZIP** from [GitHub Releases](https://github.com/NekoSuneProjects/Jarvis/releases). It contains the Jarvis UI and the Core (the backend), ready to run: start **NekoSune Jarvis** and both start. The [Windows Build](.github/workflows/windows.yml) workflow builds them; pushing a tag such as `v2.0.0` publishes a release. To build one yourself, run `packaging/windows/build.ps1` (needs Node, Flutter, Visual Studio C++ and Inno Setup 6).
+Get the latest build from [GitHub Releases](https://github.com/NekoSuneProjects/Jarvis/releases). Each one contains the Jarvis UI and the Core (the backend), ready to run: start **NekoSune Jarvis** and both start.
+
+- **Windows:** the Setup EXE, or the portable ZIP.
+- **Linux (x64):** the `.tar.gz`. Unpack it, run `./nekosune-jarvis`, and run `./install.sh` once to add it to your applications menu. It needs GTK 3, which desktop Linux has.
+
+The [Windows and Linux Build](.github/workflows/windows.yml) workflow builds them; pushing a tag such as `v2.0.0` publishes a release. To build one yourself: on Windows run `packaging/windows/build.ps1` (needs Node, Flutter, Visual Studio C++ and Inno Setup 6). On Linux, run `npm ci && npm run build && npm run build:spicetify && npm prune --omit=dev`, then `flutter build linux --release` in `apps/jarvis_ui`, then `packaging/linux/stage.sh <folder>`, and copy `node_modules` into `<folder>/core`.
 
 ## ✨ Main Features
 

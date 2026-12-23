@@ -30,7 +30,9 @@ try {
   server = await createServer(createAiProvider());
   await server.listen({ host: config.host, port: config.port });
 
-  ui = spawn(resolve(cwd, "nekosune_jarvis_ui.exe"), [], {
+  // The Jarvis UI: nekosune_jarvis_ui.exe on Windows, nekosune_jarvis_ui on Linux.
+  const program = process.platform === "win32" ? "nekosune_jarvis_ui.exe" : "nekosune_jarvis_ui";
+  ui = spawn(resolve(cwd, program), [], {
     cwd,
     stdio: "inherit",
   });

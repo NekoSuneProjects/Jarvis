@@ -8,7 +8,7 @@ foreach ($folder in 'ui','runtime','logs','core') {
 }
 Copy-Item "$ui/*" "$Package/ui/" -Recurse -Force
 Copy-Item 'dist' "$Package/core/" -Recurse -Force
-Copy-Item package.json,.env.example,packaging/windows/desktop.mjs "$Package/core/" -Force
+Copy-Item package.json,.env.example,packaging/desktop.mjs "$Package/core/" -Force
 # Folders the Core loads beside dist/ at run time.
 Copy-Item 'games' "$Package/core/" -Recurse -Force
 New-Item -ItemType Directory -Force "$Package/core/web" | Out-Null

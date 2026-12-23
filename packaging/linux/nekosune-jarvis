@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Starts NekoSune Jarvis: the Core on http://127.0.0.1:3000 (settings in core/.env),
+# then the Jarvis UI. Closing the UI stops the Core. Logs go to logs/core.log.
+#   ./nekosune-jarvis               start Jarvis
+#   ./nekosune-jarvis --smoke-test  start, check, and stop again
+set -euo pipefail
+HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+cd "$HERE/core"
+exec "$HERE/runtime/node" desktop.mjs "$@"
