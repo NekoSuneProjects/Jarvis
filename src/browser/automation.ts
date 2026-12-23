@@ -278,6 +278,16 @@ export class BrowserAutomation {
     return { ok: true, tabs: await this.tabs() };
   }
 
+  /** Back, forward or reload in the active tab. */
+  async go(direction: "back" | "forward" | "reload") {
+    return this.act(direction, "", async (page) => {
+      if (direction === "back") await page.goBack();
+      else if (direction === "forward") await page.goForward();
+      else await page.reload();
+      return { url: page.url(), title: await page.title() };
+    });
+  }
+
   async read() {
     return this.act("read", "", async (page) => ({
       url: page.url(),

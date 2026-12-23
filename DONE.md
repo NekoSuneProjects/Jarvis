@@ -186,6 +186,8 @@ Implemented in the repository so far:
 - [x] Add Piper TTS provider
 - [x] Add speed control
 - [x] Add pitch control where supported
+- [x] Add local voice model selection
+- [x] Add UK English voices
 
 ## Edge TTS
 
@@ -215,6 +217,7 @@ Implemented in the repository so far:
 - [x] Add model download manager (`--download-models`)
 - [x] Add model selection (`--asr`)
 - [x] Add CPU-only mode (default; `--provider` for GPUs)
+- [x] Add TTS (satellite offline voice; Piper voices spoken with piper-tts, as sherpa-onnx 2 dropped its phonemizer)
 
 ---
 
@@ -363,6 +366,16 @@ Implemented in the repository so far:
 - [x] Search music
 - [x] Stop playback
 - [x] Server health check foundation
+- [x] Add username/password pairing
+- [x] Browse media
+- [x] Play media
+- [x] Pause
+- [x] Resume
+- [x] Select playback device
+- [x] Continue watching
+- [x] Recently added
+- [x] User profiles
+- [x] Library status
 
 ---
 
@@ -371,6 +384,14 @@ Implemented in the repository so far:
 - [x] Plex authentication
 - [x] Browse libraries
 - [x] Search media
+- [x] Discover Plex servers
+- [x] Play media
+- [x] Pause
+- [x] Resume
+- [x] Stop
+- [x] Choose player
+- [x] Continue watching
+- [x] Recently added
 
 ---
 
@@ -379,6 +400,15 @@ Implemented in the repository so far:
 - [x] Add Kodi JSON-RPC endpoint
 - [x] Authentication
 - [x] Device discovery foundation
+- [x] Play
+- [x] Pause
+- [x] Resume
+- [x] Stop
+- [x] Navigation controls
+- [x] Volume
+- [x] Search library
+- [x] Open media
+- [x] Read now playing
 
 ---
 
@@ -426,6 +456,13 @@ Implemented in the repository so far:
 - [x] Send message
 - [x] Approval before sending
 - [x] Bot-token mode
+- [x] Search messages
+- [x] Reply to message
+- [x] Read DMs
+- [x] Send DM
+- [x] Read mentions
+- [x] Notification summary
+- [x] Voice-channel presence where supported
 
 ---
 
@@ -580,6 +617,9 @@ Implemented in the repository so far:
 - [x] Local STT
 - [x] Local TTS foundation
 - [x] Remote AI fallback
+- [x] Headless mode
+- [x] Auto-start service
+- [x] Watchdog
 
 ---
 
@@ -630,6 +670,15 @@ Implemented in the repository so far:
 - [x] Saved hosts
 - [x] Run command
 - [x] Permission prompts
+- [x] Agent support
+- [x] Host key verification
+- [x] Stream output
+- [x] Upload file
+- [x] Download file
+- [x] SFTP browser
+- [x] Remote service control
+- [x] Remote logs
+- [x] Secure credential storage
 
 ---
 
@@ -648,6 +697,13 @@ Implemented in the repository so far:
 - [x] Remote app launching
 - [x] Device revoke
 - [x] Audit log
+- [x] TLS (with certificate pinning)
+- [x] Mutual authentication (device token plus pinned core certificate)
+- [x] Remote screenshots
+- [x] Remote notifications
+- [x] Remote file transfer
+- [x] Remote power actions
+- [x] Per-device permissions
 
 ---
 
@@ -699,6 +755,14 @@ Implemented in the repository so far:
 # Maps / Directions
 
 - [x] Search places
+- [x] Location provider interface
+- [x] Get directions
+- [x] Travel time
+- [x] Distance
+- [x] Saved locations
+- [x] Home
+- [x] Work / college custom location
+- [x] Open route externally
 
 ---
 
@@ -741,6 +805,8 @@ Implemented in the repository so far:
 - [x] Reminder priority
 - [x] Snooze
 - [x] Complete
+- [x] Device-state reminder
+- [x] Presence reminder
 
 ---
 
@@ -754,6 +820,7 @@ Implemented in the repository so far:
 - [x] Pin notes
 - [x] Markdown support (bodies kept as Markdown)
 - [x] Export notes (Markdown)
+- [x] Voice-created notes
 
 ---
 
@@ -786,6 +853,8 @@ Implemented in the repository so far:
 - [x] Branching
 - [x] Routine logs
 - [x] Import / export routines
+- [x] Device trigger
+- [x] Presence trigger
 
 ---
 
@@ -825,6 +894,16 @@ Implemented in the repository so far:
 
 - [x] Hue foundation bridge discovery
 - [x] Shelly foundation discovery
+- [x] mDNS
+- [x] SSDP
+- [x] UPnP
+- [x] DLNA discovery
+- [x] Manual device add
+- [x] Device naming
+- [x] Room assignment
+- [x] Device icons
+- [x] Device online/offline state
+- [x] Jarvis agent discovery
 
 ---
 
@@ -844,12 +923,20 @@ Implemented in the repository so far:
 - [x] Create PDF
 - [x] Read PDF
 - [x] Search PDF
+- [x] Summarise PDF
+- [x] Add images
+- [x] Add tables
+- [x] Export PDF
 
 ## DOCX
 
 - [x] Create DOCX
 - [x] Read DOCX
 - [x] Search DOCX
+- [x] Edit DOCX
+- [x] Add headings
+- [x] Add tables
+- [x] Add images
 
 ## XLSX
 
@@ -858,11 +945,16 @@ Implemented in the repository so far:
 - [x] Edit cells
 - [x] Formulas
 - [x] Multiple sheets foundation
+- [x] Tables
 
 ## PPTX
 
 - [x] Create PPTX
 - [x] Read PPTX
+- [x] Edit PPTX (replace text on slides and notes)
+- [x] Add images
+- [x] Add charts
+- [x] Apply themes
 
 ## General Files
 
@@ -878,6 +970,7 @@ Implemented in the repository so far:
 - [x] Copy
 - [x] Delete with confirmation
 - [x] File watcher
+- [x] Markdown
 
 ---
 
@@ -895,6 +988,47 @@ Implemented in the repository so far:
 - [x] Wi-Fi information
 - [x] Running processes
 - [x] Uptime
+- [x] Disk health
+- [x] Battery
+- [x] Running services
+- [x] Docker stats
+- [x] Alerts
+- [x] History graphs
+
+---
+
+# DLNA / UPnP
+
+- [x] Discover DLNA devices
+- [x] Discover media renderers
+- [x] Discover media servers
+- [x] Browse media
+- [x] Play media
+- [x] Pause
+- [x] Stop
+- [x] Volume
+- [x] Read playback state
+
+---
+
+# Authentication / Security
+
+- [x] TLS (TLS_CERT_FILE / TLS_KEY_FILE; not yet tried with a real certificate)
+- [x] Secure WebSocket (wss when TLS is on)
+- [x] OS keychain support (Windows DPAPI, Linux Secret Service)
+- [x] Local user accounts
+- [x] Device pairing code
+- [x] QR pairing
+- [x] Refresh tokens
+- [x] Session expiry
+- [x] Device revoke
+- [x] Integration revoke
+- [x] Secret encryption
+- [x] Audit logs
+- [x] Emergency disable
+- [x] Local-only mode
+- [x] LAN-only remote control
+- [x] Permission profiles
 
 ---
 
@@ -903,3 +1037,43 @@ Implemented in the repository so far:
 ## Stage 5
 
 - [x] Tasmota foundation
+
+---
+
+# Desktop HUD, World View and AI switching
+
+## Desktop app
+
+- [x] Iron Man-style HUD theme, arc reactor and holographic pop-up windows
+- [x] Home dashboard: AI providers, live system monitor, browser workspace, quick apps, media, smart home, activity, notifications
+- [x] Pages for every area, with the Core URL and token editable at runtime
+- [x] Windows and Linux builds
+
+## World View
+
+- [x] 3D globe with terrain, base maps and display looks
+- [x] ADS-B flights, emergencies, military, aircraft search and cockpit view
+- [x] Local ADS-B receiver support
+- [x] Satellites, orbits and ISS pass predictions
+- [x] Earthquakes, weather radar timeline and hurricanes
+- [x] NDBC ocean stations
+- [x] Amateur radio repeaters
+- [x] Historic storm reports (SPC)
+- [x] Airport ATC frequencies and SDR listening (RTL-SDR, HackRF)
+- [x] Live TV channels
+- [x] Turbulence and icing PIREPs
+- [x] Ships (AIS, with a key)
+- [x] Voice and chat control of the globe
+
+## AI providers
+
+- [x] Saved provider profiles with keys in the vault
+- [x] Switch provider while running, kept across restarts
+- [x] Test a provider and list its models before saving
+- [x] AI Providers page and switching from the Home panel
+
+## Voice
+
+- [x] The Core runs the voice satellite on its own computer, so "Hey Jarvis" works out of the box
+- [x] Automatic Python environment, requirements and model setup
+- [x] Satellite status and start / stop / restart in the app

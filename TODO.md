@@ -12,7 +12,6 @@ Completed items live in `DONE.md`.
 
 ## sherpa-onnx
 
-- [ ] Add TTS
 - [ ] Add ARM64 support
 - [ ] Add Raspberry Pi testing
 - [ ] Add Android support
@@ -21,8 +20,6 @@ Completed items live in `DONE.md`.
 
 ## Piper
 
-- [ ] Add local voice model selection
-- [ ] Add UK English voices
 - [ ] Add Raspberry Pi support
 - [ ] Add Windows support
 - [ ] Add Linux support
@@ -124,48 +121,13 @@ Completed items live in `DONE.md`.
 
 ---
 
-# Jellyfin
-
-- [ ] Add username/password pairing
-- [ ] Browse media
-- [ ] Play media
-- [ ] Pause
-- [ ] Resume
-- [ ] Select playback device
-- [ ] Continue watching
-- [ ] Recently added
-- [ ] User profiles
-- [ ] Library status
-
----
 
 # Plex
 
-- [ ] Discover Plex servers
-- [ ] Play media
-- [ ] Pause
-- [ ] Resume
-- [ ] Stop
-- [ ] Choose player
-- [ ] Continue watching
-- [ ] Recently added
 - [ ] Plex account support
 
 ---
 
-# Kodi
-
-- [ ] Play
-- [ ] Pause
-- [ ] Resume
-- [ ] Stop
-- [ ] Navigation controls
-- [ ] Volume
-- [ ] Search library
-- [ ] Open media
-- [ ] Read now playing
-
----
 
 # Chromecast / Google Cast
 
@@ -181,30 +143,10 @@ Completed items live in `DONE.md`.
 
 ---
 
-# DLNA / UPnP
-
-- [ ] Discover DLNA devices
-- [ ] Discover media renderers
-- [ ] Discover media servers
-- [ ] Browse media
-- [ ] Play media
-- [ ] Pause
-- [ ] Stop
-- [ ] Volume
-- [ ] Read playback state
-
----
 
 # Discord
 
 - [ ] Discord OAuth
-- [ ] Search messages
-- [ ] Reply to message
-- [ ] Read DMs
-- [ ] Send DM
-- [ ] Read mentions
-- [ ] Notification summary
-- [ ] Voice-channel presence where supported
 - [ ] User OAuth mode
 
 ---
@@ -381,7 +323,6 @@ Completed items live in `DONE.md`.
 
 - [ ] Raspberry Pi OS support
 - [ ] Debian ARM64 support
-- [ ] Headless mode
 - [ ] Lightweight UI mode
 - [ ] USB microphone support
 - [ ] USB speaker support
@@ -394,8 +335,6 @@ Completed items live in `DONE.md`.
 - [ ] Local alarms
 - [ ] Local timers
 - [ ] Kiosk mode
-- [ ] Auto-start service
-- [ ] Watchdog
 - [ ] Offline mode
 
 ---
@@ -474,31 +413,7 @@ Completed items live in `DONE.md`.
 
 ---
 
-# SSH
 
-- [ ] Agent support
-- [ ] Host key verification
-- [ ] Stream output
-- [ ] Upload file
-- [ ] Download file
-- [ ] SFTP browser
-- [ ] Remote service control
-- [ ] Remote logs
-- [ ] Secure credential storage
-
----
-
-# Remote Jarvis Agents
-
-- [ ] TLS
-- [ ] Mutual authentication
-- [ ] Remote screenshots
-- [ ] Remote notifications
-- [ ] Remote file transfer
-- [ ] Remote power actions
-- [ ] Per-device permissions
-
----
 
 # Notifications
 
@@ -517,14 +432,6 @@ Completed items live in `DONE.md`.
 
 # Maps / Directions
 
-- [ ] Location provider interface
-- [ ] Get directions
-- [ ] Travel time
-- [ ] Distance
-- [ ] Saved locations
-- [ ] Home
-- [ ] Work / college custom location
-- [ ] Open route externally
 - [ ] Future Android navigation integration
 
 ---
@@ -543,8 +450,6 @@ Completed items live in `DONE.md`.
 
 # Reminders
 
-- [ ] Device-state reminder
-- [ ] Presence reminder
 - [ ] Location reminder
 - [ ] Cross-device sync
 
@@ -552,7 +457,6 @@ Completed items live in `DONE.md`.
 
 # Notes
 
-- [ ] Voice-created notes
 - [ ] Sync between devices
 
 ---
@@ -563,12 +467,6 @@ Completed items live in `DONE.md`.
 
 ---
 
-# Routines
-
-- [ ] Device trigger
-- [ ] Presence trigger
-
----
 
 # IF / THEN Automation Engine
 
@@ -622,19 +520,9 @@ Completed items live in `DONE.md`.
 
 # Device Discovery
 
-- [ ] mDNS
-- [ ] SSDP
-- [ ] UPnP
 - [ ] MQTT discovery
 - [ ] Home Assistant discovery
-- [ ] Jarvis agent discovery
 - [ ] Chromecast discovery
-- [ ] DLNA discovery
-- [ ] Manual device add
-- [ ] Device naming
-- [ ] Room assignment
-- [ ] Device icons
-- [ ] Device online/offline state
 
 ---
 
@@ -650,49 +538,16 @@ Completed items live in `DONE.md`.
 
 # File Integrations
 
-## PDF
-
-- [ ] Summarise PDF
-- [ ] Add images
-- [ ] Add tables
-- [ ] Export PDF
-
-## DOCX
-
-- [ ] Edit DOCX
-- [ ] Add headings
-- [ ] Add tables
-- [ ] Add images
-
 ## XLSX
 
-- [ ] Tables
 - [ ] Charts
 
 ## PPTX
 
-- [ ] Edit PPTX
 - [ ] Add slides
-- [ ] Add images
-- [ ] Add charts
-- [ ] Apply themes
-
-## General Files
-
-- [ ] Markdown
 
 ---
 
-# System Monitoring
-
-- [ ] Disk health
-- [ ] Battery
-- [ ] Running services
-- [ ] Docker stats
-- [ ] Alerts
-- [ ] History graphs
-
----
 
 # Home Presence
 
@@ -710,25 +565,9 @@ Completed items live in `DONE.md`.
 
 # Authentication / Security
 
-- [ ] Local user accounts
-- [ ] Device pairing code
-- [ ] QR pairing
-- [ ] TLS
-- [ ] Secure WebSocket
-- [ ] Refresh tokens
-- [ ] Session expiry
-- [ ] Device revoke
-- [ ] Integration revoke
-- [ ] Secret encryption
-- [ ] OS keychain support
 - [ ] Android secure storage
 - [ ] macOS Keychain
 - [ ] Future iOS Keychain
-- [ ] Audit logs
-- [ ] Emergency disable
-- [ ] Local-only mode
-- [ ] LAN-only remote control
-- [ ] Permission profiles
 
 ---
 

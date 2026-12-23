@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:web_socket_channel/web_socket_channel.dart';
@@ -15,14 +16,26 @@ class JarvisReply {
   final List<dynamic> trace;
 }
 
+/// An error from the Core, with its HTTP status and any approval it asked for.
+class JarvisException implements Exception {
+  JarvisException(this.status, this.message, {this.approval});
+
+  final int status;
+  final String message;
+  final Map<String, dynamic>? approval;
+
+  @override
+  String toString() => message;
+}
+
 class JarvisClient {
   JarvisClient({
     required this.baseUrl,
     this.apiToken = '',
   });
 
-  final String baseUrl;
-  final String apiToken;
+  String baseUrl;
+  String apiToken;
   String? conversationId;
 
   Map<String, String> get _headers => {
@@ -36,123 +49,201 @@ class JarvisClient {
 
   Uri _uri(String path) => Uri.parse('$baseUrl$path');
 
-  Future<Map<String, dynamic>> health() async {
-    final response = await http.get(_uri('/health'), headers: _headers);
-    return _json(response);
+  // ------------------------------------------------------------ generic calls
+
+  Future<Map<String, dynamic>> getJson(String path) async =>
+      _json(await http.get(_uri(path), headers: _headers));
+
+  Future<Map<String, dynamic>> postJson(String path, [Object? body]) async =>
+      _json(await http.post(
+        _uri(path),
+        headers: _jsonHeaders,
+        body: jsonEncode(body ?? {}),
+      ));
+
+  Future<Map<String, dynamic>> deleteJson(String path) async =>
+      _json(await http.delete(_uri(path), headers: _headers));
+
+  Future<List<dynamic>> _list(String path, String key) async =>
+      (await getJson(path))[key] as List<dynamic>? ?? [];
+
+  // ------------------------------------------------------------ status
+
+  Future<Map<String, dynamic>> health() => getJson('/health');
+
+  Future<Map<String, dynamic>> monitorLive() => getJson('/api/v1/monitor/live');
+
+  Future<List<dynamic>> monitorHistory(String metric,
+      {double hours = 1, int points = 60}) async {
+    final json = await getJson(
+        '/api/v1/monitor/history?metric=$metric&hours=$hours&points=$points');
+    return json['series'] as List<dynamic>? ?? [];
   }
 
-  Future<List<dynamic>> integrations() async {
-    final response = await http.get(_uri('/api/v1/integrations'), headers: _headers);
-    return (_json(response)['integrations'] as List<dynamic>? ?? []);
-  }
+  Future<List<dynamic>> audit({int limit = 30}) =>
+      _list('/api/v1/audit?limit=$limit', 'entries');
 
-  Future<Map<String, dynamic>> reconnectIntegration(String id) async {
-    final response = await http.post(
-      _uri('/api/v1/integrations/$id/reconnect'),
-      headers: _headers,
-    );
-    return _json(response);
-  }
+  Future<Map<String, dynamic>> aiProviders() => getJson('/api/v1/ai/providers');
 
-  Future<List<dynamic>> integrationLogs(String id, {int limit = 20}) async {
-    final response = await http.get(
-      _uri('/api/v1/integrations/$id/logs?limit=$limit'),
-      headers: _headers,
-    );
-    return (_json(response)['logs'] as List<dynamic>? ?? []);
-  }
+  Future<Map<String, dynamic>> voice() => getJson('/api/v1/voice');
 
-  Future<Map<String, dynamic>> mediaStatus() async {
-    final response = await http.get(_uri('/api/v1/media/status'), headers: _headers);
-    return _json(response);
-  }
+  // ------------------------------------------------------------ AI profiles
 
-  /// [action] is `pause`, `resume`, `stop`, `next` or `previous`.
-  Future<Map<String, dynamic>> mediaAction(String action) async {
-    final response = await http.post(
-      _uri('/api/v1/media/$action'),
-      headers: _jsonHeaders,
-      body: '{}',
-    );
-    return _json(response);
-  }
+  /// {active, model, profiles, presets}
+  Future<Map<String, dynamic>> aiProfiles() => getJson('/api/v1/ai/profiles');
 
-  Future<List<dynamic>> timers() async {
-    final response = await http.get(_uri('/api/v1/timers'), headers: _headers);
-    return (_json(response)['timers'] as List<dynamic>? ?? []);
-  }
+  Future<Map<String, dynamic>> saveAiProfile(Map<String, dynamic> profile) =>
+      postJson('/api/v1/ai/profiles', profile);
 
-  Future<List<dynamic>> alarms() async {
-    final response = await http.get(_uri('/api/v1/alarms'), headers: _headers);
-    return (_json(response)['alarms'] as List<dynamic>? ?? []);
-  }
+  Future<Map<String, dynamic>> deleteAiProfile(String id) =>
+      deleteJson('/api/v1/ai/profiles/${Uri.encodeComponent(id)}');
 
-  Future<List<dynamic>> reminders() async {
-    final response = await http.get(_uri('/api/v1/reminders'), headers: _headers);
-    return (_json(response)['reminders'] as List<dynamic>? ?? []);
-  }
+  Future<Map<String, dynamic>> activateAiProfile(String id) =>
+      postJson('/api/v1/ai/profiles/${Uri.encodeComponent(id)}/activate');
 
-  Future<List<dynamic>> notifications({bool unreadOnly = false}) async {
-    final response = await http.get(
-      _uri('/api/v1/notifications?unreadOnly=$unreadOnly'),
-      headers: _headers,
-    );
-    return (_json(response)['notifications'] as List<dynamic>? ?? []);
-  }
+  /// Tests a saved profile ({id}) or unsaved settings.
+  Future<Map<String, dynamic>> testAiProfile(
+          Map<String, dynamic> input) async =>
+      (await postJson('/api/v1/ai/profiles/test', input))['result']
+          as Map<String, dynamic>;
 
-  Future<List<dynamic>> devices() async {
-    final response = await http.get(_uri('/api/v1/devices'), headers: _headers);
-    return (_json(response)['devices'] as List<dynamic>? ?? []);
-  }
+  Future<List<dynamic>> aiProfileModels(Map<String, dynamic> input) async =>
+      (await postJson('/api/v1/ai/profiles/models', input))['models']
+          as List<dynamic>? ??
+      [];
 
-  Future<List<dynamic>> approvals() async {
-    final response = await http.get(_uri('/api/v1/approvals'), headers: _headers);
-    return (_json(response)['approvals'] as List<dynamic>? ?? []);
-  }
+  // ------------------------------------------------------------ local satellite
 
-  /// [decision] is `once`, `always` or `deny`.
-  Future<Map<String, dynamic>> resolveApproval(String id, String decision) async {
-    final response = await http.post(
-      _uri('/api/v1/approvals/$id'),
-      headers: _jsonHeaders,
-      body: jsonEncode({'decision': decision}),
-    );
-    return _json(response);
-  }
+  Future<Map<String, dynamic>> localSatellite() =>
+      getJson('/api/v1/voice/satellite/local');
 
-  Future<List<dynamic>> accounts() async {
-    final response = await http.get(_uri('/api/v1/oauth'), headers: _headers);
-    return (_json(response)['providers'] as List<dynamic>? ?? []);
-  }
+  /// [action] is start, stop or restart.
+  Future<Map<String, dynamic>> localSatelliteAction(String action) =>
+      postJson('/api/v1/voice/satellite/local/$action');
+
+  Future<Map<String, dynamic>> securityStatus() =>
+      getJson('/api/v1/security/status');
+
+  Future<void> emergencyStop() =>
+      postJson('/api/v1/security/emergency-stop', {'reason': 'Dashboard'});
+
+  Future<void> resume() => postJson('/api/v1/security/resume');
+
+  // ------------------------------------------------------------ integrations
+
+  Future<List<dynamic>> integrations() =>
+      _list('/api/v1/integrations', 'integrations');
+
+  Future<Map<String, dynamic>> reconnectIntegration(String id) =>
+      postJson('/api/v1/integrations/$id/reconnect');
+
+  Future<Map<String, dynamic>> testIntegration(String id) =>
+      postJson('/api/v1/integrations/$id/test');
+
+  Future<List<dynamic>> integrationLogs(String id, {int limit = 20}) =>
+      _list('/api/v1/integrations/$id/logs?limit=$limit', 'logs');
+
+  Future<List<dynamic>> accounts() => _list('/api/v1/oauth', 'providers');
 
   /// Opens the sign-in page in the browser of the computer running the Core.
-  Future<Map<String, dynamic>> connectAccount(String id) async {
-    final response = await http.post(
-      _uri('/api/v1/oauth/$id/start'),
-      headers: _jsonHeaders,
-      body: jsonEncode({'open': true}),
-    );
-    return _json(response);
+  Future<Map<String, dynamic>> connectAccount(String id) =>
+      postJson('/api/v1/oauth/$id/start', {'open': true});
+
+  Future<void> disconnectAccount(String id) => deleteJson('/api/v1/oauth/$id');
+
+  // ------------------------------------------------------------ media
+
+  Future<Map<String, dynamic>> mediaStatus() => getJson('/api/v1/media/status');
+
+  /// [action] is `pause`, `resume`, `stop`, `next` or `previous`.
+  Future<Map<String, dynamic>> mediaAction(String action) =>
+      postJson('/api/v1/media/$action');
+
+  Future<List<dynamic>> mediaQueue() async {
+    final json = await getJson('/api/v1/media/queue');
+    return json['queue'] as List<dynamic>? ??
+        json['tracks'] as List<dynamic>? ??
+        [];
   }
 
-  Future<void> disconnectAccount(String id) async {
-    final response = await http.delete(
-      _uri('/api/v1/oauth/$id'),
-      headers: _headers,
-    );
-    _json(response);
+  String mediaArtUrl(String trackId) =>
+      '$baseUrl/api/v1/media/tracks/$trackId/art';
+
+  // ------------------------------------------------------------ assistant data
+
+  Future<List<dynamic>> timers() => _list('/api/v1/timers', 'timers');
+  Future<List<dynamic>> alarms() => _list('/api/v1/alarms', 'alarms');
+  Future<List<dynamic>> reminders() => _list('/api/v1/reminders', 'reminders');
+  Future<List<dynamic>> devices() => _list('/api/v1/devices', 'devices');
+  Future<List<dynamic>> approvals() => _list('/api/v1/approvals', 'approvals');
+  Future<List<dynamic>> routines() => _list('/api/v1/routines', 'routines');
+  Future<List<dynamic>> memories() => _list('/api/v1/memories', 'memories');
+  Future<List<dynamic>> notes() => _list('/api/v1/notes', 'notes');
+  Future<List<dynamic>> tools() => _list('/api/v1/tools', 'tools');
+  Future<List<dynamic>> permissionProfiles() =>
+      _list('/api/v1/permissions/profiles', 'profiles');
+
+  Future<List<dynamic>> notifications({bool unreadOnly = false}) =>
+      _list('/api/v1/notifications?unreadOnly=$unreadOnly', 'notifications');
+
+  Future<void> markNotificationRead(int id, bool read) async {
+    _json(await http.patch(
+      _uri('/api/v1/notifications/$id'),
+      headers: _jsonHeaders,
+      body: jsonEncode({'read': read}),
+    ));
   }
+
+  Future<void> readAllNotifications() =>
+      postJson('/api/v1/notifications/read-all');
+
+  Future<void> runRoutine(dynamic id) => postJson('/api/v1/routines/$id/run');
+
+  Future<void> deleteMemory(dynamic id) => deleteJson('/api/v1/memories/$id');
+
+  Future<void> applyProfile(String name) =>
+      postJson('/api/v1/permissions/profiles/$name/apply');
+
+  /// [decision] is `once`, `always` or `deny`.
+  Future<Map<String, dynamic>> resolveApproval(String id, String decision) =>
+      postJson('/api/v1/approvals/$id', {'decision': decision});
+
+  Future<List<dynamic>> homeAssistantStates() async {
+    final response = await http.get(_uri('/api/v1/home-assistant/states'),
+        headers: _headers);
+    if (response.statusCode == 503) return [];
+    final body = jsonDecode(_check(response).body);
+    return body is List ? body : (body['states'] as List<dynamic>? ?? []);
+  }
+
+  Future<void> homeAssistantSet(String entityId, bool on) => postJson(
+      '/api/v1/home-assistant/entity',
+      {'entityId': entityId, 'action': on ? 'on' : 'off'});
+
+  /// Runs a tool. An "ask" tool throws a [JarvisException] carrying the approval.
+  Future<dynamic> runTool(String name, [Map<String, dynamic>? input]) async {
+    final json =
+        await postJson('/api/v1/tools/$name/execute', {'input': input ?? {}});
+    return json['result'];
+  }
+
+  Future<void> speak(String text) =>
+      postJson('/api/v1/voice/speak', {'text': text});
+
+  Future<Uint8List?> browserPreview() async {
+    final response =
+        await http.get(_uri('/api/v1/browser/preview.png'), headers: _headers);
+    if (response.statusCode != 200) return null;
+    return response.bodyBytes;
+  }
+
+  // ------------------------------------------------------------ chat
 
   Future<JarvisReply> chat(String message) async {
-    final response = await http.post(
-      _uri('/api/v1/chat'),
-      headers: _jsonHeaders,
-      body: jsonEncode({
-        'message': message,
-        if (conversationId != null) 'conversationId': conversationId,
-      }),
-    );
-    final json = _json(response);
+    final json = await postJson('/api/v1/chat', {
+      'message': message,
+      if (conversationId != null) 'conversationId': conversationId,
+    });
     conversationId = json['conversationId']?.toString() ?? conversationId;
     return JarvisReply(
       content: (json['content'] ?? '').toString(),
@@ -165,15 +256,6 @@ class JarvisClient {
     conversationId = null;
   }
 
-  Future<void> markNotificationRead(int id, bool read) async {
-    final response = await http.patch(
-      _uri('/api/v1/notifications/$id'),
-      headers: _jsonHeaders,
-      body: jsonEncode({'read': read}),
-    );
-    _json(response);
-  }
-
   WebSocketChannel events() {
     final httpUri = Uri.parse(baseUrl);
     final wsUri = httpUri.replace(
@@ -184,12 +266,28 @@ class JarvisClient {
     return WebSocketChannel.connect(wsUri);
   }
 
-  Map<String, dynamic> _json(http.Response response) {
+  http.Response _check(http.Response response) {
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw Exception(
-        'Jarvis HTTP ${response.statusCode}: ${response.body}',
-      );
+      String message = 'Jarvis HTTP ${response.statusCode}';
+      Map<String, dynamic>? approval;
+      try {
+        final body = jsonDecode(response.body);
+        if (body is Map<String, dynamic>) {
+          message = (body['error'] ?? body['message'] ?? message).toString();
+          approval = body['approval'] as Map<String, dynamic>?;
+        }
+      } catch (_) {
+        if (response.body.isNotEmpty) message = '$message: ${response.body}';
+      }
+      throw JarvisException(response.statusCode, message, approval: approval);
     }
-    return jsonDecode(response.body) as Map<String, dynamic>;
+    return response;
+  }
+
+  Map<String, dynamic> _json(http.Response response) {
+    _check(response);
+    if (response.body.isEmpty) return {};
+    final body = jsonDecode(response.body);
+    return body is Map<String, dynamic> ? body : {'data': body};
   }
 }

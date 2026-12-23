@@ -1,0 +1,786 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JARVIS · World View</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Ccircle cx=%228%22 cy=%228%22 r=%226%22 fill=%22none%22 stroke=%22%231ed6ff%22 stroke-width=%222%22/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css">
+<script src="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.20/dist/hls.min.js"></script>
+<style>
+  :root {
+    --bg: #020814; --panel: rgba(6, 21, 40, .86); --panel-hi: rgba(10, 33, 64, .92);
+    --cyan: #1ed6ff; --cyan-hi: #8ff0ff; --blue: #1a73ff; --text: #ddf4ff; --dim: #7d9db8; --faint: #3c5670;
+    --green: #2bff88; --amber: #ffb020; --red: #ff3b5c; --purple: #b45cff;
+    --cut: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.35 "Segoe UI", Roboto, system-ui, sans-serif; overflow: hidden; }
+  #map { position: absolute; inset: 0; }
+  #map.flir canvas { filter: grayscale(1) contrast(1.7) brightness(1.15); }
+  #map.nvg canvas { filter: grayscale(1) brightness(1.35) sepia(1) hue-rotate(55deg) saturate(4) contrast(1.15); }
+  #map.noir canvas { filter: grayscale(1) contrast(1.35) brightness(.95); }
+  #map.crt canvas { filter: contrast(1.25) saturate(1.3) brightness(1.05); }
+  #fx { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+  #fx.crt { background: repeating-linear-gradient(0deg, rgba(0,0,0,.28) 0 1px, transparent 1px 3px); box-shadow: inset 0 0 180px rgba(0,0,0,.85); }
+  #fx.nvg { background: radial-gradient(circle, transparent 55%, rgba(0,0,0,.85) 100%); }
+  #fx.flir { background: radial-gradient(circle, transparent 60%, rgba(0,0,0,.55) 100%); }
+  #detect { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+
+  .hud { position: absolute; z-index: 5; background: var(--panel); clip-path: var(--cut); border: 1px solid rgba(30,214,255,.45);
+         box-shadow: 0 0 18px rgba(30,214,255,.18) inset; backdrop-filter: blur(6px); }
+  .hud h3 { margin: 0 0 8px; color: var(--cyan-hi); font-size: 13px; letter-spacing: 1.5px; text-transform: uppercase; text-shadow: 0 0 8px var(--cyan); display: flex; align-items: center; gap: 8px; }
+  .hud h3 small { margin-left: auto; color: var(--dim); letter-spacing: 0; text-transform: none; text-shadow: none; font-weight: 400; }
+  button, select, input { font: inherit; color: var(--text); background: rgba(30,214,255,.08); border: 1px solid rgba(30,214,255,.5); padding: 5px 9px; outline: none; }
+  button { cursor: pointer; }
+  button:hover { background: rgba(30,214,255,.2); }
+  button.on { background: linear-gradient(90deg, rgba(26,115,255,.55), rgba(30,214,255,.12)); border-color: var(--cyan); color: #fff; box-shadow: 0 0 10px rgba(30,214,255,.35); }
+  button.danger { border-color: var(--red); background: rgba(255,59,92,.12); }
+  input::placeholder { color: var(--faint); }
+  select option { background: #061528; }
+
+  #top { left: 12px; right: 12px; top: 10px; height: 54px; display: flex; align-items: center; gap: 12px; padding: 0 14px; }
+  #brand { font-weight: 800; font-size: 20px; letter-spacing: 3px; color: var(--cyan-hi); text-shadow: 0 0 12px var(--cyan); white-space: nowrap; }
+  #brand span { font-size: 11px; color: var(--dim); letter-spacing: 2px; margin-left: 8px; font-weight: 600; }
+  #search { width: 210px; min-width: 120px; flex-shrink: 1; }
+  #views, #looks { display: flex; flex-shrink: 0; }
+  @media (max-width: 1500px) { #status { display: none; } #brand span { display: none; } }
+  #looks button, #views button { padding: 4px 8px; font-size: 12px; }
+  #clock { margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #clock b { font-size: 17px; color: #fff; text-shadow: 0 0 8px var(--cyan); }
+  #status { display: flex; gap: 10px; color: var(--dim); white-space: nowrap; }
+  #status b { color: var(--cyan-hi); }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px currentColor; margin-right: 6px; }
+
+  #layers { left: 12px; top: 76px; width: 250px; bottom: 76px; padding: 12px; overflow-y: auto; }
+  .group { margin-bottom: 12px; }
+  .group > div:first-child { color: var(--dim); font-size: 11px; letter-spacing: 2px; margin-bottom: 6px; }
+  .layer { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; margin-bottom: 4px; padding: 6px 8px; }
+  .layer .n { margin-left: auto; color: var(--cyan-hi); font-size: 11px; }
+  .sub { padding: 4px 0 8px 8px; display: none; gap: 6px; flex-wrap: wrap; }
+  .sub.show { display: flex; }
+  .sub input, .sub select { padding: 3px 6px; font-size: 12px; }
+
+  #card { right: 12px; top: 76px; width: 340px; max-height: calc(100% - 160px); padding: 14px; overflow-y: auto; display: none; }
+  #card.show { display: block; }
+  #card h3 { padding-right: 18px; }
+  #card table { width: 100%; border-collapse: collapse; margin: 6px 0; }
+  #card td { padding: 3px 0; border-bottom: 1px solid rgba(30,214,255,.1); vertical-align: top; }
+  #card td:first-child { color: var(--dim); width: 42%; }
+  #card .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  #card .list div { padding: 4px 6px; border-left: 2px solid var(--cyan); margin: 3px 0; background: rgba(10,33,64,.5); cursor: pointer; }
+  #card .list div:hover { background: rgba(30,214,255,.15); }
+  .x { position: absolute; right: 10px; top: 8px; cursor: pointer; color: var(--dim); }
+
+  #ask { left: 50%; transform: translateX(-50%); bottom: 12px; width: min(720px, calc(100% - 560px)); min-width: 360px; padding: 8px; display: flex; gap: 8px; }
+  #ask input { flex: 1; padding: 8px 10px; font-size: 14px; }
+  #timeline { left: 274px; bottom: 76px; padding: 8px 12px; display: none; align-items: center; gap: 10px; }
+  #timeline.show { display: flex; }
+  #timeline input[type=range] { width: 260px; accent-color: var(--cyan); }
+
+  #popups { position: absolute; z-index: 9; right: 12px; bottom: 76px; width: 380px; display: flex; flex-direction: column; gap: 10px; pointer-events: none; }
+  .pop { pointer-events: auto; padding: 12px 14px; animation: holo .6s cubic-bezier(.2,.9,.3,1.2); transform-origin: right center; }
+  .pop h4 { margin: 0 0 6px; color: var(--cyan-hi); letter-spacing: 2px; font-size: 12px; text-transform: uppercase; }
+  .pop p { margin: 0; white-space: pre-wrap; }
+  @keyframes holo { 0% { clip-path: inset(49% 0 49% 100%); opacity: 0; } 35% { clip-path: inset(49% 0 49% 0); opacity: 1; } 100% { clip-path: inset(0 0 0 0); } }
+
+  #tv { right: 12px; bottom: 76px; width: 420px; padding: 10px; display: none; }
+  #tv.show { display: block; }
+  #tv video { width: 100%; background: #000; aspect-ratio: 16 / 9; display: block; }
+  #hudOverlay { position: absolute; z-index: 4; inset: 0; pointer-events: none; display: none; color: var(--cyan-hi); font: 12px monospace; text-shadow: 0 0 6px var(--cyan); }
+  #hudOverlay.show { display: block; }
+  #hudOverlay .cross { position: absolute; left: 50%; top: 50%; width: 120px; height: 120px; margin: -60px; border: 1px solid rgba(143,240,255,.6); border-radius: 50%; }
+  #hudOverlay .cross::before, #hudOverlay .cross::after { content: ""; position: absolute; background: rgba(143,240,255,.6); }
+  #hudOverlay .cross::before { left: -40px; right: -40px; top: 50%; height: 1px; }
+  #hudOverlay .cross::after { top: -40px; bottom: -40px; left: 50%; width: 1px; }
+  #hudOverlay .tl { position: absolute; left: 280px; top: 80px; }
+  #hudOverlay .br { position: absolute; right: 370px; top: 80px; text-align: right; }
+  .maplibregl-ctrl-attrib { background: rgba(2,8,20,.7) !important; color: var(--dim); font-size: 10px; }
+  .maplibregl-ctrl-attrib a { color: var(--dim); }
+  .maplibregl-popup-content { background: var(--panel-hi); color: var(--text); border: 1px solid var(--cyan); }
+  ::-webkit-scrollbar { width: 4px; } ::-webkit-scrollbar-thumb { background: rgba(30,214,255,.35); }
+  #boot { position: absolute; inset: 0; z-index: 20; background: var(--bg); display: flex; align-items: center; justify-content: center; flex-direction: column; font-family: monospace; color: var(--dim); transition: opacity .8s; }
+  #boot b { color: var(--cyan-hi); font-size: 26px; letter-spacing: 6px; text-shadow: 0 0 14px var(--cyan); margin-bottom: 14px; font-family: "Segoe UI", sans-serif; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="fx"></div>
+<canvas id="detect"></canvas>
+<div id="hudOverlay"><div class="cross"></div><div class="tl" id="hudTl"></div><div class="br" id="hudBr"></div></div>
+
+<div id="boot"><b>JARVIS · WORLD VIEW</b><div id="bootLines"></div></div>
+
+<div id="top" class="hud">
+  <div id="brand">JARVIS<span>WORLD VIEW</span></div>
+  <input id="search" placeholder="Search a place, airport, flight or lat,lon">
+  <div id="views">
+    <button data-view="globe" class="on" title="Globe">Globe</button><button data-view="terrain" title="3D terrain">3D</button><button data-view="flat" title="Flat map">2D</button>
+  </div>
+  <select id="basemap" title="Base map">
+    <option value="dark">Dark</option><option value="night">Night lights</option><option value="satellite">Satellite</option><option value="streets">Streets</option>
+  </select>
+  <div id="looks">
+    <button data-look="" class="on">Normal</button><button data-look="flir">FLIR</button><button data-look="nvg">NVG</button><button data-look="crt">CRT</button><button data-look="noir">Noir</button>
+  </div>
+  <button id="detectBtn" title="Draw boxes and IDs on everything in view">Detect</button>
+  <button id="hudBtn" title="Military HUD">HUD</button>
+  <button id="homeBtn" title="Back to home">Home</button>
+  <button id="shareBtn" title="Copy a link to this view">Share</button>
+  <div id="status"></div>
+  <div id="clock"></div>
+</div>
+
+<div id="layers" class="hud">
+  <h3>Layers</h3>
+  <div class="group"><div>MOVEMENT</div>
+    <button class="layer" data-layer="flights">✈ Flights <span class="n" id="n-flights"></span></button>
+    <button class="layer" data-layer="military">⛨ Military &amp; emergencies <span class="n" id="n-military"></span></button>
+    <button class="layer" data-layer="satellites">🛰 Satellites <span class="n" id="n-satellites"></span></button>
+    <div class="sub" id="sub-satellites"><select id="satGroup"></select></div>
+    <button class="layer" data-layer="ships">⛴ Ships <span class="n" id="n-ships"></span></button>
+  </div>
+  <div class="group"><div>EVENTS</div>
+    <button class="layer" data-layer="quakes">◎ Earthquakes <span class="n" id="n-quakes"></span></button>
+    <button class="layer" data-layer="cyclones">🌀 Cyclones <span class="n" id="n-cyclones"></span></button>
+    <button class="layer" data-layer="history">⌛ Historic storms <span class="n" id="n-history"></span></button>
+    <div class="sub" id="sub-history"><input type="date" id="histDate" value="1999-05-03" min="2004-01-01"><select id="histDays"><option>1</option><option>2</option><option>3</option><option>7</option></select></div>
+  </div>
+  <div class="group"><div>WEATHER</div>
+    <button class="layer" data-layer="radar">☔ Rain radar <span class="n" id="n-radar"></span></button>
+    <button class="layer" data-layer="clouds">☁ Satellite imagery <span class="n">NASA</span></button>
+    <button class="layer" data-layer="pireps">≋ Turbulence reports <span class="n" id="n-pireps"></span></button>
+  </div>
+  <div class="group"><div>OCEAN</div>
+    <button class="layer" data-layer="buoys">⚓ Ocean stations <span class="n" id="n-buoys"></span></button>
+  </div>
+  <div class="group"><div>RADIO &amp; MEDIA</div>
+    <button class="layer" data-layer="repeaters">📡 Ham repeaters <span class="n" id="n-repeaters"></span></button>
+    <button class="layer" data-layer="atc">🎧 ATC near view</button>
+    <button class="layer" data-layer="tv">📺 Live TV</button>
+    <div class="sub" id="sub-tv"><input id="tvQuery" placeholder="Channel or country (GB)" style="width:100%"></div>
+  </div>
+  <div style="color:var(--faint);font-size:11px;margin-top:10px">Sources: adsb.lol, OpenSky, CelesTrak, USGS, RainViewer, NOAA NHC/SPC/NDBC/AWC, NASA GIBS, HearHam, OurAirports, iptv-org, aisstream.io. Not for navigation.</div>
+</div>
+
+<div id="card" class="hud"><span class="x" onclick="closeCard()">✕</span><div id="cardBody"></div></div>
+<div id="timeline" class="hud"><button id="radarPlay">▶</button><input type="range" id="radarSlider" min="0" max="0" value="0"><span id="radarTime"></span></div>
+<div id="tv" class="hud"><span class="x" onclick="stopTv()">✕</span><h3 id="tvTitle">Live TV</h3><video id="video" controls autoplay muted playsinline></video><div id="tvList" class="list" style="max-height:180px;overflow:auto;margin-top:6px"></div></div>
+<div id="ask" class="hud"><input id="askInput" placeholder="Ask the planet… “show me flights over London”, “when can I see the ISS?”"><button id="askBtn">Ask Jarvis</button></div>
+<div id="popups"></div>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------- setup
+const params = new URLSearchParams(location.search);
+const TOKEN = params.get("token") || localStorage.getItem("jarvis.token") || "";
+if (params.get("token")) localStorage.setItem("jarvis.token", TOKEN);
+const API = location.origin;
+const headers = TOKEN ? { authorization: `Bearer ${TOKEN}` } : {};
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+async function api(path, options = {}) {
+  const response = await fetch(API + path, { ...options, headers: { ...headers, ...(options.body ? { "content-type": "application/json" } : {}), ...(options.headers || {}) } });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) { const e = new Error(body.error || `HTTP ${response.status}`); e.status = response.status; e.body = body; throw e; }
+  return body;
+}
+
+const state = {
+  layers: new Set(), look: "", data: {}, selected: null, tracking: null, trail: [], home: null,
+  radar: { frames: [], index: 0, timer: null }, detect: false, hud: false, config: {}
+};
+
+function popup(title, text, { color = "var(--cyan)", ms = 9000, html = false } = {}) {
+  const el = document.createElement("div");
+  el.className = "hud pop";
+  el.style.borderColor = color;
+  el.innerHTML = `<h4 style="color:${color}">${esc(title)}</h4><p></p>`;
+  const p = el.querySelector("p");
+  if (html) p.innerHTML = text;
+  else { let i = 0; const step = Math.max(1, Math.round(text.length / 120)); const t = setInterval(() => { i += step; p.textContent = text.slice(0, i); if (i >= text.length) clearInterval(t); }, 16); }
+  $("popups").appendChild(el);
+  if (ms) setTimeout(() => el.remove(), ms);
+  return el;
+}
+
+// ---------------------------------------------------------------- map
+const BASEMAPS = {
+  // OpenStreetMap with its brightness inverted and colour removed: a dark map with no key.
+  dark: { tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"], attribution: "© OpenStreetMap contributors", paint: { "raster-brightness-min": 1, "raster-brightness-max": 0.08, "raster-saturation": -0.9, "raster-hue-rotate": 200, "raster-contrast": 0.15 } },
+  night: { tiles: ["https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default/2016-01-01/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png"], maxzoom: 8, attribution: "Black Marble: NASA Earth Observatory / GIBS" },
+  satellite: { tiles: ["https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg"], attribution: "Sentinel-2 cloudless by EOX (contains modified Copernicus Sentinel data 2016)" },
+  streets: { tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"], attribution: "© OpenStreetMap contributors" }
+};
+
+const map = new maplibregl.Map({
+  container: "map",
+  maxPitch: 85,
+  center: [0, 25],
+  zoom: 2.1,
+  attributionControl: { compact: true },
+  style: {
+    version: 8,
+    projection: { type: "globe" },
+    glyphs: "https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf",
+    sky: { "sky-color": "#04122a", "horizon-color": "#0a3a6b", "fog-color": "#020814", "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 0, 1, 6, 0.4, 10, 0] },
+    sources: {
+      base: { type: "raster", tiles: BASEMAPS.dark.tiles, tileSize: 256, maxzoom: 19, attribution: BASEMAPS.dark.attribution },
+      terrain: { type: "raster-dem", tiles: ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"], encoding: "terrarium", tileSize: 256, maxzoom: 14, attribution: "Terrain: Mapzen / AWS Open Data" }
+    },
+    layers: [
+      { id: "bg", type: "background", paint: { "background-color": "#020814" } },
+      { id: "base", type: "raster", source: "base", paint: BASEMAPS.dark.paint },
+      { id: "hillshade", type: "hillshade", source: "terrain", layout: { visibility: "none" }, paint: { "hillshade-shadow-color": "#000", "hillshade-highlight-color": "#1ed6ff", "hillshade-exaggeration": 0.35 } }
+    ]
+  }
+});
+
+function icon(draw, size = 48) {
+  const c = document.createElement("canvas"); c.width = c.height = size;
+  const g = c.getContext("2d"); g.fillStyle = "#fff"; g.translate(size / 2, size / 2); draw(g, size / 2);
+  return g.getImageData(0, 0, size, size);
+}
+
+const PLANE = (g, r) => {
+  g.beginPath();
+  g.moveTo(0, -r * .95); g.lineTo(r * .12, -r * .55); g.lineTo(r * .12, -r * .15); g.lineTo(r * .9, r * .25); g.lineTo(r * .9, r * .4);
+  g.lineTo(r * .12, r * .18); g.lineTo(r * .1, r * .62); g.lineTo(r * .35, r * .82); g.lineTo(r * .35, r * .92); g.lineTo(0, r * .8);
+  g.lineTo(-r * .35, r * .92); g.lineTo(-r * .35, r * .82); g.lineTo(-r * .1, r * .62); g.lineTo(-r * .12, r * .18); g.lineTo(-r * .9, r * .4);
+  g.lineTo(-r * .9, r * .25); g.lineTo(-r * .12, -r * .15); g.lineTo(-r * .12, -r * .55); g.closePath(); g.fill();
+};
+
+map.on("load", async () => {
+  map.addImage("plane", icon(PLANE), { sdf: true });
+  map.addImage("sat", icon((g, r) => { g.fillRect(-r * .25, -r * .25, r * .5, r * .5); g.fillRect(-r * .95, -r * .12, r * .6, r * .24); g.fillRect(r * .35, -r * .12, r * .6, r * .24); }), { sdf: true });
+  map.addImage("ship", icon((g, r) => { g.beginPath(); g.moveTo(0, -r * .9); g.lineTo(r * .4, r * .6); g.lineTo(0, r * .35); g.lineTo(-r * .4, r * .6); g.closePath(); g.fill(); }), { sdf: true });
+  map.addImage("storm", icon((g, r) => { g.lineWidth = r * .22; g.strokeStyle = "#fff"; g.beginPath(); g.arc(0, 0, r * .45, 0, Math.PI * 1.5); g.stroke(); g.beginPath(); g.arc(0, 0, r * .18, 0, Math.PI * 2); g.fill(); }), { sdf: true });
+
+  const empty = { type: "FeatureCollection", features: [] };
+  for (const id of ["flights", "military", "satellites", "orbit", "trail", "ships", "quakes", "cyclones", "history", "buoys", "repeaters", "pireps", "marker"]) map.addSource(id, { type: "geojson", data: empty });
+
+  map.addLayer({ id: "orbit", type: "line", source: "orbit", paint: { "line-color": "#b45cff", "line-width": 1.5, "line-dasharray": [2, 2] } });
+  map.addLayer({ id: "trail", type: "line", source: "trail", paint: { "line-color": "#8ff0ff", "line-width": 2, "line-opacity": .8 } });
+  map.addLayer({ id: "quakes", type: "circle", source: "quakes", paint: {
+    "circle-radius": ["interpolate", ["linear"], ["get", "magnitude"], 2.5, 4, 5, 10, 8, 26],
+    "circle-color": ["interpolate", ["linear"], ["get", "magnitude"], 2.5, "#ffb020", 5, "#ff6a3d", 7, "#ff3b5c"],
+    "circle-opacity": .45, "circle-stroke-color": "#ffb020", "circle-stroke-width": 1.2 } });
+  map.addLayer({ id: "history", type: "circle", source: "history", paint: {
+    "circle-radius": 5, "circle-stroke-width": 1, "circle-stroke-color": "#000",
+    "circle-color": ["match", ["get", "kind"], "tornado", "#ff3b5c", "hail", "#1ed6ff", "#2bff88"] } });
+  map.addLayer({ id: "buoys", type: "circle", source: "buoys", paint: { "circle-radius": 4, "circle-color": "#1a73ff", "circle-stroke-color": "#8ff0ff", "circle-stroke-width": 1 } });
+  map.addLayer({ id: "repeaters", type: "circle", source: "repeaters", paint: { "circle-radius": 3.5, "circle-color": "#b45cff", "circle-stroke-color": "#fff", "circle-stroke-width": .5 } });
+  map.addLayer({ id: "pireps", type: "circle", source: "pireps", paint: { "circle-radius": 6,
+    "circle-color": ["match", ["get", "turbulence"], ["SEV", "MOD-SEV"], "#ff3b5c", ["EXTM", "SEV-EXTM"], "#b45cff", ["LGT"], "#ffe14d", ["MOD", "LGT-MOD"], "#ff8c1a", "#9aa7b4"],
+    "circle-stroke-color": "#000", "circle-stroke-width": 1 } });
+  map.addLayer({ id: "cyclones", type: "symbol", source: "cyclones", layout: { "icon-image": "storm", "icon-size": .8, "icon-allow-overlap": true, "text-field": ["get", "name"], "text-font": ["Open Sans Semibold"], "text-size": 12, "text-offset": [0, 1.6] }, paint: { "icon-color": "#ff3b5c", "text-color": "#ffb020", "text-halo-color": "#000", "text-halo-width": 1 } });
+  map.addLayer({ id: "ships", type: "symbol", source: "ships", layout: { "icon-image": "ship", "icon-size": .35, "icon-rotate": ["coalesce", ["get", "heading"], ["get", "course"], 0], "icon-rotation-alignment": "map", "icon-allow-overlap": true }, paint: { "icon-color": "#2bff88" } });
+  map.addLayer({ id: "satellites", type: "symbol", source: "satellites", layout: { "icon-image": "sat", "icon-size": .32, "icon-allow-overlap": true, "text-field": ["step", ["zoom"], "", 3, ["get", "name"]], "text-font": ["Open Sans Semibold"], "text-size": 10, "text-offset": [0, 1.2] }, paint: { "icon-color": "#b45cff", "text-color": "#d9b8ff", "text-halo-color": "#000", "text-halo-width": 1 } });
+  const planeLayout = { "icon-image": "plane", "icon-size": ["interpolate", ["linear"], ["zoom"], 3, .28, 9, .5, 14, .8], "icon-rotate": ["coalesce", ["get", "track"], 0], "icon-rotation-alignment": "map", "icon-allow-overlap": true,
+    "text-field": ["step", ["zoom"], "", 7, ["coalesce", ["get", "callsign"], ""]], "text-font": ["Open Sans Semibold"], "text-size": 10, "text-offset": [0, 1.6], "text-optional": true };
+  map.addLayer({ id: "flights", type: "symbol", source: "flights", layout: planeLayout, paint: {
+    "icon-color": ["case", ["get", "onGround"], "#7d9db8", ["interpolate", ["linear"], ["coalesce", ["get", "altitude"], 0], 0, "#2bff88", 10000, "#1ed6ff", 30000, "#8ff0ff", 42000, "#ffffff"]],
+    "text-color": "#8ff0ff", "text-halo-color": "#000", "text-halo-width": 1 } });
+  map.addLayer({ id: "military", type: "symbol", source: "military", layout: planeLayout, paint: { "icon-color": ["case", ["has", "emergencyCode"], "#ff3b5c", "#ffb020"], "text-color": "#ffb020", "text-halo-color": "#000", "text-halo-width": 1 } });
+  map.addLayer({ id: "marker", type: "circle", source: "marker", paint: { "circle-radius": 10, "circle-color": "rgba(0,0,0,0)", "circle-stroke-color": "#8ff0ff", "circle-stroke-width": 2 } });
+  map.addLayer({ id: "marker-label", type: "symbol", source: "marker", layout: { "text-field": ["get", "label"], "text-font": ["Open Sans Semibold"], "text-size": 13, "text-offset": [0, 1.8] }, paint: { "text-color": "#fff", "text-halo-color": "#1a73ff", "text-halo-width": 2 } });
+
+  for (const id of ["flights", "military", "satellites", "ships", "quakes", "cyclones", "history", "buoys", "repeaters", "pireps"]) {
+    map.on("click", id, (e) => select(id, e.features[0].properties));
+    map.on("mouseenter", id, () => (map.getCanvas().style.cursor = "pointer"));
+    map.on("mouseleave", id, () => (map.getCanvas().style.cursor = ""));
+  }
+
+  await boot();
+});
+
+// ---------------------------------------------------------------- helpers
+const fc = (items, props = (x) => x) => ({ type: "FeatureCollection", features: items.filter((i) => Number.isFinite(i.lat) && Number.isFinite(i.lon)).map((i) => ({ type: "Feature", geometry: { type: "Point", coordinates: [i.lon, i.lat] }, properties: props(i) })) });
+const setData = (id, data) => map.getSource(id)?.setData(data);
+const count = (id, n) => { const el = $("n-" + id); if (el) el.textContent = n === undefined ? "" : n; };
+function viewQuery(maxKm = 460) {
+  const c = map.getCenter(); const b = map.getBounds();
+  const corner = haversine(c.lat, c.lng, b.getNorth(), b.getEast());
+  return { lat: c.lat, lon: c.lng, radiusKm: Math.min(maxKm, Math.max(5, corner)), tooWide: corner > maxKm * 2.5, bbox: [Math.max(-90, b.getSouth()), Math.max(-180, b.getWest()), Math.min(90, b.getNorth()), Math.min(180, b.getEast())].map((n) => n.toFixed(3)).join(",") };
+}
+function haversine(lat1, lon1, lat2, lon2) {
+  const r = (d) => d * Math.PI / 180; const a = Math.sin(r(lat2 - lat1) / 2) ** 2 + Math.cos(r(lat1)) * Math.cos(r(lat2)) * Math.sin(r(lon2 - lon1) / 2) ** 2;
+  return 6371 * 2 * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+const fmt = {
+  alt: (ft) => ft === null || ft === undefined || ft === "null" ? "—" : Number(ft) === 0 ? "ground" : `${Math.round(ft).toLocaleString()} ft`,
+  time: (iso) => iso ? new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "—"
+};
+const row = (k, v) => v === null || v === undefined || v === "" || v === "null" ? "" : `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`;
+
+// ---------------------------------------------------------------- layers
+const loaders = {
+  async flights() {
+    const v = viewQuery();
+    if (v.tooWide) { count("flights", "zoom in"); setData("flights", fc([])); return; }
+    const r = await api(`/api/v1/world/flights?lat=${v.lat}&lon=${v.lon}&radiusKm=${Math.round(v.radiusKm)}`);
+    state.data.flights = r.aircraft;
+    setData("flights", fc(r.aircraft));
+    count("flights", r.aircraft.length);
+    $("status").dataset.source = r.source;
+  },
+  async military() {
+    const [mil, emergency] = await Promise.all([api("/api/v1/world/flights/military"), api("/api/v1/world/flights/emergencies")]);
+    const list = [...mil.aircraft, ...emergency.aircraft.map((a) => ({ ...a, emergencyCode: a.squawk }))];
+    state.data.military = list;
+    setData("military", fc(list, (a) => ({ ...a, ...(a.emergencyCode ? {} : { emergencyCode: undefined }) })));
+    count("military", `${mil.aircraft.length}${emergency.aircraft.length ? " · ⚠" + emergency.aircraft.length : ""}`);
+    for (const a of emergency.aircraft) {
+      if (!state.warned?.has(a.id)) { (state.warned ??= new Set()).add(a.id); popup("Squawk " + a.squawk, `${a.callsign || a.id} (${a.type || "aircraft"}) is reporting ${a.emergency || "an emergency"}.`, { color: "var(--red)", ms: 15000 }); }
+    }
+  },
+  async satellites() {
+    const group = $("satGroup").value || "stations";
+    const home = state.home;
+    const r = await api(`/api/v1/world/satellites?group=${group}${home ? `&lat=${home.lat}&lon=${home.lon}` : ""}`);
+    state.data.satellites = r.satellites;
+    setData("satellites", fc(r.satellites));
+    count("satellites", r.satellites.length);
+  },
+  async ships() {
+    const v = viewQuery(300);
+    if (v.tooWide) { count("ships", "zoom in"); return; }
+    try {
+      const r = await api(`/api/v1/world/ships?bbox=${v.bbox}`);
+      state.data.ships = r.ships; setData("ships", fc(r.ships)); count("ships", r.ships.length);
+    } catch (e) { count("ships", "key needed"); if (!state.shipWarned) { state.shipWarned = true; popup("Ships", e.message, { color: "var(--amber)" }); } }
+  },
+  async quakes() {
+    const r = await api("/api/v1/world/quakes?min=2.5&period=day");
+    state.data.quakes = r.earthquakes; setData("quakes", fc(r.earthquakes)); count("quakes", r.earthquakes.length);
+  },
+  async cyclones() {
+    const r = await api("/api/v1/world/cyclones");
+    state.data.cyclones = r.storms; setData("cyclones", fc(r.storms)); count("cyclones", r.storms.length || "none");
+  },
+  async history() {
+    const r = await api(`/api/v1/world/history?date=${$("histDate").value}&days=${$("histDays").value}`);
+    state.data.history = r.reports; setData("history", fc(r.reports)); count("history", r.reports.length);
+    if (r.reports.length) {
+      const lons = r.reports.map((x) => x.lon), lats = r.reports.map((x) => x.lat);
+      map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]], { padding: 120, duration: 1500 });
+    }
+  },
+  async buoys() {
+    const r = await api("/api/v1/world/buoys");
+    state.data.buoys = r.stations; setData("buoys", fc(r.stations)); count("buoys", r.stations.length);
+  },
+  async repeaters() {
+    const v = viewQuery(3000);
+    const r = await api(`/api/v1/world/repeaters?bbox=${v.bbox}&limit=4000`);
+    state.data.repeaters = r.repeaters; setData("repeaters", fc(r.repeaters)); count("repeaters", r.repeaters.length);
+  },
+  async pireps() {
+    const v = viewQuery(2500);
+    try {
+      const r = await api(`/api/v1/world/pireps?bbox=${v.bbox}`);
+      state.data.pireps = r.reports; setData("pireps", fc(r.reports)); count("pireps", r.reports.length);
+    } catch (e) { count("pireps", "unavailable"); }
+  },
+  async radar() {
+    const r = await api("/api/v1/world/radar");
+    state.radar.frames = r.frames;
+    r.frames.forEach((f, i) => {
+      const id = "radar-" + i;
+      if (map.getSource(id)) map.removeLayer(id), map.removeSource(id);
+      map.addSource(id, { type: "raster", tiles: [f.tiles], tileSize: 256, maxzoom: 7, attribution: r.attribution });
+      map.addLayer({ id, type: "raster", source: id, paint: { "raster-opacity": 0, "raster-fade-duration": 0 } }, "orbit");
+    });
+    $("radarSlider").max = r.frames.length - 1;
+    const lastPast = r.frames.findLastIndex((f) => !f.nowcast);
+    showRadar(lastPast >= 0 ? lastPast : r.frames.length - 1);
+    $("timeline").classList.add("show");
+    count("radar", r.frames.length + " frames");
+  },
+  async clouds() {
+    const day = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    if (map.getLayer("clouds")) map.removeLayer("clouds"), map.removeSource("clouds");
+    map.addSource("clouds", { type: "raster", tileSize: 256, maxzoom: 9, attribution: "Imagery: NASA GIBS / VIIRS",
+      tiles: [`https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_SNPP_CorrectedReflectance_TrueColor/default/${day}/GoogleMapsCompatible_Level9/{z}/{y}/{x}.jpg`] });
+    map.addLayer({ id: "clouds", type: "raster", source: "clouds", paint: { "raster-opacity": .75 } }, "hillshade");
+  },
+  async atc() {
+    const v = viewQuery(150);
+    const r = await api(`/api/v1/world/atc?lat=${v.lat}&lon=${v.lon}&radiusKm=${Math.round(Math.min(v.radiusKm, 150))}`);
+    showAtc(r.channels, "ATC near this view");
+  },
+  async tv() { $("sub-tv").classList.add("show"); await searchTv($("tvQuery").value || ""); $("tv").classList.add("show"); }
+};
+
+const unloaders = {
+  radar() { state.radar.frames.forEach((_, i) => { if (map.getLayer("radar-" + i)) map.removeLayer("radar-" + i), map.removeSource("radar-" + i); }); $("timeline").classList.remove("show"); clearInterval(state.radar.timer); count("radar"); },
+  clouds() { if (map.getLayer("clouds")) map.removeLayer("clouds"), map.removeSource("clouds"); },
+  tv() { stopTv(); },
+  atc() {}
+};
+
+const REFRESH = { flights: 10000, military: 30000, satellites: 5000, ships: 60000, quakes: 120000, cyclones: 600000, pireps: 300000, radar: 300000 };
+const MOVE_RELOAD = new Set(["flights", "ships", "repeaters", "pireps"]);
+
+async function load(layer) {
+  try { await loaders[layer]?.(); } catch (e) { count(layer, "error"); console.warn(layer, e); }
+}
+
+async function toggle(layer, on = !state.layers.has(layer)) {
+  const button = document.querySelector(`[data-layer="${layer}"]`);
+  if (on) {
+    state.layers.add(layer); button?.classList.add("on");
+    $("sub-" + layer)?.classList.add("show");
+    await load(layer);
+    if (REFRESH[layer]) state["t_" + layer] = setInterval(() => load(layer), REFRESH[layer]);
+  } else {
+    state.layers.delete(layer); button?.classList.remove("on");
+    $("sub-" + layer)?.classList.remove("show");
+    clearInterval(state["t_" + layer]);
+    if (map.getSource(layer)) setData(layer, fc([]));
+    unloaders[layer]?.(); count(layer);
+  }
+  saveHash();
+}
+
+document.querySelectorAll("[data-layer]").forEach((b) => b.addEventListener("click", () => toggle(b.dataset.layer)));
+$("satGroup").addEventListener("change", () => state.layers.has("satellites") && load("satellites"));
+$("histDate").addEventListener("change", () => state.layers.has("history") && load("history"));
+$("histDays").addEventListener("change", () => state.layers.has("history") && load("history"));
+let moveTimer;
+map.on("moveend", () => {
+  clearTimeout(moveTimer);
+  moveTimer = setTimeout(() => { for (const l of state.layers) if (MOVE_RELOAD.has(l)) load(l); saveHash(); }, 600);
+});
+
+// ---------------------------------------------------------------- radar timeline
+function showRadar(index) {
+  const frames = state.radar.frames; if (!frames.length) return;
+  state.radar.index = index;
+  frames.forEach((_, i) => map.getLayer("radar-" + i) && map.setPaintProperty("radar-" + i, "raster-opacity", i === index ? .75 : 0));
+  $("radarSlider").value = index;
+  const f = frames[index];
+  $("radarTime").textContent = new Date(f.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + (f.nowcast ? " forecast" : "");
+}
+$("radarSlider").addEventListener("input", (e) => showRadar(Number(e.target.value)));
+$("radarPlay").addEventListener("click", () => {
+  if (state.radar.timer) { clearInterval(state.radar.timer); state.radar.timer = null; $("radarPlay").textContent = "▶"; return; }
+  $("radarPlay").textContent = "❚❚";
+  state.radar.timer = setInterval(() => showRadar((state.radar.index + 1) % state.radar.frames.length), 600);
+});
+
+// ---------------------------------------------------------------- selection cards
+function closeCard() { $("card").classList.remove("show"); state.selected = null; stopTracking(); setData("orbit", fc([])); }
+
+function select(kind, p) {
+  state.selected = { kind, p };
+  let html = "";
+  if (kind === "flights" || kind === "military") {
+    html = `<h3>✈ ${esc(p.callsign || p.registration || p.id)} <small>${esc(p.type || "")}</small></h3><table>
+      ${row("Registration", p.registration)}${row("ICAO hex", p.id)}${row("Altitude", fmt.alt(p.altitude))}${row("Speed", p.speed && p.speed !== "null" ? Math.round(p.speed) + " kt" : "")}
+      ${row("Heading", p.track && p.track !== "null" ? Math.round(p.track) + "°" : "")}${row("Vertical rate", p.verticalRate && p.verticalRate !== "null" ? p.verticalRate + " ft/min" : "")}
+      ${row("Squawk", p.squawk)}${row("Emergency", p.emergency)}${row("Distance", p.distanceKm ? p.distanceKm + " km" : "")}${row("Source", p.source)}</table>
+      <div class="actions"><button onclick="track('${esc(p.id)}')">Track</button><button onclick="cockpit('${esc(p.id)}')">Cockpit view</button><button onclick="atcFor(${p.lat},${p.lon},'${esc(p.callsign || p.id)}')">ATC</button>
+      <select onchange="nearby(${p.lat},${p.lon},Number(this.value))"><option value="">Nearby…</option><option>25</option><option>100</option><option>250</option><option>1000</option></select></div>
+      <div id="extra"></div>`;
+  } else if (kind === "satellites") {
+    html = `<h3>🛰 ${esc(p.name)}</h3><table>${row("NORAD id", p.id)}${row("Altitude", p.altitudeKm + " km")}${row("Speed", p.speedKms + " km/s")}
+      ${row("From home", p.elevation !== undefined && p.elevation !== "null" ? `${p.elevation}° up, azimuth ${p.azimuth}°` : "")}</table>
+      <div class="actions"><button onclick="orbit('${esc(p.group)}',${p.id})">Orbit</button><button onclick="passes('${esc(String(p.name)).replace(/'/g, "")}','${esc(p.group)}')">Passes over home</button></div><div id="extra"></div>`;
+  } else if (kind === "quakes") {
+    html = `<h3>◎ M${Number(p.magnitude).toFixed(1)} <small>${esc(p.alert || "")}</small></h3><table>${row("Where", p.place)}${row("When", fmt.time(p.time))}${row("Depth", p.depthKm + " km")}${row("Tsunami", p.tsunami === true || p.tsunami === "true" ? "warning issued" : "")}</table>
+      <div class="actions"><a href="${esc(p.url)}" target="_blank"><button>USGS page</button></a></div>`;
+  } else if (kind === "cyclones") {
+    html = `<h3>🌀 ${esc(p.name)} <small>${esc(p.classification)}</small></h3><table>${row("Wind", p.intensityKt ? p.intensityKt + " kt" : "")}${row("Pressure", p.pressureMb ? p.pressureMb + " mb" : "")}${row("Moving", p.movement)}</table>
+      ${p.advisoryUrl && p.advisoryUrl !== "null" ? `<a href="${esc(p.advisoryUrl)}" target="_blank"><button>Advisory</button></a>` : ""}`;
+  } else if (kind === "history") {
+    html = `<h3>⌛ ${esc(p.kind)} ${esc(p.magnitude)} ${p.derecho === true || p.derecho === "true" ? "<small>DERECHO</small>" : ""}</h3><table>${row("When", p.time)}${row("Where", `${p.location}, ${p.county} County, ${p.state}`)}</table><p>${esc(p.comments)}</p>`;
+  } else if (kind === "buoys") {
+    html = `<h3>⚓ Station ${esc(p.id)}</h3><table>${row("Observed", fmt.time(p.time))}${row("Waves", p.waveHeight !== null && p.waveHeight !== "null" ? `${p.waveHeight} m every ${p.wavePeriod ?? "?"} s` : "")}
+      ${row("Wind", p.windSpeed !== null && p.windSpeed !== "null" ? `${p.windSpeed} m/s from ${p.windDirection}°, gusts ${p.gust ?? "?"}` : "")}${row("Water", p.waterTemperature !== "null" && p.waterTemperature !== null ? p.waterTemperature + " °C" : "")}
+      ${row("Air", p.airTemperature !== "null" && p.airTemperature !== null ? p.airTemperature + " °C" : "")}${row("Pressure", p.pressure !== "null" && p.pressure !== null ? p.pressure + " hPa" : "")}</table>
+      <a href="${esc(p.url)}" target="_blank"><button>NDBC page</button></a><p style="color:var(--dim)">Not for navigation.</p>`;
+  } else if (kind === "repeaters") {
+    html = `<h3>📡 ${esc(p.callsign)} <small>${esc(p.mode)}</small></h3><table>${row("Output", p.frequencyMhz + " MHz")}${row("Offset", (p.offsetMhz > 0 ? "+" : "") + p.offsetMhz + " MHz")}${row("Tone", p.tone)}${row("Network", p.group)}${row("City", p.city)}</table><p>${esc(p.description)}</p>`;
+  } else if (kind === "pireps") {
+    html = `<h3>≋ PIREP <small>${esc(p.aircraft || "")}</small></h3><table>${row("Turbulence", p.turbulence)}${row("Icing", p.icing)}${row("Flight level", p.flightLevel ? "FL" + p.flightLevel : "")}${row("Time", fmt.time(p.time))}</table><p style="font-family:monospace">${esc(p.raw)}</p>`;
+  } else if (kind === "ships") {
+    html = `<h3>⛴ ${esc(p.name || p.mmsi)}</h3><table>${row("MMSI", p.mmsi)}${row("Speed", p.speed + " kn")}${row("Course", p.course + "°")}${row("Destination", p.destination)}</table>`;
+  }
+  $("cardBody").innerHTML = html;
+  $("card").classList.add("show");
+}
+
+function findAircraft(id) {
+  return (state.data.flights || []).find((a) => a.id === id) || (state.data.military || []).find((a) => a.id === id);
+}
+
+async function track(id, chase = false) {
+  stopTracking();
+  state.tracking = { id, chase }; state.trail = [];
+  const step = async () => {
+    let a = findAircraft(id);
+    if (!a) { try { a = (await api(`/api/v1/world/flights/find?q=${id}`)).aircraft[0]; } catch {} }
+    if (!a || !state.tracking) return;
+    state.trail.push([a.lon, a.lat]);
+    setData("trail", { type: "Feature", geometry: { type: "LineString", coordinates: state.trail.length > 1 ? state.trail : [state.trail[0], state.trail[0]] }, properties: {} });
+    if (chase) {
+      const zoom = a.altitude ? Math.max(8, Math.min(15, 15.5 - Math.log2(Math.max(1, a.altitude / 1000)))) : 14;
+      map.easeTo({ center: [a.lon, a.lat], bearing: a.track ?? map.getBearing(), pitch: 78, zoom, duration: 2000 });
+    } else map.easeTo({ center: [a.lon, a.lat], duration: 1500 });
+    if (state.layers.has("flights") === false) toggle("flights", true);
+  };
+  await step();
+  state.trackTimer = setInterval(step, 5000);
+  popup(chase ? "Cockpit view" : "Tracking", `Locked on ${id}.`, { ms: 4000 });
+}
+function cockpit(id) { if (state.view !== "terrain") setView("terrain"); track(id, true); }
+function stopTracking() { clearInterval(state.trackTimer); state.tracking = null; setData("trail", fc([])); }
+
+function nearby(lat, lon, km) {
+  if (!km) return;
+  const all = [...(state.data.flights || []), ...(state.data.ships || []), ...(state.data.buoys || [])]
+    .map((x) => ({ ...x, d: haversine(lat, lon, x.lat, x.lon) })).filter((x) => x.d <= km && x.d > 0.01).sort((a, b) => a.d - b.d).slice(0, 30);
+  $("extra").innerHTML = `<h3 style="margin-top:10px">Within ${km} km <small>${all.length}</small></h3><div class="list">${all.map((x) => `<div onclick='select("${x.mmsi ? "ships" : x.waveHeight !== undefined ? "buoys" : "flights"}", ${JSON.stringify(x).replace(/'/g, "&#39;")})'>${esc(x.callsign || x.name || x.id)} · ${x.d.toFixed(0)} km</div>`).join("") || "<p>Nothing loaded nearby.</p>"}</div>`;
+}
+
+async function atcFor(lat, lon, label) {
+  const r = await api(`/api/v1/world/atc?lat=${lat}&lon=${lon}&radiusKm=80`);
+  showAtc(r.channels, `ATC near ${label}`);
+}
+
+function showAtc(channels, title) {
+  const target = $("extra") || $("cardBody");
+  if (!$("extra")) { $("cardBody").innerHTML = ""; $("card").classList.add("show"); }
+  target.innerHTML = `<h3 style="margin-top:10px">🎧 ${esc(title)} <small>${channels.length}</small></h3>
+    <div class="actions"><input id="atcManual" placeholder="Tune: 118.72" style="width:110px"><button onclick="listen($('atcManual').value,'Manual')">Listen</button><button class="danger" onclick="stopListen()">Stop</button></div>
+    <div class="list">${channels.map((c) => `<div onclick="listen(${c.frequencyMhz},'${esc(c.airport + " " + (c.description || c.type)).replace(/'/g, "")}')"><b>${c.frequencyMhz.toFixed(3)}</b> ${esc(c.airport)} ${esc(c.type)} ${esc(c.description || "")}${c.distanceKm !== undefined ? ` · ${c.distanceKm} km` : ""}</div>`).join("") || "<p>No channels found.</p>"}</div>
+    <p style="color:var(--dim);font-size:11px">Listening uses your RTL-SDR or HackRF One on the Jarvis computer.</p>`;
+}
+
+async function listen(frequency, label) {
+  try {
+    const r = await api("/api/v1/tools/world.atc.listen/execute", { method: "POST", body: JSON.stringify({ input: { frequency, label } }) });
+    popup("Receiving", `${r.result.frequencyMhz} MHz ${label || ""} on ${r.result.device}`, { color: "var(--green)" });
+  } catch (e) {
+    if (e.body?.approval) approvalPopup(e.body.approval);
+    else popup("SDR", e.message, { color: "var(--red)", ms: 12000 });
+  }
+}
+async function stopListen() { try { await api("/api/v1/tools/world.atc.stop/execute", { method: "POST", body: JSON.stringify({ input: {} }) }); popup("SDR", "Receiver off.", { ms: 3000 }); } catch (e) { popup("SDR", e.message, { color: "var(--red)" }); } }
+
+function approvalPopup(approval) {
+  const el = popup("Authorisation required", `<div>Jarvis wants to run <b>${esc(approval.tool)}</b></div><div class="actions" style="margin-top:8px"><button data-d="once">Allow once</button><button data-d="always">Always</button><button class="danger" data-d="deny">Deny</button></div>`, { color: "var(--amber)", ms: 0, html: true });
+  el.querySelectorAll("button").forEach((b) => b.addEventListener("click", async () => {
+    el.remove();
+    try { const r = await api(`/api/v1/approvals/${approval.id}`, { method: "POST", body: JSON.stringify({ decision: b.dataset.d }) }); if (r.ok === false) popup("Failed", r.error || "", { color: "var(--red)" }); } catch (e) { popup("Approval", e.message, { color: "var(--red)" }); }
+  }));
+}
+
+async function orbit(group, id) {
+  const r = await api(`/api/v1/world/orbit?group=${group}&id=${id}`);
+  // Split the line where it crosses the antimeridian.
+  const lines = [[]];
+  r.track.forEach((p, i) => { if (i && Math.abs(p[0] - r.track[i - 1][0]) > 180) lines.push([]); lines.at(-1).push(p); });
+  setData("orbit", { type: "Feature", geometry: { type: "MultiLineString", coordinates: lines.filter((l) => l.length > 1) }, properties: {} });
+}
+
+async function passes(name, group) {
+  try {
+    const r = await api(`/api/v1/world/passes?name=${encodeURIComponent(name)}&group=${group}${state.home ? `&lat=${state.home.lat}&lon=${state.home.lon}` : ""}`);
+    $("extra").innerHTML = `<h3 style="margin-top:10px">Passes over home</h3><div class="list">${r.passes.slice(0, 8).map((p) => `<div>${fmt.time(p.rise)} · up to ${p.maxElevation}° ${p.visible ? "· <b style='color:var(--green)'>visible</b>" : ""}</div>`).join("") || "<p>No passes in the next 24 hours.</p>"}</div>`;
+  } catch (e) { $("extra").innerHTML = `<p>${esc(e.message)}</p>`; }
+}
+
+// ---------------------------------------------------------------- live TV
+async function searchTv(q) {
+  const country = /^[A-Za-z]{2}$/.test(q.trim()) ? q.trim().toUpperCase() : "";
+  const r = await api(`/api/v1/world/tv?${country ? "country=" + country : "q=" + encodeURIComponent(q || "news")}&limit=60`);
+  $("tvList").innerHTML = r.channels.map((c) => `<div onclick='playTv(${JSON.stringify({ name: c.name, url: c.streams[0].url, country: c.country }).replace(/'/g, "&#39;")})'>${esc(c.name)} <span style="color:var(--dim)">${esc(c.country || "")} ${esc(c.categories.join(", "))}</span></div>`).join("") || "<p>No channels.</p>";
+}
+let tvTimer; $("tvQuery").addEventListener("input", (e) => { clearTimeout(tvTimer); tvTimer = setTimeout(() => searchTv(e.target.value), 400); });
+let hls;
+function playTv(channel) {
+  $("tv").classList.add("show");
+  $("tvTitle").textContent = `📺 ${channel.name}`;
+  const video = $("video");
+  hls?.destroy(); hls = null;
+  if (window.Hls?.isSupported() && channel.url.includes(".m3u8")) {
+    hls = new Hls(); hls.loadSource(channel.url); hls.attachMedia(video);
+    hls.on(Hls.Events.ERROR, (_, d) => { if (d.fatal) popup("Live TV", `${channel.name} would not play here (the stream may block browsers). Open it directly: ${channel.url}`, { color: "var(--amber)", ms: 12000 }); });
+  } else video.src = channel.url;
+  video.play().catch(() => {});
+}
+function stopTv() { hls?.destroy(); hls = null; $("video").removeAttribute("src"); $("video").load(); $("tv").classList.remove("show"); document.querySelector('[data-layer="tv"]')?.classList.remove("on"); state.layers.delete("tv"); }
+
+// ---------------------------------------------------------------- views and looks
+function setView(view) {
+  state.view = view;
+  document.querySelectorAll("[data-view]").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
+  map.setProjection({ type: view === "flat" ? "mercator" : "globe" });
+  if (view === "terrain") {
+    map.setTerrain({ source: "terrain", exaggeration: 1.4 });
+    map.setLayoutProperty("hillshade", "visibility", "visible");
+    if (map.getPitch() < 40) map.easeTo({ pitch: 60, zoom: Math.max(map.getZoom(), 9), duration: 1500 });
+  } else {
+    map.setTerrain(null);
+    map.setLayoutProperty("hillshade", "visibility", "none");
+    if (view === "globe") map.easeTo({ pitch: 0, duration: 1000 });
+  }
+  saveHash();
+}
+document.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => setView(b.dataset.view)));
+
+function setLook(look) {
+  state.look = look;
+  $("map").className = look; $("fx").className = look;
+  document.querySelectorAll("[data-look]").forEach((b) => b.classList.toggle("on", b.dataset.look === look));
+  saveHash();
+}
+document.querySelectorAll("[data-look]").forEach((b) => b.addEventListener("click", () => setLook(b.dataset.look)));
+
+$("basemap").addEventListener("change", (e) => {
+  const b = BASEMAPS[e.target.value];
+  const layers = map.getStyle().layers.map((l) => l.id);
+  map.removeLayer("base"); map.removeSource("base");
+  map.addSource("base", { type: "raster", tiles: b.tiles, tileSize: 256, maxzoom: b.maxzoom ?? 19, attribution: b.attribution });
+  map.addLayer({ id: "base", type: "raster", source: "base", paint: b.paint ?? {} }, layers[layers.indexOf("base") + 1]);
+});
+
+$("detectBtn").addEventListener("click", () => { state.detect = !state.detect; $("detectBtn").classList.toggle("on", state.detect); drawDetections(); });
+$("hudBtn").addEventListener("click", () => { state.hud = !state.hud; $("hudBtn").classList.toggle("on", state.hud); $("hudOverlay").classList.toggle("show", state.hud); });
+$("homeBtn").addEventListener("click", () => state.home ? map.flyTo({ center: [state.home.lon, state.home.lat], zoom: 8, pitch: 0, bearing: 0, duration: 2500 }) : map.flyTo({ center: [0, 25], zoom: 1.6 }));
+$("shareBtn").addEventListener("click", async () => { saveHash(); const url = location.origin + location.pathname + location.hash; try { await navigator.clipboard.writeText(url); popup("Share", "Link to this view copied (without your token).", { ms: 4000 }); } catch { popup("Share", url); } });
+
+// Bounding boxes and ids on everything in view.
+const detectCanvas = $("detect");
+function drawDetections() {
+  const ctx = detectCanvas.getContext("2d");
+  detectCanvas.width = innerWidth; detectCanvas.height = innerHeight;
+  ctx.clearRect(0, 0, detectCanvas.width, detectCanvas.height);
+  if (!state.detect) return;
+  ctx.font = "10px monospace"; ctx.lineWidth = 1;
+  const items = [...(state.data.flights || []).map((a) => [a, "#2bff88", a.callsign || a.id]), ...(state.data.ships || []).map((s) => [s, "#ffb020", s.name || s.mmsi]), ...(state.layers.has("satellites") ? (state.data.satellites || []).slice(0, 300).map((s) => [s, "#b45cff", s.name]) : [])];
+  let drawn = 0;
+  for (const [item, color, label] of items) {
+    const p = map.project([item.lon, item.lat]);
+    if (p.x < 0 || p.y < 0 || p.x > innerWidth || p.y > innerHeight) continue;
+    const s = 18; ctx.strokeStyle = color; ctx.fillStyle = color;
+    ctx.strokeRect(p.x - s / 2, p.y - s / 2, s, s);
+    ctx.fillText(String(label).slice(0, 12), p.x + s / 2 + 3, p.y - s / 2 + 8);
+    if (++drawn > 250) break;
+  }
+}
+map.on("render", () => { if (state.detect) drawDetections(); if (state.hud) drawHud(); });
+function drawHud() {
+  const c = map.getCenter();
+  $("hudTl").innerHTML = `LAT ${c.lat.toFixed(4)}<br>LON ${c.lng.toFixed(4)}<br>ZOOM ${map.getZoom().toFixed(1)}<br>PITCH ${map.getPitch().toFixed(0)}°`;
+  const t = state.tracking && findAircraft(state.tracking.id);
+  $("hudBr").innerHTML = `HDG ${map.getBearing().toFixed(0).padStart(3, "0")}°<br>${t ? `TGT ${esc(t.callsign || t.id)}<br>ALT ${fmt.alt(t.altitude)}<br>GS ${Math.round(t.speed || 0)} KT` : "NO TARGET"}<br>${new Date().toISOString().slice(11, 19)}Z`;
+}
+
+// ---------------------------------------------------------------- search and ask
+$("search").addEventListener("keydown", async (e) => {
+  if (e.key !== "Enter") return;
+  const q = e.target.value.trim(); if (!q) return;
+  // A callsign, registration or hex is a flight; anything else is a place.
+  if (/^[A-Z]{2,3}\d{1,4}[A-Z]?$/i.test(q) || /^[0-9a-f]{6}$/i.test(q) || /^[A-Z]{1,2}-[A-Z0-9]{2,5}$/i.test(q)) {
+    try { const r = await api(`/api/v1/world/flights/find?q=${encodeURIComponent(q)}`); if (r.aircraft[0]) { const a = r.aircraft[0]; state.data.flights = [...(state.data.flights || []), a]; map.flyTo({ center: [a.lon, a.lat], zoom: 9 }); select("flights", a); track(a.id); return; } } catch {}
+  }
+  try { const p = await api(`/api/v1/world/search?q=${encodeURIComponent(q)}`); focus({ lat: p.lat, lon: p.lon, label: p.name, zoom: 10, marker: true }); }
+  catch (err) { popup("Search", err.message, { color: "var(--amber)" }); }
+});
+
+async function ask() {
+  const q = $("askInput").value.trim(); if (!q) return;
+  $("askInput").value = ""; $("askBtn").disabled = true;
+  const thinking = popup("Jarvis", "Processing…", { ms: 0 });
+  try { const r = await api("/api/v1/chat", { method: "POST", body: JSON.stringify({ message: q + "\n\n(Asked from the World View globe: use world.show and the world tools to show answers on the map.)", conversationId: state.conversationId }) });
+    state.conversationId = r.conversationId; thinking.remove(); popup("Jarvis", r.content, { ms: 25000 }); }
+  catch (e) { thinking.remove(); popup("Jarvis", e.message, { color: "var(--red)" }); }
+  $("askBtn").disabled = false;
+}
+$("askBtn").addEventListener("click", ask);
+$("askInput").addEventListener("keydown", (e) => e.key === "Enter" && ask());
+
+function focus(f) {
+  map.flyTo({ center: [f.lon, f.lat], zoom: f.zoom ?? 8, duration: 2800, essential: true });
+  if (f.marker !== false) setData("marker", fc([{ lat: f.lat, lon: f.lon, label: f.label || "" }]));
+}
+
+// ---------------------------------------------------------------- live events from Jarvis
+function connectEvents() {
+  const url = new URL("/api/v1/events", location.href); url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  if (TOKEN) url.searchParams.set("token", TOKEN);
+  const ws = new WebSocket(url);
+  ws.onmessage = (m) => {
+    const { type, payload: p } = JSON.parse(m.data);
+    if (type === "world.focus") { focus(p); if (p.layer && !state.layers.has(p.layer)) toggle(p.layer, true); }
+    else if (type === "world.layers") (p.enable || []).forEach((l) => !state.layers.has(l) && toggle(l, true));
+    else if (type === "world.track") { map.flyTo({ center: [p.lon, p.lat], zoom: 9 }); track(p.id); }
+    else if (type === "world.tv") playTv(p);
+    else if (type === "world.history") { $("histDate").value = p.date; $("histDays").value = String(p.days); state.layers.has("history") ? load("history") : toggle("history", true); }
+    else if (type === "world.sdr") popup("SDR", p.listening ? `Receiving ${p.frequencyMhz} MHz ${p.label || ""}` : "Receiver off.", { ms: 4000 });
+    else if (type === "voice.reply") popup("Jarvis", p.text, { ms: 15000 });
+    else if (type === "approval.requested") approvalPopup(p);
+  };
+  ws.onclose = () => setTimeout(connectEvents, 3000);
+}
+
+// ---------------------------------------------------------------- state in the address
+function saveHash() {
+  const c = map.getCenter();
+  const parts = [`@${c.lat.toFixed(4)},${c.lng.toFixed(4)},${map.getZoom().toFixed(2)}z,${map.getPitch().toFixed(0)}p,${map.getBearing().toFixed(0)}b`, `l=${[...state.layers].join("+")}`];
+  if (state.look) parts.push(`look=${state.look}`);
+  if (state.view && state.view !== "globe") parts.push(`view=${state.view}`);
+  if (state.tracking) parts.push(`track=${state.tracking.id}`);
+  history.replaceState(null, "", "#" + parts.join("&"));
+}
+function readHash() {
+  const out = {}; const h = location.hash.slice(1); if (!h) return out;
+  for (const part of h.split("&")) {
+    if (part.startsWith("@")) { const [lat, lon, z, p, b] = part.slice(1).split(",").map(parseFloat); Object.assign(out, { lat, lon, z, p, b }); }
+    else { const [k, v] = part.split("="); out[k] = v; }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- start
+function tick() {
+  const now = new Date();
+  $("clock").innerHTML = `<b>${now.toLocaleTimeString([], { hour12: false })}</b><br>${now.toISOString().slice(11, 16)}Z · ${now.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })}`;
+  const layers = [...state.layers].length;
+  $("status").innerHTML = `<span><span class="dot"></span>LIVE</span><span>Layers <b>${layers}</b></span>${$("status").dataset.source ? `<span>ADS-B <b>${$("status").dataset.source}</b></span>` : ""}`;
+}
+
+async function boot() {
+  const lines = ["Linking to Jarvis core…", "Loading orbital elements…", "Calibrating globe…", "Ready."];
+  for (const l of lines) { $("bootLines").innerHTML += l + "<br>"; await new Promise((r) => setTimeout(r, 220)); }
+  setTimeout(() => { $("boot").style.opacity = 0; setTimeout(() => $("boot").remove(), 800); }, 200);
+
+  try {
+    state.config = await api("/api/v1/world/config");
+    state.home = state.config.home;
+    $("satGroup").innerHTML = Object.entries(state.config.satelliteGroups).map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join("");
+    if (!state.config.ships) document.querySelector('[data-layer="ships"]').title = "Set AISSTREAM_API_KEY in the Core's .env";
+  } catch (e) {
+    popup("World View", e.status === 401 ? "Open this page from the Jarvis app, or add ?token=YOUR_TOKEN to the address." : e.message, { color: "var(--red)", ms: 0 });
+  }
+  connectEvents();
+  setInterval(tick, 1000); tick();
+
+  const h = readHash();
+  if (Number.isFinite(h.lat)) map.jumpTo({ center: [h.lon, h.lat], zoom: h.z, pitch: h.p || 0, bearing: h.b || 0 });
+  else if (state.home) map.flyTo({ center: [state.home.lon, state.home.lat], zoom: 6.5, duration: 4500, essential: true });
+  if (h.look) setLook(h.look);
+  if (h.view) setView(h.view);
+  const start = h.l !== undefined ? h.l.split("+").filter(Boolean) : ["flights", "quakes", "satellites"];
+  for (const l of start) toggle(l, true);
+  if (h.track) setTimeout(() => track(h.track), 3000);
+  popup("JARVIS", state.home ? `World View online. Centred on ${state.home.name}.` : "World View online. Save a home location to centre the globe on it.", { ms: 7000 });
+}
+</script>
+</body>
+</html>

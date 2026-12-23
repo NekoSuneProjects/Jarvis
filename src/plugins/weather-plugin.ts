@@ -75,9 +75,10 @@ export class WeatherPlaces {
            country=excluded.country,admin1=excluded.admin1,timezone=excluded.timezone`
       )
       .run(name, place.latitude, place.longitude, place.country, place.admin1, place.timezone, new Date().toISOString());
-    const saved = this.find(name)!;
-    if (input.home) this.settings.set("weather.home", saved.id);
-    return this.find(name)!;
+    // Look it up by its own name: find("home") means the current home, which may not exist yet.
+    const byName = () => this.list().find((place) => place.name.toLowerCase() === name.toLowerCase())!;
+    if (input.home) this.settings.set("weather.home", byName().id);
+    return byName();
   }
 
   setHome(name: string): SavedPlace {

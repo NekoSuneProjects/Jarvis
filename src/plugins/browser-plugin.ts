@@ -153,6 +153,15 @@ export function createBrowserPlugin(browser:BrowserAutomation,vault?:BrowserVaul
         async execute(){return browser.read();}
       },
       defineTool({
+        name:"browser.go",
+        description:"Go back, forward or reload in the active tab.",
+        capability:"browser.navigate",
+        input:z.object({direction:z.enum(["back","forward","reload"])}),
+        async execute(value){
+          return browser.go(value.direction);
+        }
+      }),
+      defineTool({
         name:"browser.click",
         description:"Click a CSS selector on the active page.",
         capability:"browser.interact",

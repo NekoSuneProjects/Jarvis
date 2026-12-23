@@ -1,51 +1,40 @@
 import 'package:flutter/material.dart';
 
 import 'api/jarvis_client.dart';
-import 'screens/dashboard.dart';
+import 'screens/shell.dart';
+import 'state/jarvis_store.dart';
+import 'theme/hud.dart';
 
 void main() {
   runApp(const JarvisApp());
 }
 
-class JarvisApp extends StatelessWidget {
+class JarvisApp extends StatefulWidget {
   const JarvisApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    const baseUrl = String.fromEnvironment(
-      'JARVIS_BASE_URL',
-      defaultValue: 'http://127.0.0.1:3000',
-    );
-    const apiToken = String.fromEnvironment(
-      'JARVIS_API_TOKEN',
-      defaultValue: '',
-    );
+  State<JarvisApp> createState() => _JarvisAppState();
+}
 
+class _JarvisAppState extends State<JarvisApp> {
+  static const baseUrl = String.fromEnvironment(
+    'JARVIS_BASE_URL',
+    defaultValue: 'http://127.0.0.1:3000',
+  );
+  static const apiToken = String.fromEnvironment(
+    'JARVIS_API_TOKEN',
+    defaultValue: '',
+  );
+
+  final store = JarvisStore(JarvisClient(baseUrl: baseUrl, apiToken: apiToken));
+
+  @override
+  Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'NekoSune Jarvis',
-      theme: ThemeData(
-        brightness: Brightness.dark,
-        scaffoldBackgroundColor: const Color(0xFF020705),
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF57FF9A),
-          brightness: Brightness.dark,
-        ),
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          fillColor: const Color(0xFF0B1511),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide.none,
-          ),
-        ),
-      ),
-      home: DashboardScreen(
-        client: JarvisClient(
-          baseUrl: baseUrl,
-          apiToken: apiToken,
-        ),
-      ),
+      title: 'JARVIS',
+      theme: Hud.theme(),
+      home: JarvisShell(store: store),
     );
   }
 }

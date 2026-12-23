@@ -1,3 +1,4 @@
+import os from "node:os";
 import si from "systeminformation";
 import { z } from "zod";
 import type { EventBus } from "../events/event-bus.js";
@@ -48,6 +49,64 @@ const breaches = (rule: AlertRule, value: number | null | undefined) =>
 const round = (value: number | undefined | null) => (value === undefined || value === null || !Number.isFinite(value) ? null : Math.round(value * 10) / 10);
 
 /** Takes one reading of each metric. Missing sensors read as null. */
+let lastNetwork: { at: number; rx: number; tx: number } | undefined;
+let gpuCache: { at: number; value: number | null; name: string | null } | undefined;
+
+type LiveSample = Awaited<ReturnType<typeof measureLive>>;
+let liveCache: { at: number; value: LiveSample } | undefined;
+let livePending: Promise<LiveSample> | undefined;
+
+/**
+ * A sample for a live dashboard: the usual metrics plus GPU, network speed and uptime.
+ * Reading them takes seconds on Windows, so one measurement runs at a time and
+ * callers get the latest one straight away while a fresh one is taken.
+ */
+export async function readLive(maxAgeMs = 2000): Promise<LiveSample> {
+  if (!livePending && (!liveCache || Date.now() - liveCache.at > maxAgeMs)) {
+    livePending = measureLive()
+      .then((value) => {
+        liveCache = { at: Date.now(), value };
+        return value;
+      })
+      .finally(() => {
+        livePending = undefined;
+      });
+  }
+  if (liveCache) return liveCache.value;
+  return livePending!;
+}
+
+async function measureLive() {
+  const [sample, network] = await Promise.all([readSample(), si.networkStats("*").catch(() => [])]);
+  const now = Date.now();
+  const rx = network.reduce((sum, item) => sum + (item.rx_bytes ?? 0), 0);
+  const tx = network.reduce((sum, item) => sum + (item.tx_bytes ?? 0), 0);
+  let rxPerSecond: number | null = null;
+  let txPerSecond: number | null = null;
+  if (lastNetwork && now > lastNetwork.at) {
+    const seconds = (now - lastNetwork.at) / 1000;
+    rxPerSecond = Math.max(0, Math.round((rx - lastNetwork.rx) / seconds));
+    txPerSecond = Math.max(0, Math.round((tx - lastNetwork.tx) / seconds));
+  }
+  lastNetwork = { at: now, rx, tx };
+  // Reading the GPU is slow on some systems, so it is refreshed every 15 seconds at most.
+  if (!gpuCache || now - gpuCache.at > 15_000) {
+    const graphics = await si.graphics().catch(() => undefined);
+    const gpu = graphics?.controllers.find((item) => typeof item.utilizationGpu === "number") ?? graphics?.controllers[0];
+    gpuCache = { at: now, value: typeof gpu?.utilizationGpu === "number" ? round(gpu.utilizationGpu) : null, name: gpu?.model ?? null };
+  }
+  return {
+    ...sample,
+    gpu: gpuCache.value,
+    gpuName: gpuCache.name,
+    networkIn: rxPerSecond,
+    networkOut: txPerSecond,
+    uptime: Math.round(os.uptime()),
+    host: os.hostname(),
+    platform: `${os.type()} ${os.release()}`
+  };
+}
+
 export async function readSample(): Promise<Sample> {
   const [load, memory, disks, temperature, battery] = await Promise.all([
     si.currentLoad().catch(() => undefined),

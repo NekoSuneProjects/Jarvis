@@ -24,6 +24,8 @@ export const DEFAULT_RULES: PermissionRule[] = [
   { capability: "mqtt.publish", decision: "ask" },
   { capability: "web.search", decision: "allow" },
   { capability: "weather.read", decision: "allow" },
+  { capability: "world.read", decision: "allow" },
+  { capability: "radio.sdr", decision: "ask" },
   { capability: "media.read", decision: "allow" },
   { capability: "media.control", decision: "allow" },
   { capability: "docker.read", decision: "allow" },

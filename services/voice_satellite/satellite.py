@@ -386,21 +386,21 @@ class LocalVoice:
         self.lock = threading.Lock()
 
     def speak(self, text: str) -> tuple[np.ndarray, int]:
-        import sherpa_onnx
+        # sherpa-onnx 2 no longer turns text into phonemes for Piper voices, so the
+        # piper-tts package (which brings its own phonemizer) speaks the same voice files.
+        try:
+            from piper_tts import PiperVoice
+        except ImportError:
+            from piper import PiperVoice
 
         with self.lock:
             if self.tts is None:
-                files = self.cfg.tts_files
-                model = sherpa_onnx.OfflineTtsModelConfig(
-                    vits=sherpa_onnx.OfflineTtsVitsModelConfig(
-                        model=files["model"], tokens=files["tokens"], data_dir=files["data_dir"]
-                    ),
-                    num_threads=self.cfg.num_threads,
-                    provider=self.cfg.provider,
-                )
-                self.tts = sherpa_onnx.OfflineTts(sherpa_onnx.OfflineTtsConfig(model=model))
-            audio = self.tts.generate(text, sid=0, speed=self.cfg.tts_speed)
-        return np.asarray(audio.samples, dtype=np.float32), audio.sample_rate
+                self.tts = PiperVoice.load(self.cfg.tts_files["model"])
+            chunks = list(self.tts.synthesize(text))
+        if not chunks:
+            return np.zeros(0, dtype=np.float32), 22050
+        audio = np.concatenate([chunk.audio_float_array for chunk in chunks]).astype(np.float32)
+        return audio, chunks[0].sample_rate
 
 
 def synthesize(cfg: argparse.Namespace, text: str) -> tuple[np.ndarray, int] | None:

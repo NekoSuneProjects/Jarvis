@@ -5,3 +5,4 @@ soundfile
 websocket-client
 sherpa-onnx
 sentencepiece
+piper-tts

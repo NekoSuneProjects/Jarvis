@@ -120,6 +120,9 @@ const schema = z.object({
   MQTT_KEY_FILE: z.string().default(""),
   MQTT_TLS_INSECURE: z.string().default("false"),
   MQTT_BASE_TOPIC: z.string().default("jarvis"),
+  VOICE_SATELLITE_LOCAL: z.enum(["auto", "true", "false"]).default("auto"),
+  VOICE_SATELLITE_PYTHON: z.string().default(""),
+  VOICE_SATELLITE_ARGS: z.string().default(""),
   MQTT_PUBLISH_EVENTS: z.string().default("voice.,timer.,alarm.,reminder.,routine."),
   MQTT_HA_DISCOVERY: z.string().default("true"),
   MQTT_DISCOVERY_PREFIX: z.string().default("homeassistant"),
@@ -135,6 +138,8 @@ const schema = z.object({
   MAPS_COUNTRY_CODES: z.string().default(""),
   NOMINATIM_URL: z.string().default("https://nominatim.openstreetmap.org"),
   ROUTING_URL: z.string().default("https://routing.openstreetmap.de"),
+  ADSB_LOCAL_URL: z.string().default(""),
+  AISSTREAM_API_KEY: z.string().default(""),
   DEVICE_CHECK_MINUTES: z.coerce.number().min(0).default(5),
   HA_WATCH_SECONDS: z.coerce.number().min(0).default(30),
   MONITOR_SAMPLE_SECONDS: z.coerce.number().min(0).default(60),
@@ -292,6 +297,12 @@ export const config = {
   assistantName: parsed.data.JARVIS_NAME,
   ai,
   dataDir: parsed.data.JARVIS_DATA_DIR,
+  localSatellite: {
+    /** auto: run it unless JARVIS_HEADLESS; true: always; false: never. */
+    mode: parsed.data.VOICE_SATELLITE_LOCAL,
+    python: parsed.data.VOICE_SATELLITE_PYTHON,
+    args: parsed.data.VOICE_SATELLITE_ARGS
+  },
   homeAssistant: {
     url: parsed.data.HOME_ASSISTANT_URL,
     token: parsed.data.HOME_ASSISTANT_TOKEN
@@ -417,6 +428,10 @@ export const config = {
     countryCodes: parsed.data.MAPS_COUNTRY_CODES,
     nominatimUrl: parsed.data.NOMINATIM_URL,
     routingUrl: parsed.data.ROUTING_URL
+  },
+  world: {
+    adsbLocalUrl: parsed.data.ADSB_LOCAL_URL || undefined,
+    aisApiKey: parsed.data.AISSTREAM_API_KEY || undefined
   },
   devices: { checkMinutes: parsed.data.DEVICE_CHECK_MINUTES, agentFileMaxMb: parsed.data.AGENT_FILE_MAX_MB },
   homeAssistantWatchSeconds: parsed.data.HA_WATCH_SECONDS,

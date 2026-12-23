@@ -114,8 +114,15 @@ import { createMediaServers } from "./plugins/media-servers-plugin.js";
 import { UpnpClient } from "./integrations/upnp.js";
 import { createDocumentsPlugin } from "./plugins/documents-plugin.js";
 import { createMapsPlugin } from "./plugins/maps-plugin.js";
+import { createWorldPlugin, placeResolver } from "./plugins/world-plugin.js";
+import { AiProfiles, AiSwitch, type ProfileInput } from "./ai/profiles.js";
+import { WorldIntel } from "./integrations/world-intel.js";
+import { AtcReceiver } from "./integrations/sdr.js";
+import { LocalSatellite } from "./voice/local-satellite.js";
+import { fileURLToPath } from "node:url";
+import { registerWorldRoutes } from "./world/routes.js";
 import { NominatimProvider, OsrmProvider } from "./integrations/maps.js";
-import { SystemMonitor, parseAlertRules, seriesSvg, METRICS, METRIC_UNITS, type Metric } from "./assistant/system-monitor.js";
+import { SystemMonitor, readLive, parseAlertRules, seriesSvg, METRICS, METRIC_UNITS, type Metric } from "./assistant/system-monitor.js";
 import { createSystemHealthPlugin } from "./plugins/system-health-plugin.js";
 import { PiperManager } from "./voice/piper.js";
 import { createPiperPlugin } from "./plugins/piper-plugin.js";
@@ -143,9 +150,12 @@ function tlsOptions(): { cert: Buffer; key: Buffer; fingerprint: string } | unde
 /** Admin-only API: secrets, users, security, permissions, revoking and pairing. */
 function adminOnly(method: string, url: string): boolean {
   const path = url.split("?")[0];
-  if (/^\/api\/v1\/(secrets|security|pairing|browser\/logins|auth\/users)(\/|$)/.test(path)) return true;
+  if (/^\/api\/v1\/(secrets|security|pairing|audit|browser\/logins|auth\/users)(\/|$)/.test(path)) return true;
   if (/^\/api\/v1\/auth\/sessions(\/|$)/.test(path) && method === "GET" && !path.endsWith("/mine")) return true;
   if (/^\/api\/v1\/permissions(\/|$)/.test(path) && method !== "GET") return true;
+  // Saving or switching AI providers handles API keys; testing and listing models do not.
+  if (/^\/api\/v1\/ai\/profiles(\/[^/]+(\/activate)?)?$/.test(path) && method !== "GET" && !/\/(test|models)$/.test(path)) return true;
+  if (/^\/api\/v1\/voice\/satellite\/local\//.test(path) && method !== "GET") return true;
   if (/^\/api\/v1\/(integrations|devices)\/[^/]+\/revoke$/.test(path)) return true;
   if (/^\/api\/v1\/devices\/[^/]+\/permissions/.test(path) && method !== "GET") return true;
   return false;
@@ -172,7 +182,10 @@ const INTEGRATION_SECRETS: Record<string, string[]> = {
 };
 const INTEGRATION_PREFIXES: Record<string, string[]> = { ssh: ["SSH_PASSWORD_", "SSH_PASSPHRASE_"], browser: ["browser.login.", "browser.session.", "browser.profile-cookies."] };
 
-export async function createServer(ai: AiProvider) {
+export async function createServer(initialAi: AiProvider) {
+  // The AI provider can be switched while running; everything uses this stand-in.
+  const aiSwitch = new AiSwitch(initialAi);
+  const ai = aiSwitch.provider;
   const tls = tlsOptions();
   const fastifyOptions: FastifyServerOptions = { logger: true };
   // Fastify serves https (and wss for the WebSocket) when given a certificate.
@@ -326,7 +339,25 @@ export async function createServer(ai: AiProvider) {
     new OmniRouteClient({ url: config.search.omniroute.url, apiKey: credentials.source("OMNIROUTE_API_KEY") })
   );
   const settings = new Settings(database);
+  const aiProfiles = new AiProfiles(settings, secrets, config.ai, aiSwitch, (profile) =>
+    events.publish("ai.switched", { id: profile.id, label: profile.label, provider: profile.provider, model: aiSwitch.active.info?.model ?? profile.model })
+  );
+  // Tests pass their own fake provider; only a real start-up restores a saved choice.
+  if (initialAi.info) aiProfiles.restore();
   const weatherPlaces = new WeatherPlaces(database, settings);
+  const worldIntel = new WorldIntel({ dataDir: config.dataDir, adsbLocalUrl: config.world.adsbLocalUrl, aisApiKey: config.world.aisApiKey });
+  const atcReceiver = new AtcReceiver();
+  // The voice satellite on this computer: wake word, speech recognition and speaker.
+  const localSatellite = new LocalSatellite({
+    dataDir: config.dataDir,
+    satelliteDir: fileURLToPath(new URL("../services/voice_satellite", import.meta.url)),
+    coreUrl: `${config.tls.certFile ? "https" : "http"}://127.0.0.1:${config.port}`,
+    python: config.localSatellite.python,
+    extraArgs: config.localSatellite.args,
+    onEvent: (type, payload) => events.publish(type, payload)
+  });
+  const runLocalSatellite = config.localSatellite.mode === "true" || (config.localSatellite.mode === "auto" && !config.headless);
+  const worldLocations = new NominatimProvider(config.maps.nominatimUrl, config.maps.countryCodes);
   const weatherPlugin = createWeatherPlugin(weatherPlaces);
   const library = new MusicLibrary(database, config.localMusicDir);
   const player = new MediaPlayer(events, {
@@ -397,6 +428,14 @@ export async function createServer(ai: AiProvider) {
       unit: config.maps.unit
     }),
     createSystemHealthPlugin(systemMonitor),
+    createWorldPlugin({
+      intel: worldIntel,
+      receiver: atcReceiver,
+      places: weatherPlaces,
+      locations: worldLocations,
+      events,
+      ships: Boolean(config.world.aisApiKey)
+    }),
     createPiperPlugin(piperManager),
     createEventRemindersPlugin(eventReminders),
     musicPlugin,
@@ -481,6 +520,9 @@ export async function createServer(ai: AiProvider) {
     }
     if (request.url === "/health") return;
 
+    // The World View page holds no data; it calls the API with the token from its own address.
+    if (request.url === "/world" || request.url.startsWith("/world?")) return;
+
     // The provider redirects a browser here; the one-time state value protects it.
     if (request.url.startsWith("/oauth/callback/")) return;
 
@@ -502,6 +544,9 @@ export async function createServer(ai: AiProvider) {
     let user: RequestUser | undefined;
     if (token && config.apiToken && sameSecret(token, config.apiToken)) {
       user = { id: "api-token", username: "api-token", role: "admin" };
+    } else if (token && sameSecret(token, localSatellite.token)) {
+      // The satellite this Core started; its token changes on every start.
+      user = { id: "local-satellite", username: "local-satellite", role: "admin" };
     } else if (token.startsWith("jat.")) {
       const verified = accounts.verify(token);
       if (verified) user = { ...verified.user, sessionId: verified.sessionId };
@@ -579,6 +624,8 @@ export async function createServer(ai: AiProvider) {
   void integrations.connectEnabled();
 
   app.addHook("onClose", async () => {
+    atcReceiver.stop();
+    localSatellite.stop();
     scheduler.stop();
     alerts.stop();
     routines.stop();
@@ -879,6 +926,35 @@ export async function createServer(ai: AiProvider) {
     return systemMonitor.history(metric, Math.min(Math.max(Number(request.query.hours ?? 24), 0.1), 720), Math.min(Number(request.query.points ?? 120), 1000));
   });
 
+  app.get("/api/v1/monitor/live", async () => readLive());
+
+  // Starts the local voice satellite once the Core is listening, so its first calls work.
+  app.addHook("onListen", async () => {
+    if (runLocalSatellite) void localSatellite.start().catch((error) => app.log.warn({ error }, "voice satellite did not start"));
+  });
+  app.get("/api/v1/voice/satellite/local", async () => ({ enabled: runLocalSatellite, ...localSatellite.getStatus() }));
+  app.post("/api/v1/voice/satellite/local/start", async () => localSatellite.start());
+  app.post("/api/v1/voice/satellite/local/stop", async () => localSatellite.stop());
+  app.post("/api/v1/voice/satellite/local/restart", async () => localSatellite.restart());
+
+  registerWorldRoutes(app, {
+    intel: worldIntel,
+    receiver: atcReceiver,
+    resolve: placeResolver(weatherPlaces, worldLocations),
+    ships: Boolean(config.world.aisApiKey)
+  });
+
+  // A picture of the automated browser's page, for the dashboard's browser panel.
+  app.get("/api/v1/browser/preview.png", async (_request, reply) => {
+    try {
+      const result = (await tools.execute("browser.screenshot", { filename: "dashboard-preview.png" })) as { path: string };
+      return reply.type("image/png").header("cache-control", "no-store").send(await fs.readFile(result.path));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "No browser preview";
+      return reply.code(message.startsWith("Permission denied") || error instanceof ApprovalRequiredError ? 403 : 404).send({ ok: false, error: message });
+    }
+  });
+
   app.get<{ Querystring: { metric?: string; hours?: string } }>("/api/v1/monitor/graph.svg", async (request, reply) => {
     const metric = metricOf(request.query.metric ?? "cpu");
     if (!metric) return reply.code(400).send({ ok: false, error: `metric is one of ${METRICS.join(", ")}` });
@@ -1011,7 +1087,8 @@ export async function createServer(ai: AiProvider) {
           !item.name.startsWith("oauth.") &&
           !item.name.startsWith("webhook.") &&
           !item.name.startsWith("browser.") &&
-          !item.name.startsWith("auth.")
+          !item.name.startsWith("auth.") &&
+          !item.name.startsWith("ai.key.")
       )
     };
   });
@@ -1036,6 +1113,9 @@ export async function createServer(ai: AiProvider) {
         }
         if (name.startsWith("auth.")) {
           return reply.code(400).send({ error: "auth.* names are reserved" });
+        }
+        if (name.startsWith("ai.key.")) {
+          return reply.code(400).send({ error: "ai.key.* names are reserved; use /api/v1/ai/profiles" });
         }
         const entry = secrets.set(name, request.body.value);
         store.audit("api", "secret.set", { name });
@@ -1384,7 +1464,7 @@ export async function createServer(ai: AiProvider) {
 
     return {
       provider: ai.id,
-      selected: config.ai.model,
+      selected: ai.info?.model ?? config.ai.model,
       models: await ai.models()
     };
   });
@@ -1407,6 +1487,63 @@ export async function createServer(ai: AiProvider) {
       requiresApiKey: Boolean(preset.requiresApiKey)
     }))
   }));
+
+  // ---------------------------------------------------------------- switchable AI profiles
+
+  app.get("/api/v1/ai/profiles", async () => ({
+    active: aiProfiles.activeId(),
+    model: ai.info?.model ?? null,
+    profiles: aiProfiles.list(),
+    presets: AiProfiles.presets()
+  }));
+
+  app.post<{ Body: ProfileInput }>("/api/v1/ai/profiles", async (request, reply) => {
+    try {
+      const profile = aiProfiles.save(request.body);
+      store.audit(requestUser(request)?.username ?? "api", "ai.profile.save", { id: profile.id, provider: profile.provider });
+      return { ok: true, profile };
+    } catch (error) {
+      return reply.code(400).send({ ok: false, error: error instanceof Error ? error.message : "Invalid profile" });
+    }
+  });
+
+  app.delete<{ Params: { id: string } }>("/api/v1/ai/profiles/:id", async (request, reply) => {
+    try {
+      const removed = aiProfiles.remove(request.params.id);
+      if (!removed) return reply.code(404).send({ ok: false, error: "No such profile" });
+      store.audit(requestUser(request)?.username ?? "api", "ai.profile.delete", { id: request.params.id });
+      return { ok: true };
+    } catch (error) {
+      return reply.code(400).send({ ok: false, error: error instanceof Error ? error.message : "Could not remove" });
+    }
+  });
+
+  app.post<{ Params: { id: string } }>("/api/v1/ai/profiles/:id/activate", async (request, reply) => {
+    try {
+      const profile = aiProfiles.activate(request.params.id);
+      store.audit(requestUser(request)?.username ?? "api", "ai.profile.activate", { id: profile.id });
+      return { ok: true, profile, model: ai.info?.model ?? null };
+    } catch (error) {
+      return reply.code(400).send({ ok: false, error: error instanceof Error ? error.message : "Could not switch" });
+    }
+  });
+
+  // Test a saved profile ({id}) or unsaved settings before saving them.
+  app.post<{ Body: { id?: string; chat?: boolean } & Partial<ProfileInput> }>("/api/v1/ai/profiles/test", async (request, reply) => {
+    try {
+      return { ok: true, result: await aiProfiles.test(request.body ?? {}, request.body?.chat !== false) };
+    } catch (error) {
+      return reply.code(400).send({ ok: false, error: error instanceof Error ? error.message : "Test failed" });
+    }
+  });
+
+  app.post<{ Body: { id?: string } & Partial<ProfileInput> }>("/api/v1/ai/profiles/models", async (request, reply) => {
+    try {
+      return { ok: true, models: await aiProfiles.models(request.body ?? {}) };
+    } catch (error) {
+      return reply.code(400).send({ ok: false, error: error instanceof Error ? error.message : "Could not list models" });
+    }
+  });
 
   // Sends a one-word prompt to each configured provider unless chat is false.
   app.post<{ Body: { chat?: boolean; index?: number } | undefined }>(

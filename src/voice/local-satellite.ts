@@ -1,0 +1,249 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
+/**
+ * Runs the voice satellite (wake word, speech recognition, speaker) on the
+ * computer the Core runs on, so "Hey Jarvis" works without setting it up by hand.
+ *
+ * On first start it makes a Python virtual environment in the data folder,
+ * installs services/voice_satellite/requirements.txt and lets the satellite
+ * download its models. After that it starts the satellite and restarts it if it
+ * stops, waiting longer after each quick failure.
+ */
+
+export type SatelliteState = "off" | "installing" | "starting" | "running" | "restarting" | "error";
+
+export interface SatelliteStatus {
+  state: SatelliteState;
+  detail: string;
+  pid: number | null;
+  since: string | null;
+  restarts: number;
+  python: string | null;
+  log: string[];
+  wakeWords: string;
+  microphone: string | null;
+}
+
+export interface LocalSatelliteOptions {
+  dataDir: string;
+  /** services/voice_satellite */
+  satelliteDir: string;
+  coreUrl: string;
+  /** A python 3.10+ command; empty finds one. */
+  python?: string;
+  /** Extra satellite arguments, such as "--device 2 --wake-words 'hey jarvis,jarvis'". */
+  extraArgs?: string;
+  onEvent?: (type: string, payload: Record<string, unknown>) => void;
+}
+
+const LOG_LINES = 80;
+
+/** Splits an argument string, honouring single and double quotes. */
+export function splitArgs(text: string): string[] {
+  const out: string[] = [];
+  const pattern = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text))) out.push(match[1] ?? match[2] ?? match[3]);
+  return out;
+}
+
+function run(command: string, args: string[], options: { cwd?: string; onLine?: (line: string) => void } = {}): Promise<number> {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, { cwd: options.cwd, windowsHide: true, env: { ...process.env, PYTHONUNBUFFERED: "1" } });
+    const lines = (chunk: Buffer) => chunk.toString().split(/\r?\n/).filter(Boolean).forEach((line) => options.onLine?.(line));
+    child.stdout?.on("data", lines);
+    child.stderr?.on("data", lines);
+    child.on("error", () => resolve(-1));
+    child.on("exit", (code) => resolve(code ?? -1));
+  });
+}
+
+export class LocalSatellite {
+  /** The satellite signs in with this; it changes every time the Core starts. */
+  readonly token = randomBytes(24).toString("hex");
+  private child?: ChildProcess;
+  private stopping = false;
+  private restartTimer?: NodeJS.Timeout;
+  private quickFailures = 0;
+  private status: SatelliteStatus = {
+    state: "off",
+    detail: "Not started",
+    pid: null,
+    since: null,
+    restarts: 0,
+    python: null,
+    log: [],
+    wakeWords: "hey jarvis, jarvis",
+    microphone: null
+  };
+
+  constructor(private readonly options: LocalSatelliteOptions) {}
+
+  private get home() {
+    // Absolute: the satellite runs with its own folder as the working directory.
+    return path.resolve(this.options.dataDir, "voice-satellite");
+  }
+
+  private get venvPython() {
+    return process.platform === "win32" ? path.join(this.home, "venv", "Scripts", "python.exe") : path.join(this.home, "venv", "bin", "python");
+  }
+
+  private set(state: SatelliteState, detail: string) {
+    this.status = { ...this.status, state, detail };
+    this.options.onEvent?.("voice.satellite", { state, detail });
+  }
+
+  private log(line: string) {
+    const clean = line.replace(/\x1b\[[0-9;]*m/g, "").slice(0, 400);
+    this.status.log = [...this.status.log, clean].slice(-LOG_LINES);
+    // The satellite logs one JSON object per event; pick out what the UI shows.
+    try {
+      const event = JSON.parse(clean);
+      if (event.type === "satellite.ready") {
+        if (event.device !== undefined && event.device !== null) this.status.microphone = String(event.device);
+        if (event.wakeWords) this.status.wakeWords = Array.isArray(event.wakeWords) ? event.wakeWords.join(", ") : String(event.wakeWords);
+        this.quickFailures = 0;
+        this.set("running", `Listening for "${this.status.wakeWords}"`);
+      }
+      if (event.type === "wake") this.options.onEvent?.("voice.satellite.heard", { keyword: event.keyword });
+    } catch {
+      if (/download/i.test(clean) && this.status.state !== "running") this.set("starting", clean.slice(0, 160));
+    }
+  }
+
+  getStatus(): SatelliteStatus {
+    return { ...this.status, log: [...this.status.log] };
+  }
+
+  /** A Python 3.10 or newer, from the option or the usual commands. */
+  private async findPython(): Promise<string | undefined> {
+    const candidates = this.options.python
+      ? [this.options.python]
+      : process.platform === "win32"
+        ? ["py -3.12", "py -3.11", "py -3.10", "python", "python3"]
+        : ["python3.12", "python3.11", "python3.10", "python3"];
+    for (const candidate of candidates) {
+      const [command, ...args] = candidate.split(" ");
+      let output = "";
+      const code = await run(command, [...args, "-c", "import sys;print('%d.%d' % sys.version_info[:2])"], { onLine: (l) => (output += l) });
+      const [major, minor] = output.trim().split(".").map(Number);
+      // sherpa-onnx and onnxruntime wheels exist for 3.10 to 3.12.
+      if (code === 0 && major === 3 && minor >= 10 && minor <= 12) return candidate;
+    }
+    return undefined;
+  }
+
+  /** Makes the venv and installs the requirements, once per requirements.txt version. */
+  private async install(): Promise<boolean> {
+    const requirements = path.join(this.options.satelliteDir, "requirements.txt");
+    const hash = createHash("sha256").update(await fs.readFile(requirements)).digest("hex").slice(0, 16);
+    const marker = path.join(this.home, "installed.txt");
+    const installed = await fs.readFile(marker, "utf8").catch(() => "");
+    const venvExists = await fs.stat(this.venvPython).then(() => true, () => false);
+    if (venvExists && installed.trim() === hash) return true;
+
+    this.set("installing", "Setting up the voice satellite (first run, a few minutes)...");
+    await fs.mkdir(this.home, { recursive: true });
+    if (!venvExists) {
+      const python = await this.findPython();
+      if (!python) {
+        this.set("error", "Python 3.10, 3.11 or 3.12 is needed for the voice satellite. Install it from python.org, or set VOICE_SATELLITE_PYTHON.");
+        return false;
+      }
+      this.status.python = python;
+      const [command, ...args] = python.split(" ");
+      this.log(`Creating a virtual environment with ${python}`);
+      if ((await run(command, [...args, "-m", "venv", path.join(this.home, "venv")], { onLine: (l) => this.log(l) })) !== 0) {
+        this.set("error", "Could not create the Python virtual environment");
+        return false;
+      }
+    }
+    this.log("Installing satellite requirements");
+    const pip = (args: string[]) => run(this.venvPython, ["-m", "pip", ...args], { onLine: (l) => this.log(l) });
+    await pip(["install", "--upgrade", "pip", "--quiet"]);
+    if ((await pip(["install", "-r", requirements, "--quiet"])) !== 0) {
+      this.set("error", "Installing the satellite requirements failed; see the log");
+      return false;
+    }
+    await fs.writeFile(marker, hash);
+    return true;
+  }
+
+  async start(): Promise<SatelliteStatus> {
+    if (this.child) return this.getStatus();
+    this.stopping = false;
+    clearTimeout(this.restartTimer);
+    if (!(await this.install())) return this.getStatus();
+    if (this.stopping) return this.getStatus();
+
+    this.set("starting", "Starting (the first start downloads the speech models)...");
+    const args = [
+      path.join(this.options.satelliteDir, "satellite.py"),
+      "--core-url", this.options.coreUrl,
+      "--name", os.hostname(),
+      "--models-dir", path.join(this.home, "models"),
+      "--download-models",
+      ...splitArgs(this.options.extraArgs ?? "")
+    ];
+    const child = spawn(this.venvPython, args, {
+      cwd: this.options.satelliteDir,
+      windowsHide: true,
+      env: { ...process.env, PYTHONUNBUFFERED: "1", JARVIS_API_TOKEN: this.token, JARVIS_CORE_URL: this.options.coreUrl }
+    });
+    this.child = child;
+    const startedAt = Date.now();
+    this.status = { ...this.status, pid: child.pid ?? null, since: new Date().toISOString() };
+    const lines = (chunk: Buffer) => chunk.toString().split(/\r?\n/).filter(Boolean).forEach((line) => this.log(line));
+    child.stdout?.on("data", lines);
+    child.stderr?.on("data", lines);
+    child.on("exit", (code) => {
+      if (this.child !== child) return;
+      this.child = undefined;
+      this.status.pid = null;
+      if (this.stopping) {
+        this.set("off", "Stopped");
+        return;
+      }
+      const quick = Date.now() - startedAt < 60_000;
+      this.quickFailures = quick ? this.quickFailures + 1 : 0;
+      if (this.quickFailures >= 5) {
+        const last = this.status.log.slice(-3).join(" | ");
+        this.set("error", `The satellite keeps stopping (exit ${code}). ${last}`);
+        return;
+      }
+      const wait = Math.min(60, 2 ** this.quickFailures * 2);
+      this.status.restarts += 1;
+      this.set("restarting", `Stopped (exit ${code}); restarting in ${wait} s`);
+      this.restartTimer = setTimeout(() => void this.start(), wait * 1000);
+    });
+    child.on("error", (error) => {
+      this.log(`Could not start: ${error.message}`);
+      // No exit event follows a failed spawn.
+      if (this.child === child && child.pid === undefined) {
+        this.child = undefined;
+        this.set("error", `Could not start the satellite: ${error.message}`);
+      }
+    });
+    return this.getStatus();
+  }
+
+  stop(): SatelliteStatus {
+    this.stopping = true;
+    clearTimeout(this.restartTimer);
+    this.child?.kill();
+    if (!this.child) this.set("off", "Stopped");
+    return this.getStatus();
+  }
+
+  async restart(): Promise<SatelliteStatus> {
+    const child = this.child;
+    this.stop();
+    if (child) await new Promise((resolve) => child.once("exit", resolve));
+    this.quickFailures = 0;
+    return this.start();
+  }
+}

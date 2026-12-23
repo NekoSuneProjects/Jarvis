@@ -207,6 +207,12 @@ Hey NekoSune
 
 ---
 
+### "Hey Jarvis" on this computer
+
+The desktop app has no microphone of its own: the wake word is heard by the voice satellite. The Core now runs one itself on the computer it runs on (`VOICE_SATELLITE_LOCAL=auto`). The first start needs Python 3.10–3.12 installed; the Core makes a virtual environment in its data folder, installs `services/voice_satellite/requirements.txt` and downloads the models (a few minutes), then listens for "hey jarvis" and "jarvis". It signs in with a token that changes on every start, so it works with `JARVIS_API_TOKEN` and accounts on.
+
+The **Voice Control** page shows its state, the microphone and its log, with Start, Stop and Restart. Pick another microphone with `VOICE_SATELLITE_ARGS=--device N` (`python -m sounddevice` lists them). `GET /api/v1/voice/satellite/local` gives the same status; `POST .../start|stop|restart` are admin-only.
+
 ## Listening Modes
 
 ```text
@@ -1632,6 +1638,19 @@ AI_CUSTOM_RESPONSE_PATH=result.text
 - `POST /api/v1/ai/test` checks every configured provider: reachability, model list, and a one-word prompt. Send `{"chat": false}` to skip the prompt or `{"index": 1}` for one provider.
 - `GET /api/v1/ai/providers` lists the configured chain and the presets.
 
+### Switching providers while Jarvis runs
+
+The provider in `.env` is the built-in profile. Save more in the desktop app (**AI Providers** in the sidebar, or the tune button on the Home AI panel): OpenAI, your own OpenAI-compatible API, Anthropic, Gemini, Groq, OpenRouter, OmniRoute, LM Studio, llama.cpp, Ollama or a custom HTTP API. Each can be tested, list the models its server offers, and be switched to without restarting; the choice is kept across restarts. API keys go into the encrypted vault (`ai.key.<id>`) and are never returned by the API. The `.env` fallbacks (`AI_FALLBACKS_JSON`) stay behind whichever profile is active.
+
+| Route | |
+|---|---|
+| `GET /api/v1/ai/profiles` | profiles, the active one, presets |
+| `POST /api/v1/ai/profiles` | save `{label, provider, baseUrl?, model?, apiKey?, temperature?, headers?, requestTemplate?, responsePath?}` (admin) |
+| `POST /api/v1/ai/profiles/:id/activate` | switch (admin) |
+| `DELETE /api/v1/ai/profiles/:id` | remove (admin) |
+| `POST /api/v1/ai/profiles/test` | try `{id}` or unsaved settings |
+| `POST /api/v1/ai/profiles/models` | the models a server offers |
+
 ## LAN security
 
 Jarvis binds to `127.0.0.1` by default. If you expose the Core on your LAN for Android, Raspberry Pi or another computer, set a strong API token:
@@ -2029,3 +2048,42 @@ Mouse/keyboard automation uses `@nut-tree-fork/nut-js`.
 - Linux window focus/minimize/maximize/close additionally uses `wmctrl`.
 
 Desktop input, window control, local shell and power operations are permission-gated and default to `ask`.
+
+## Accounts, security and remote access
+
+- **Accounts:** create the first account on the Jarvis computer with `POST /api/v1/auth/users` (it is an admin). From then on every request needs a token: `POST /api/v1/auth/login` gives a 15-minute access token and a refresh token; `POST /api/v1/auth/refresh` swaps the refresh token for new ones (each works once, and reusing an old one ends the session). Admins manage users and see all sessions; anyone can sign out their own. Five wrong passwords from one address block it for five minutes.
+- **Network:** `JARVIS_NETWORK_MODE=lan` (default) refuses connections from outside the local network; `local` allows only this computer.
+- **TLS:** set `TLS_CERT_FILE` and `TLS_KEY_FILE` for https and wss. Agents pin the certificate when they pair, so a self-signed one is safe.
+- **Emergency stop:** say "Jarvis, emergency stop" or `POST /api/v1/security/emergency-stop`. Every tool is refused, pending approvals are dropped and playback stops until an admin calls `POST /api/v1/security/resume`.
+- **Permission profiles:** `balanced`, `strict`, `relaxed` and `guest`, or save your own: `GET /api/v1/permissions/profiles`, `POST /api/v1/permissions/profiles/:name/apply`.
+- **QR pairing:** `POST /api/v1/pairing/codes` makes a one-time code (10 minutes) with a QR code to scan.
+- **Revoking:** `POST /api/v1/integrations/:id/revoke` deletes an integration's stored credentials.
+- **Vault key:** `JARVIS_KEY_STORE=os` keeps the vault key in Windows DPAPI or the Linux Secret Service.
+- **Remote agents** (`agents/node-agent`): screenshots, notifications, file transfer (`JARVIS_AGENT_SHARE`, `JARVIS_AGENT_INBOX`) and power actions (only with `JARVIS_AGENT_ALLOW_POWER=true`).
+
+## Media servers, maps, devices and more
+
+- **Jellyfin:** browse, play on a named TV, pause/resume/stop, continue watching, recently added, profiles and library status. Sign in with `POST /api/v1/media/jellyfin/sign-in`.
+- **Plex:** find servers, pick a player, play/pause/resume/stop, On Deck, recently added. **Kodi:** remote buttons, volume, library search, open media, now playing. **DLNA/UPnP:** find TVs, speakers and media servers, browse, play a URL, pause, stop, volume, state.
+- **SSH:** agent sign-in, host keys checked (remembered on first use, changes refused), live output, SFTP list/upload/download, `systemctl` control and logs.
+- **Maps:** directions, travel time, distance and links to Google, OpenStreetMap or Apple Maps. Save home, work or college with `maps.location.save`.
+- **Devices:** add devices by hand or from a scan, name them, give them rooms and icons; Jarvis checks every few minutes whether they are online. Routines and reminders can trigger on a device or Home Assistant entity changing, or on someone arriving or leaving ("remind me to take the bins out when I get home").
+- **Voice notes:** "take a note that..." is saved at once, even when the AI is offline.
+- **Documents:** build PDFs and Word documents with headings, tables and images; edit Word files; convert Markdown, HTML, Word and PDF; themed PowerPoint decks with charts and images; Excel tables; PDF summaries.
+- **System health:** disk health, battery, services, history graphs (`GET /api/v1/monitor/graph.svg?metric=cpu`) and alerts.
+- **Piper voices:** `voice.piper.voices` (UK English by default), `voice.piper.download`, `voice.piper.install`. The satellite can speak offline with `--local-tts` (`pip install piper-tts`).
+- **Raspberry Pi / Linux:** `sudo scripts/linux/install-services.sh [--satellite]` starts Jarvis at boot with a systemd watchdog.
+
+## Desktop app (HUD)
+
+`apps/jarvis_ui` is a Flutter app for Windows and Linux in an Iron Man-style HUD: arc reactor, live gauges, browser workspace, media, smart home, activity, and holographic pop-up windows for approvals, timers, alarms, reminders and alerts. Ctrl+Space opens the command console. The Core URL and token can be changed in Settings.
+
+```bash
+cd apps/jarvis_ui
+flutter run -d windows          # or: flutter build windows
+# another Core: --dart-define=JARVIS_BASE_URL=http://192.168.1.10:3000 --dart-define=JARVIS_API_TOKEN=...
+```
+
+## World View
+
+`/world` (or **World View → Open 3D Globe** in the app) is a 3D globe: live flights (adsb.lol, OpenSky fallback, plus your own receiver via `ADSB_LOCAL_URL`), emergency squawks and military aircraft, satellites from CelesTrak with orbits and ISS passes, earthquakes, RainViewer radar with a timeline, hurricanes, NDBC ocean buoys, SPC storm reports for any past date, turbulence and icing PIREPs, amateur radio repeaters, airport ATC frequencies, live TV from iptv-org and, with `AISSTREAM_API_KEY`, ships. Base maps: dark, night lights, satellite and streets, with 3D terrain; FLIR, night vision, CRT and noir looks. Ask the planet questions in its chat box, or ask Jarvis ("show flights over London", "when can I see the ISS?"): the `world.*` tools move the globe. With an RTL-SDR or HackRF and `rtl_fm` / `rx_fm` installed, `world.atc.listen` plays an airport's tower frequency (asks first). Data sources need no keys except ships.
