@@ -1,0 +1,180 @@
+name: Windows Build
+
+# Builds NekoSune Jarvis for Windows: the Core (Node backend, ready to run) and the
+# Jarvis UI (Flutter), as a Setup EXE and a portable ZIP. A pushed tag such as v2.0.0
+# publishes them as a GitHub Release.
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - "src/**"
+      - "apps/jarvis_ui/**"
+      - "packaging/windows/**"
+      - "services/voice_satellite/**"
+      - "extensions/spicetify-jarvis/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/windows.yml"
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish the build to GitHub Releases
+        required: true
+        default: false
+        type: boolean
+      release_tag:
+        description: Release tag when publishing (for example v2.0.0)
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    name: Windows app + installer
+    runs-on: windows-latest
+    timeout-minutes: 60
+
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Version
+        id: version
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } elseif ("${{ inputs.release_tag }}") { "${{ inputs.release_tag }}" } else { "" }
+          if ($tag -and $tag.TrimStart("v") -ne $version) {
+            throw "Tag $tag does not match package.json version $version."
+          }
+          $ui = (Select-String -Path apps/jarvis_ui/pubspec.yaml -Pattern '^version:\s*([^+\s]+)').Matches[0].Groups[1].Value
+          if ($ui -ne $version) { throw "pubspec.yaml version $ui does not match package.json version $version." }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Install Core dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Typecheck Core
+        run: npm run typecheck
+
+      - name: Build Core
+        run: npm run build
+
+      - name: Build Jarvis for Spotify extension
+        run: npm run build:spicetify
+
+      - name: Keep production Core dependencies only
+        run: npm prune --omit=dev --no-audit --no-fund
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.38.9"
+          cache: true
+
+      - name: Install Flutter dependencies
+        working-directory: apps/jarvis_ui
+        run: flutter pub get
+
+      - name: Analyze Jarvis UI
+        working-directory: apps/jarvis_ui
+        run: flutter analyze
+
+      - name: Build Jarvis UI
+        working-directory: apps/jarvis_ui
+        run: flutter build windows --release
+
+      - name: Stage the package
+        run: |
+          ./packaging/windows/stage.ps1 -Configuration release
+          Copy-Item node_modules package/core/node_modules -Recurse
+
+      - name: Smoke-test the packaged Core and UI
+        timeout-minutes: 3
+        run: |
+          $app = Start-Process -FilePath ".\package\NekoSune Jarvis.exe" -ArgumentList '--smoke-test' -WindowStyle Hidden -Wait -PassThru
+          if ($app.ExitCode -ne 0) {
+            Get-Content package/logs/core.log -ErrorAction SilentlyContinue
+            throw "Packaged startup failed"
+          }
+
+      - name: Create portable ZIP
+        run: |
+          Remove-Item package/logs/* -Force -ErrorAction SilentlyContinue
+          $zip = "NekoSune-Jarvis-${{ steps.version.outputs.version }}-Windows-Portable.zip"
+          [IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path package).Path, (Join-Path $PWD $zip))
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Build Setup EXE
+        run: |
+          Copy-Item packaging/windows/jarvis.iss jarvis.iss
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = "${env:ProgramFiles}\Inno Setup 6\ISCC.exe" }
+          & $iscc "/DAppVersion=${{ steps.version.outputs.version }}" "jarvis.iss"
+          if ($LASTEXITCODE) { throw "Installer compilation failed" }
+          Move-Item installer/NekoSune-Jarvis-Setup.exe "NekoSune-Jarvis-${{ steps.version.outputs.version }}-Setup.exe"
+
+      - name: Checksums
+        run: |
+          Get-ChildItem NekoSune-Jarvis-*.exe, NekoSune-Jarvis-*.zip | ForEach-Object {
+            "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Set-Content SHA256SUMS.txt
+          Get-Content SHA256SUMS.txt
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: NekoSune-Jarvis-Windows
+          path: |
+            NekoSune-Jarvis-*-Setup.exe
+            NekoSune-Jarvis-*-Windows-Portable.zip
+            SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: GitHub Release
+    needs: build-windows
+    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: NekoSune-Jarvis-Windows
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
+          name: NekoSune Jarvis ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
+          body_path: packaging/windows/RELEASE_NOTES.md
+          fail_on_unmatched_files: true
+          files: |
+            NekoSune-Jarvis-*-Setup.exe
+            NekoSune-Jarvis-*-Windows-Portable.zip
+            SHA256SUMS.txt

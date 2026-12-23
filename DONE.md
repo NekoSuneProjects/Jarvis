@@ -1148,3 +1148,4 @@ Implemented in the repository so far:
 - [x] Spicetify search fixed for current Spotify (GraphQL search instead of the refused Web API, library for own playlists); renamed "Spicetify integration" with a ban-risk warning and installer link; the official one is "Spotify (official API)"; error pop-ups show the real reason
 - [x] Speech recognition: Parakeet TDT 0.6B v2 (new default, far better with names) plus Whisper tiny, base, small, medium, large v2, large v3 and turbo, chosen on the Voice page
 - [x] "Play X", "queue X" and "play it now" go straight to Spotify, so the reply is what really played; says when Spotify is not connected
+- [x] Windows release 2.0.0: GitHub Actions builds the Core and the Jarvis UI into a Setup EXE and a portable ZIP, smoke-tests them, and publishes a GitHub Release on a v* tag

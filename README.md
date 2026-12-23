@@ -15,6 +15,10 @@ The goal is to provide one shared assistant ecosystem where desktops, laptops, R
 
 ---
 
+## Download for Windows
+
+Get the latest **Setup EXE** or **portable ZIP** from [GitHub Releases](https://github.com/NekoSuneProjects/Jarvis/releases). It contains the Jarvis UI and the Core (the backend), ready to run: start **NekoSune Jarvis** and both start. The [Windows Build](.github/workflows/windows.yml) workflow builds them; pushing a tag such as `v2.0.0` publishes a release. To build one yourself, run `packaging/windows/build.ps1` (needs Node, Flutter, Visual Studio C++ and Inno Setup 6).
+
 ## ✨ Main Features
 
 ### 🤖 AI Assistant
