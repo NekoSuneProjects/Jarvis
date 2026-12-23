@@ -1,0 +1,12 @@
+{
+  "id": "star-citizen",
+  "name": "Star Citizen",
+  "processes": ["StarCitizen"],
+  "keymap": "star-citizen",
+  "source": "Command packs from CachePilot (https://github.com/cachenetworks/CachePilot), MIT licence: see LICENSE-CachePilot.txt",
+  "defaultProfile": "ship",
+  "profiles": {
+    "ship": ["atc", "ship_flight", "power", "targeting", "shields_countermeasures", "ship_weapons", "mining", "salvage", "scanning", "mobiglas", "camera", "ui", "checklists", "chitchat", "ground_vehicle"],
+    "fps": ["on_foot", "eva", "mobiglas", "ui", "chitchat", "camera"]
+  }
+}

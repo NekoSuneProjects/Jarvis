@@ -9,7 +9,7 @@
     "start": "node dist/index.js",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsx --test test/core.test.ts test/integrations.test.ts test/media.test.ts test/features.test.ts test/browser.test.ts test/more.test.ts test/world-ai.test.ts",
+    "test": "tsx --test test/core.test.ts test/integrations.test.ts test/media.test.ts test/features.test.ts test/browser.test.ts test/more.test.ts test/world-ai.test.ts test/pc-games.test.ts",
     "test:integrations": "tsx --test test/integrations.test.ts"
   },
   "engines": {

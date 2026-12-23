@@ -1086,3 +1086,32 @@ Implemented in the repository so far:
 - [x] Music playing in any app (Spotify, browsers, VLC...) with artwork and controls
 - [x] Spotify fallback when it publishes no media session
 - [x] Upcoming timers, alarms and reminders on the Home screen
+- [x] Search results read back from the browser (title, address, snippet) and `browser.read_result`
+- [x] Jarvis's answer pops up over the open browser
+
+## Computer use
+
+- [x] Screen reading with Windows OCR and UI Automation, plus vision when available
+- [x] Click text, press controls, type and hardware keys
+- [x] `computer.use`: step-by-step goals with safety stops and emergency stop
+- [x] File search through the Windows Search index
+
+## Coding
+
+- [x] Project discovery, tree, read, search and backed-up edits inside `DEV_PROJECT_ROOTS`
+- [x] Build, test, lint and run for Node, Flutter, .NET, Rust, Go, Python, CMake and Make
+- [x] Compiler errors parsed to file and line; `dev.fix` fixes builds in rounds
+
+## Games
+
+- [x] Star Citizen voice commands from CachePilot (187 commands, ATC and more)
+- [x] The player's own Star Citizen keybinds read from actionmaps.xml
+- [x] Ship and on-foot profiles, confirm codes, custom commands, focus check
+- [x] Voice fast path without the AI, and a Games page
+
+## PC care
+
+- [x] Drive usage, biggest folders and files, big system files with advice
+- [x] Junk cleanup plans with protected types, places and secret scanning; apply only when asked
+- [x] Hardware sensors (LibreHardwareMonitor / KitsuMonitor bridge), NVIDIA GPU, crash history
+- [x] PC Care page

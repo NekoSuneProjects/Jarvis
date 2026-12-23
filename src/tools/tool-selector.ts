@@ -25,6 +25,7 @@ const ALWAYS = new Set([
   "utility.time",
   "weather.place",
   "web.search",
+  "browser.search",
   "memory.search"
 ]);
 
@@ -65,7 +66,40 @@ const SYNONYMS: Record<string, string[]> = {
   reboot: ["restart"],
   shopping: ["list"],
   todo: ["list"],
-  server: ["ssh", "docker"]
+  server: ["ssh", "docker"],
+  look: ["search"],
+  google: ["search", "browser"],
+  space: ["storage"],
+  storage: ["storage", "drive"],
+  junk: ["cleanup", "storage"],
+  clean: ["cleanup", "storage"],
+  cleanup: ["cleanup", "storage"],
+  big: ["storage", "scan"],
+  biggest: ["storage", "scan"],
+  temperature: ["hardware", "sensor"],
+  temp: ["hardware", "sensor", "cleanup"],
+  fan: ["hardware", "sensor"],
+  hot: ["hardware", "sensor"],
+  crash: ["crashes", "hardware"],
+  bsod: ["crashes"],
+  freeze: ["crashes"],
+  game: ["game"],
+  ship: ["game"],
+  landing: ["game"],
+  atc: ["game"],
+  quantum: ["game"],
+  citizen: ["game"],
+  keybind: ["game", "keymap"],
+  click: ["computer", "screen"],
+  screen: ["computer", "screen"],
+  window: ["computer", "screen"],
+  code: ["dev"],
+  build: ["dev"],
+  compile: ["dev", "build"],
+  error: ["dev", "fix"],
+  bug: ["dev", "fix"],
+  project: ["dev"],
+  file: ["files", "find"]
 };
 
 function words(text: string): string[] {

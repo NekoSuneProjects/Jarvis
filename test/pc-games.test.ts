@@ -1,0 +1,244 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { parseChord } from "../src/computer/win-helper.js";
+import { GameAssistant, gameKey, normalisePhrase, parseStarCitizenInput, parseStarCitizenKeymap, similarity } from "../src/games/game-assistant.js";
+import { checkFile, protectedPath, scanSizes, secretsIn, StorageCleaner } from "../src/computer/storage.js";
+import { detectProject, DevWorkspace, parseErrors } from "../src/computer/dev-tools.js";
+import { findText } from "../src/plugins/computer-use-plugin.js";
+import { eventMeaning, parseLhm, sensorNumber } from "../src/plugins/hardware-plugin.js";
+
+const tmp = (name: string) => fs.mkdtempSync(path.join(os.tmpdir(), `jarvis-${name}-`));
+
+function fakeDesk(foreground = "StarCitizen") {
+  const calls: Array<{ cmd: string; args: any }> = [];
+  return {
+    calls,
+    desk: {
+      supported: true,
+      async call(cmd: string, args: any = {}) {
+        calls.push({ cmd, args });
+        if (cmd === "foreground") return { title: "Star Citizen", pid: 1, process: foreground };
+        return {};
+      },
+      stop() {}
+    } as any
+  };
+}
+
+function memorySettings() {
+  // Real keybind files on this PC are ignored: tests use the packs' default keys.
+  const values = new Map<string, unknown>([["games.star-citizen.keymap", "none"]]);
+  return { get: <T>(key: string, fallback: T) => (values.has(key) ? (values.get(key) as T) : fallback), set: (key: string, value: unknown) => void values.set(key, value) };
+}
+
+const builtIn = path.resolve("games");
+
+test("key names from CachePilot packs and Star Citizen binds map to hardware keys", () => {
+  assert.equal(gameKey("leftalt"), "lalt");
+  assert.equal(gameKey("num5"), "numpad5");
+  assert.equal(gameKey("multiply"), "numpad*");
+  assert.deepEqual(parseStarCitizenInput("kb1_lalt+n"), { type: "hotkey", keys: ["lalt", "n"] });
+  assert.deepEqual(parseStarCitizenInput("kb1_np_add"), { type: "key", key: "numpadplus" });
+  assert.deepEqual(parseStarCitizenInput("mo1_mwheel_up") ?? parseStarCitizenInput("mo1_wheel_up"), { type: "scroll", direction: "up", amount: 3 });
+  assert.equal(parseStarCitizenInput("js1_button3"), null);
+  assert.equal(parseStarCitizenInput(" "), null);
+  assert.deepEqual(parseChord("ctrl+numpad+"), [[0x1d, false], [0x4e, false]]);
+  assert.throws(() => parseChord("hyper+q"));
+});
+
+test("Star Citizen keybind files override the default keys", () => {
+  const xml = `<ActionMaps><ActionProfiles profileName="default"><actionmap name="spaceship_general">
+    <action name="v_atc_request_landing"><rebind input="kb1_lalt+l"/></action>
+    <action name="v_toggle_landing_system"><rebind input="js1_button5"/></action>
+  </actionmap></ActionProfiles></ActionMaps>`;
+  const binds = parseStarCitizenKeymap(xml);
+  assert.deepEqual(binds.get("v_atc_request_landing"), { type: "hotkey", keys: ["lalt", "l"] });
+  assert.equal(binds.has("v_toggle_landing_system"), false);
+});
+
+test("phrases match exactly, closely, or inside a longer sentence", async () => {
+  assert.equal(normalisePhrase("Hey Jarvis, request landing please!"), "request landing");
+  assert.ok(similarity("request landin", "request landing") > 0.9);
+  const { desk } = fakeDesk();
+  const games = new GameAssistant({ builtInFolder: builtIn, userFolder: tmp("games"), desk, settings: memorySettings() });
+  const sc = (await games.activeGame("star-citizen"))!;
+  assert.ok(sc, "Star Citizen is bundled");
+  assert.equal(games.match(sc, "request landing")?.phrase, "request landing");
+  assert.equal(games.match(sc, "Jarvis, hail landing")?.phrase, "request landing");
+  assert.equal(games.match(sc, "requst landing")?.phrase, "request landing");
+  assert.equal(games.match(sc, "could you request landing for us")?.phrase, "request landing");
+  assert.equal(games.match(sc, "what's the weather tomorrow"), null);
+});
+
+test("a game command presses its keys only while the game has the focus", async () => {
+  const focused = fakeDesk();
+  const games = new GameAssistant({ builtInFolder: builtIn, userFolder: tmp("games"), desk: focused.desk, settings: memorySettings(), cooldownMs: 0 });
+  const result = await games.run("request landing", { gameId: "star-citizen" });
+  assert.equal(result?.ok, true);
+  assert.equal(result?.pressed, "lalt+n");
+  assert.deepEqual(focused.calls.filter((c) => c.cmd === "key" && c.args.down).map((c) => c.args.scan), [0x38, 0x31]);
+  assert.equal(focused.calls.filter((c) => c.cmd === "key" && !c.args.down).length, 2, "every key is released");
+
+  const other = fakeDesk("Code");
+  const blocked = new GameAssistant({ builtInFolder: builtIn, userFolder: tmp("games"), desk: other.desk, settings: memorySettings() });
+  const refused = await blocked.run("request landing", { gameId: "star-citizen" });
+  assert.equal(refused?.ok, false);
+  assert.equal(refused?.error, "focus");
+  assert.equal(other.calls.filter((c) => c.cmd === "key").length, 0);
+});
+
+test("profiles, confirm codes and custom commands", async () => {
+  const { desk, calls } = fakeDesk();
+  const user = tmp("games");
+  const games = new GameAssistant({ builtInFolder: builtIn, userFolder: user, desk, settings: memorySettings(), cooldownMs: 0 });
+  const sc = (await games.activeGame("star-citizen"))!;
+  assert.equal(games.profileOf(sc), "ship");
+  await games.run("fps mode", { gameId: "star-citizen" });
+  assert.equal(games.profileOf(sc), "fps");
+  assert.equal(games.match(sc, "request landing"), null, "ship commands are off on foot");
+  await games.run("ship mode", { gameId: "star-citizen" });
+
+  const ask = await games.run("self destruct", { gameId: "star-citizen" });
+  const code = ask!.reply.match(/code ([\d ]+)/)![1].replace(/ /g, "");
+  assert.equal(calls.filter((c) => c.cmd === "key").length, 0, "nothing pressed before the code");
+  const wrong = await games.run(code === "0000" ? "1 1 1 1" : "0 0 0 0", { gameId: "star-citizen" });
+  assert.match(wrong!.reply, /rejected/i);
+
+  games.saveCommand(sc, "open the doors", { type: "key", key: "k" }, ["Doors opening."]);
+  assert.ok(fs.existsSync(path.join(user, "star-citizen", "commands", "custom.json")));
+  const custom = await games.run("open the doors", { gameId: "star-citizen" });
+  assert.equal(custom?.reply, "Doors opening.");
+  assert.equal(custom?.pressed, "k");
+  assert.equal(games.removeCommand(sc, "open the doors"), true);
+});
+
+test("cleanup never touches protected types, places or files holding secrets", async () => {
+  const dir = tmp("clean");
+  assert.ok(protectedPath(path.join(dir, "notes.txt")));
+  assert.ok(protectedPath(path.join(dir, "wallet.dat")));
+  assert.ok(protectedPath("C:\\Users\\me\\Documents\\cache.tmp"));
+  assert.ok(protectedPath("C:\\Users\\me\\.ssh\\id_ed25519"));
+  assert.equal(protectedPath(path.join(dir, "f_00001")), undefined);
+  assert.equal(protectedPath("C:\\Users\\me\\AppData\\Local\\Microsoft\\Windows\\Explorer\\thumbcache_256.db"), undefined);
+
+  const secret = path.join(dir, "setup.log");
+  fs.writeFileSync(secret, "installing...\nadmin password = hunter2hunter\n");
+  assert.equal(await secretsIn(secret), "password");
+  assert.equal((await checkFile(secret)).safe, false);
+  const key = path.join(dir, "tmp4411");
+  fs.writeFileSync(key, "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n");
+  assert.equal((await checkFile(key)).safe, false);
+  const junk = path.join(dir, "f_00042");
+  fs.writeFileSync(junk, Buffer.alloc(4096, 7));
+  assert.equal((await checkFile(junk)).safe, true);
+});
+
+test("a cleanup plan removes only checked junk, and keeps what changed or holds secrets", async () => {
+  const temp = tmp("tempdir");
+  const old = Date.now() / 1000 - 10 * 86400;
+  const files = {
+    junk: path.join(temp, "a.tmp"),
+    note: path.join(temp, "keep.txt"),
+    secret: path.join(temp, "install.log"),
+    changed: path.join(temp, "b.tmp")
+  };
+  fs.writeFileSync(files.junk, "x".repeat(1000));
+  fs.writeFileSync(files.note, "my notes");
+  fs.writeFileSync(files.secret, "api_key = sk-abcdefghijklmnopqrstuvwxyz123456");
+  fs.writeFileSync(files.changed, "y".repeat(500));
+  for (const f of Object.values(files)) fs.utimesSync(f, old, old);
+  const before = process.env.TEMP;
+  process.env.TEMP = temp;
+  try {
+    const cleaner = new StorageCleaner();
+    const plan = await cleaner.plan({ categories: ["temp"], seconds: 20 });
+    const planned = plan.files.get("temp")!.map((f) => f.path);
+    assert.ok(planned.includes(files.junk));
+    assert.ok(!planned.includes(files.note), ".txt is never planned");
+    assert.ok(!planned.includes(files.secret), "a file with a key in it is never planned");
+    fs.writeFileSync(files.changed, "changed after the plan");
+    const result = await cleaner.apply(plan.id);
+    assert.equal(fs.existsSync(files.junk), false);
+    assert.equal(fs.existsSync(files.note), true);
+    assert.equal(fs.existsSync(files.secret), true);
+    assert.equal(fs.existsSync(files.changed), true, "changed since the plan: kept");
+    assert.equal(result.results[0].skipped["changed since the plan"], 1);
+    await assert.rejects(cleaner.apply(plan.id), /expired/);
+  } finally {
+    process.env.TEMP = before;
+  }
+});
+
+test("size scans add files up into their folders", async () => {
+  const root = tmp("scan");
+  fs.mkdirSync(path.join(root, "big", "inner"), { recursive: true });
+  fs.writeFileSync(path.join(root, "big", "inner", "x.bin"), Buffer.alloc(50_000));
+  fs.writeFileSync(path.join(root, "small.bin"), Buffer.alloc(10));
+  const scan = await scanSizes(root, { seconds: 10 });
+  assert.equal(scan.scannedFiles, 2);
+  assert.equal(scan.folders[0].path, path.join(root, "big"));
+  assert.equal(scan.folders[0].bytes, 50_000);
+  assert.equal(scan.files[0].bytes, 50_000);
+});
+
+test("build errors are read from compiler output", () => {
+  const errors = parseErrors(
+    [
+      "src/app.ts(12,5): error TS2322: Type 'string' is not assignable to type 'number'.",
+      "C:\\p\\Foo.cs(10,4): error CS1002: ; expected [C:\\p\\Foo.csproj]",
+      "  error - The method 'x' isn't defined - lib/main.dart:7:3 - undefined_method",
+      "error[E0308]: mismatched types",
+      "  --> src/main.rs:4:5",
+      "main.go:9:2: undefined: foo",
+      '  File "app.py", line 3, in <module>',
+      "NameError: name 'y' is not defined"
+    ].join("\n")
+  );
+  const at = errors.map((e) => `${path.basename(e.file)}:${e.line}`);
+  assert.deepEqual(at.sort(), ["Foo.cs:10", "app.py:3", "app.ts:12", "main.dart:7", "main.go:9", "main.rs:4"].sort());
+  assert.equal(errors.find((e) => e.file.endsWith("app.ts"))?.code, "TS2322");
+});
+
+test("projects are detected, and edits stay inside the project folders with a backup", async () => {
+  const root = tmp("dev");
+  const project = path.join(root, "app");
+  fs.mkdirSync(project);
+  fs.writeFileSync(path.join(project, "package.json"), JSON.stringify({ scripts: { build: "tsc", test: "node --test" } }));
+  fs.writeFileSync(path.join(project, "index.js"), "const a = 1;\r\nconsole.log(a);\r\n");
+  assert.equal(detectProject(project).commands.build, "npm run build");
+  const dev = new DevWorkspace([root], path.join(root, "..", path.basename(root) + "-backups"), {} as any, () => false);
+  assert.equal((await dev.projects())[0].name, "app");
+  const edit = await dev.edit("app/index.js", { oldText: "const a = 1;\nconsole", newText: "const a = 2;\nconsole" });
+  assert.ok(edit.backup && fs.existsSync(edit.backup));
+  assert.equal(fs.readFileSync(path.join(project, "index.js"), "utf8"), "const a = 2;\r\nconsole.log(a);\r\n");
+  assert.throws(() => dev.resolve(path.join(os.tmpdir(), "elsewhere.txt")), /not inside/);
+  assert.throws(() => dev.resolve("../../etc/passwd"), /not inside/);
+});
+
+test("screen text lookup and hardware sensor parsing", () => {
+  const lines = [{ text: "File", x: 0, y: 0, x2: 10, y2: 10 }, { text: "Save as", x: 20, y: 0, x2: 50, y2: 10 }, { text: "Save", x: 60, y: 0, x2: 80, y2: 10 }];
+  assert.equal(findText(lines, "save")?.x, 60, "an exact match wins");
+  assert.equal(findText(lines, "save as")?.x, 20);
+  assert.equal(sensorNumber("45,5 °C"), 45.5);
+  assert.equal(sensorNumber("1.234 RPM"), 1234);
+  assert.equal(sensorNumber("00:15:23"), null);
+  const sensors = parseLhm({
+    Text: "Sensor",
+    Children: [{ Text: "PC", Children: [{ Text: "AMD Ryzen 7", HardwareId: "/amdcpu/0", Children: [{ Text: "Temperatures", Children: [{ Text: "Core (Tctl)", SensorId: "/amdcpu/0/temperature/2", Value: "61.3 °C", Min: "40.0 °C", Max: "80.1 °C" }] }] }] }]
+  });
+  assert.equal(sensors.length, 1);
+  assert.equal(sensors[0].family, "CPU");
+  assert.equal(sensors[0].type, "temperature");
+  assert.equal(sensors[0].value, 61.3);
+});
+
+test("event IDs are named by their source", () => {
+  assert.equal(eventMeaning(153, "nvlddmkm"), "Graphics driver error");
+  assert.equal(eventMeaning(153, "disk"), "Disk I/O retried");
+  assert.equal(eventMeaning(55, "Ntfs"), "File system corruption");
+  assert.equal(eventMeaning(1002, "Microsoft-Windows-Winlogon"), "Windows shell (Explorer) restarted");
+  assert.equal(eventMeaning(41, "Microsoft-Windows-Kernel-Power"), "Unexpected restart or power loss (Kernel-Power)");
+});

@@ -11,6 +11,7 @@ import '../widgets/hud_popup.dart';
 import 'home.dart';
 import 'pages.dart';
 import 'ai_providers.dart';
+import 'pc_care.dart';
 import 'world.dart';
 
 class NavItem {
@@ -31,6 +32,8 @@ const navItems = [
   NavItem('Smart Home', Icons.house_outlined),
   NavItem('Media Centre', Icons.play_circle_outline),
   NavItem('System Monitor', Icons.monitor_heart_outlined),
+  NavItem('PC Care', Icons.health_and_safety_outlined),
+  NavItem('Games', Icons.sports_esports_outlined),
   NavItem('Devices', Icons.devices_outlined),
   NavItem('Automation', Icons.settings_suggest_outlined),
   NavItem('Integrations', Icons.extension_outlined),
@@ -264,6 +267,10 @@ class _JarvisShellState extends State<JarvisShell> {
         return MediaPage(store: store);
       case 'System Monitor':
         return MonitorPage(store: store);
+      case 'PC Care':
+        return PcCarePage(store: store);
+      case 'Games':
+        return GamesPage(store: store);
       case 'Devices':
         return DevicesPage(store: store);
       case 'Automation':

@@ -123,11 +123,31 @@ export function createBrowserPlugin(browser:BrowserAutomation,vault?:BrowserVaul
         name:"browser.search",
         description:"Search the web in the browser the user can see (the Jarvis app's built-in browser), and read the results page. Use when the user asks to search for something or look something up.",
         capability:"browser.navigate",
-        input:z.object({query:z.string().min(1).max(400)}),
+        input:z.object({query:z.string().min(1).max(400),limit:z.number().int().min(1).max(20).default(8)}),
         async execute(value){
           const opened=await browser.open(searchPageUrl(value.query));
+          const found=await browser.results(value.limit).catch(()=>undefined);
+          // The page text too, for answers shown on the results page itself (weather, sums, quick facts).
           const page=await browser.read().catch(()=>undefined);
-          return {...opened,text:page?.text.slice(0,6000)};
+          return {...opened,results:found?.results??[],text:page?.text.slice(0,found?.results.length?3000:6000),
+            note:"The page is open in the user's browser. Answer from these results and name the sites; use browser.read_result to read one."};
+        }
+      }),
+      defineTool({
+        name:"browser.read_result",
+        description:"Open one result of the last browser.search (by number, from 1) or any address in the visible browser, and read the page, to answer from it.",
+        capability:"browser.navigate",
+        input:z.object({result:z.number().int().min(1).max(30).optional(),url:z.string().url().optional()}),
+        async execute(value){
+          let url=value.url;
+          if(!url){
+            const found=await browser.results(30);
+            url=found.results[(value.result??1)-1]?.url;
+            if(!url) throw new Error("No such result on the page shown now");
+          }
+          await browser.open(url);
+          const page=await browser.read();
+          return {url:page.url,title:page.title,text:page.text.slice(0,12000)};
         }
       }),
       defineTool({

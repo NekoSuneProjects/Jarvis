@@ -384,6 +384,43 @@ export class BrowserAutomation {
     }));
   }
 
+  /**
+   * The results on a search page (Google, Bing, DuckDuckGo, Brave or similar):
+   * title, address and snippet, in page order, without the engine's own links.
+   */
+  async results(limit = 10): Promise<{ url: string; title: string; results: Array<{ title: string; url: string; snippet: string }> }> {
+    return this.act("read", "", async (page) => {
+      // Waits briefly for results drawn by script.
+      await page.waitForSelector("h3, h2 a, [data-testid=result]", { timeout: 5000 }).catch(() => undefined);
+      const results = (await page.evaluate(`(() => {
+        const host = location.hostname;
+        const seen = new Set();
+        const out = [];
+        const anchors = [...document.querySelectorAll('a:has(h3), li.b_algo h2 a, article[data-testid=result] a[data-testid=result-title-a], .snippet a.heading-serpresult, #r1-0 a, h2 a, h3 a')];
+        for (const a of anchors) {
+          let href = a.href || '';
+          try {
+            const u = new URL(href);
+            // Google and DuckDuckGo sometimes wrap the target.
+            href = u.searchParams.get('url') || u.searchParams.get('uddg') || u.searchParams.get('q') && u.pathname === '/url' && u.searchParams.get('q') || href;
+            const target = new URL(href);
+            if (!/^https?:$/.test(target.protocol) || target.hostname === host || /(^|\.)(google|bing|duckduckgo|brave|microsoft)\.com$/.test(target.hostname) && /\/(search|preferences|settings|aclk)/.test(target.pathname)) continue;
+          } catch { continue; }
+          const title = (a.querySelector('h3, h2') || a).innerText.trim();
+          if (!title || seen.has(href)) continue;
+          seen.add(href);
+          let box = a;
+          for (let i = 0; i < 6 && box.parentElement && box.parentElement.innerText.length < 900; i++) box = box.parentElement;
+          const snippet = box.innerText.replace(title, '').replace(/\s+/g, ' ').trim().slice(0, 320);
+          out.push({ title: title.slice(0, 200), url: href, snippet });
+          if (out.length >= ${Math.max(1, Math.min(limit, 30))}) break;
+        }
+        return out;
+      })()`)) as Array<{ title: string; url: string; snippet: string }>;
+      return { url: page.url(), title: await page.title(), results };
+    });
+  }
+
   async click(selector: string) {
     return this.act("click", selector, async (page) => {
       await page.locator(selector).first().click({ timeout: 15000 });

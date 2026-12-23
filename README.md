@@ -2022,6 +2022,7 @@ The desktop app has a real Chromium browser built in (Microsoft Edge WebView2, a
 - With the app closed, Jarvis browses in a hidden browser instead (`BROWSER_MODE=app`, the default). `BROWSER_MODE=window` brings back the separate Chrome / Edge window.
 - Signing in to sites happens in the built-in browser, so it needs the app open.
 - `BROWSER_SEARCH_URL` picks the search page (Google by default; `%s` is the search).
+- **Reading the results back:** `browser.search` returns each result's title, address and snippet (Google, Bing, DuckDuckGo, Brave and others) plus any answer shown on the page, so Jarvis answers from what is on the screen and names the sites. `browser.read_result` opens a result ("read the second one") and reads the page. While the browser is open, Jarvis's answer pops up over it.
 - The app keeps its browser data in `%LOCALAPPDATA%\NekoSuneJarvis\Browser`. Its DevTools port listens only on 127.0.0.1, and the Core only accepts it from the same computer (`POST /api/v1/browser/app`, `GET` for the state).
 
 
@@ -2093,6 +2094,56 @@ Desktop input, window control, local shell and power operations are permission-g
 - **System health:** disk health, battery, services, history graphs (`GET /api/v1/monitor/graph.svg?metric=cpu`) and alerts.
 - **Piper voices:** `voice.piper.voices` (UK English by default), `voice.piper.download`, `voice.piper.install`. The satellite can speak offline with `--local-tts` (`pip install piper-tts`).
 - **Raspberry Pi / Linux:** `sudo scripts/linux/install-services.sh [--satellite]` starts Jarvis at boot with a systemd watchdog.
+
+## Using the PC (computer use)
+
+Like the computer-use modes of Claude and ChatGPT, Jarvis can see the screen and work the PC itself. Everything that clicks or types asks first (`computer.input`, `computer.keyboard`, `computer.control` are `ask`), and the emergency stop halts it between steps.
+
+- `computer.screen.read`: the active window, its buttons and fields (Windows UI Automation) and all visible text (Windows' built-in OCR, so it works in any app, including games and Electron apps). Add a question and a vision model looks at the screenshot too.
+- `computer.screen.click_text` ("click Save"), `computer.ui.press` (a button or field by name, or fill it in), `computer.click`, `computer.type_text`, `computer.press_keys` (hardware scan codes, so games see them).
+- `computer.use {goal}`: "open Notepad and write my shopping list", "turn on Bluetooth in Settings". Jarvis looks, does one step, looks again, up to `maxSteps`. With a vision model (`ai.vision`) it also sees the screenshot; without one it works from the text and controls. It stops and hands over at sign-in, payment, purchase and delete confirmations, and never types passwords. Each step shows in the app as a pop-up.
+- `computer.find_files` finds files anywhere by name through the Windows Search index; `computer.open` opens an app, file, folder or web address.
+
+All of this runs through one PowerShell helper that stays open (no install needed); its first use takes a couple of seconds while it starts.
+
+## Coding
+
+Set `DEV_PROJECT_ROOTS` (for example `D:\DEV`) and Jarvis can work on the projects in it, and only there:
+
+- `dev.projects`, `dev.tree`, `dev.read`, `dev.search` to find and read code.
+- `dev.edit` changes a file (an exact replacement, or a whole new file), keeping a backup in `data/dev-backups` (asks first).
+- `dev.run` builds, tests, lints, type-checks, installs or runs with the project's own tools: npm / pnpm / yarn, Flutter / Dart, .NET, Cargo, Go, Python (pytest, ruff), CMake, Make. Errors come back as file, line and message (TypeScript, C#, gcc / clang, Go, Rust, Dart, Python).
+- `dev.fix` builds, reads the errors and the code around them, edits, and builds again, for up to 6 rounds until it passes ("fix the build in KitsuMonitor"). It fixes causes, not by deleting tests or turning checks off.
+
+## Games (Star Citizen and more)
+
+While a supported game is running and has the focus, say its commands and Jarvis presses the keys at once, without waiting for the AI: "request landing", "hail ATC", "landing gear", "flight ready", "quantum drive", "deploy countermeasures", "power to shields", "fps mode" when you get out of the seat. 187 Star Citizen commands come with Jarvis, from [CachePilot](https://github.com/cachenetworks/CachePilot) (MIT; see `games/star-citizen/LICENSE-CachePilot.txt`): ATC, flight, power, shields, weapons, targeting, mining, salvage, scanning, mobiGlas, on foot, EVA, ground vehicles, camera and checklists.
+
+- **Your keybinds:** Jarvis reads your Star Citizen bindings (`user\client\0\Profiles\default\actionmaps.xml`, or an exported layout in `controls\mappings`, newest first, in LIVE, PTU or the other channels) and uses your keys for each action. `game.keymap` lists the files and picks one.
+- **Profiles:** ship and fps (on foot) each have their own commands; say "ship mode" or "fps mode", or pick it on the **Games** page.
+- **Safety:** keys only go to the game while it is the active window, with a 1.5 second cooldown. "Self destruct" asks you to read back a code first.
+- **Your own commands:** "when I say open the doors press K" saves a command (`game.command.save`) to `data/games/<game>/commands/custom.json`.
+- **Run as administrator:** Star Citizen ignores keys sent by programs that are not running as administrator, so start the Core from an administrator terminal to play.
+- **Other games:** add a folder under `data/games` (or `GAMES_DIR`) with a `game.json` (`id`, `name`, `processes`, optional `profiles`) and `commands/*.json` in the same format as `games/star-citizen`.
+
+## PC care: storage, cleanup and hardware
+
+- `storage.drives` and `storage.scan` show how full each drive is and what fills it (biggest folders and files; reads sizes only), plus large system files such as the hibernation file and WSL / Docker disks, with advice.
+- `storage.inspect` reads a file or folder before anything is suggested: what is in it, how old it is, whether it is a known cache, and whether it holds protected or sensitive files.
+- `storage.cleanup.plan` lists junk (temp files, browser and app caches, crash dumps, thumbnails, Windows Update downloads) and how much each frees. It removes nothing. Graphics shader caches, Spotify's cache, developer caches and old installers in Downloads are only included when you ask for them by name.
+- `storage.cleanup.apply` cleans up a plan only when you ask (`storage.clean` is `ask`).
+
+What is never removed, wherever it is:
+
+- documents, text and notes, spreadsheets, PDFs, pictures and videos, source code, config files, keys and certificates, password-manager and wallet files, databases and mail (`.txt`, `.md`, `.docx`, `.pdf`, `.xlsx`, `.csv`, `.json`, `.env`, `.pem`, `.key`, `.kdbx`, `.wallet`, `.sqlite`, `.pst` and more);
+- anything in Documents, Desktop, Pictures, Videos, Music, OneDrive or Dropbox, `.ssh`, `.gnupg`, `.aws`, password-manager and crypto-wallet folders, game saves, Windows and Program Files, `.git`;
+- files whose name suggests they matter (password, wallet, seed, backup, tax, invoice, passport...);
+- files whose contents look like passwords, API keys, tokens, private keys, seed phrases, card numbers or bank details (files up to 2 MB are read to check);
+- files changed since the plan was made, files in use, and files newer than the category's minimum age.
+
+Each file is checked again just before it goes. Caches are deleted; your own files (old installers) go to the Recycle Bin. `storage.recycle_bin.empty` empties it, only when asked.
+
+**Hardware** (from KitsuMonitor): `hardware.sensors` reads every temperature, fan, clock, load, voltage and power sensor from LibreHardwareMonitor's web server or KitsuMonitor's sensor bridge (`HARDWARE_SENSORS_URL`, default `http://127.0.0.1:8085/data.json`). `hardware.gpu` reads NVIDIA cards through nvidia-smi. `hardware.crashes` lists blue screens, unexpected restarts, app crashes, graphics driver resets, disk and WHEA hardware errors from the event logs, with crash dump files. All of it is on the **PC Care** page.
 
 ## Desktop app (HUD)
 

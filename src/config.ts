@@ -57,6 +57,12 @@ const schema = z.object({
   BROWSER_MODE: z.enum(["app", "window"]).default("app"),
   // Where "search for ..." opens in the browser; %s is the search.
   BROWSER_SEARCH_URL: z.string().default("https://www.google.com/search?q=%s"),
+  /** Folders holding code projects Jarvis may read and build, separated by ; or ,. */
+  DEV_PROJECT_ROOTS: z.string().default(""),
+  /** LibreHardwareMonitor's (or KitsuMonitor's sensor bridge) data.json. */
+  HARDWARE_SENSORS_URL: z.string().default("http://127.0.0.1:8085/data.json"),
+  /** Extra game folders (game.json and commands/*.json); data/games is always read. */
+  GAMES_DIR: z.string().default(""),
   BROWSER_ENGINE: z.enum(["chromium", "firefox"]).default("chromium"),
   BROWSER_PROFILE: z.string().regex(/^[\w-]{0,40}$/, "use letters, numbers, - and _").default("default"),
 
@@ -350,6 +356,11 @@ export const config = {
     bin: parsed.data.PIPER_BIN,
     model: parsed.data.PIPER_MODEL
   },
+  dev: {
+    roots: parsed.data.DEV_PROJECT_ROOTS.split(/[;,]/).map((r) => r.trim()).filter(Boolean)
+  },
+  hardware: { sensorsUrl: parsed.data.HARDWARE_SENSORS_URL },
+  games: { dir: parsed.data.GAMES_DIR },
   browser: {
     executablePath: parsed.data.BROWSER_EXECUTABLE_PATH,
     channel: parsed.data.BROWSER_CHANNEL,

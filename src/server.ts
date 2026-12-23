@@ -122,6 +122,15 @@ import { LocalSatellite } from "./voice/local-satellite.js";
 import { NowPlayingDetector, type NowPlayingAction } from "./media/now-playing.js";
 import { createNowPlayingPlugin } from "./plugins/now-playing-plugin.js";
 import { fileURLToPath } from "node:url";
+import { WinDesktop } from "./computer/win-helper.js";
+import { GameAssistant } from "./games/game-assistant.js";
+import { StorageCleaner } from "./computer/storage.js";
+import { DevWorkspace } from "./computer/dev-tools.js";
+import { createComputerUsePlugin } from "./plugins/computer-use-plugin.js";
+import { createHardwarePlugin } from "./plugins/hardware-plugin.js";
+import { createGamesPlugin } from "./plugins/games-plugin.js";
+import { createStoragePlugin } from "./plugins/storage-plugin.js";
+import { createDevPlugin } from "./plugins/dev-plugin.js";
 import { registerWorldRoutes } from "./world/routes.js";
 import { NominatimProvider, OsrmProvider } from "./integrations/maps.js";
 import { SystemMonitor, readLive, parseAlertRules, seriesSvg, METRICS, METRIC_UNITS, type Metric } from "./assistant/system-monitor.js";
@@ -359,6 +368,17 @@ export async function createServer(initialAi: AiProvider) {
   const worldIntel = new WorldIntel({ dataDir: config.dataDir, adsbLocalUrl: config.world.adsbLocalUrl, aisApiKey: config.world.aisApiKey });
   const atcReceiver = new AtcReceiver();
   const nowPlaying = new NowPlayingDetector({ artwork: config.media.nowPlayingArtwork });
+  // One desktop helper (screen, OCR, controls, hardware keys) shared by computer use and games.
+  const desk = new WinDesktop();
+  const stopped = () => permissions.emergency;
+  const games = new GameAssistant({
+    builtInFolder: fileURLToPath(new URL("../games", import.meta.url)),
+    userFolder: config.games.dir ? path.resolve(config.games.dir) : path.resolve(config.dataDir, "games"),
+    desk,
+    settings
+  });
+  const cleaner = new StorageCleaner();
+  const devWorkspace = new DevWorkspace(config.dev.roots, path.resolve(config.dataDir, "dev-backups"), ai, stopped);
   // The voice satellite on this computer: wake word, speech recognition and speaker.
   const localSatellite = new LocalSatellite({
     dataDir: config.dataDir,
@@ -442,6 +462,17 @@ export async function createServer(initialAi: AiProvider) {
     }),
     createSystemHealthPlugin(systemMonitor),
     createNowPlayingPlugin(nowPlaying),
+    createComputerUsePlugin({
+      desk,
+      ai,
+      dataDir: config.dataDir,
+      stopped,
+      onStep: (step) => events.publish("computer.step", step)
+    }),
+    createHardwarePlugin({ lhmUrl: config.hardware.sensorsUrl }),
+    createGamesPlugin(games),
+    createStoragePlugin(cleaner, { stopped }),
+    createDevPlugin(devWorkspace, (round) => events.publish("dev.fix.round", round)),
     createWorldPlugin({
       intel: worldIntel,
       receiver: atcReceiver,
@@ -2432,6 +2463,18 @@ export async function createServer(initialAi: AiProvider) {
         const note = store.createNote(text.length > 60 ? `${text.slice(0, 57)}...` : text, text, ["voice"]);
         events.publish("note.created", note);
         return { ok: true, reply: "Noted.", note, approvals: [], conversationId: null };
+      }
+
+      // While a supported game is running, its voice commands ("request landing",
+      // "landing gear") press the game's keys at once, without waiting for the AI.
+      if (!permissions.emergency && permissions.get("games.control", request.body.deviceId ?? null) === "allow") {
+        const played = await games.run(request.body.text ?? "").catch(() => null);
+        if (played) {
+          events.publish("game.command", { ...played, deviceId: request.body.deviceId ?? null });
+          store.audit(`satellite:${request.body.deviceId ?? "default"}`, "game.command", { text: request.body.text, command: played.command, pressed: played.pressed });
+          events.publish("voice.reply", { text: played.reply, deviceId: request.body.deviceId ?? null });
+          return { ok: true, reply: played.reply, game: played, approvals: [], conversationId: null };
+        }
       }
 
       const conversationId = `satellite:${request.body.deviceId ?? "default"}`;

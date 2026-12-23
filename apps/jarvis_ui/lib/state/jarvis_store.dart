@@ -381,6 +381,35 @@ class JarvisStore extends ChangeNotifier {
         browser.show(
             target: data['url']?.toString(),
             navigate: data['navigate'] == true || data['attached'] != true);
+      case 'game.command':
+        final pressed = data['pressed']?.toString();
+        showPopup(HudPopup(
+          title: data['ok'] == true ? 'Game command' : 'Game command not sent',
+          body: [
+            data['reply']?.toString() ?? '',
+            if (pressed != null) 'Keys: $pressed',
+          ].where((s) => s.isNotEmpty).join('\n'),
+          icon: Icons.sports_esports,
+          color: data['ok'] == true ? Hud.cyan : Hud.amber,
+          duration: const Duration(seconds: 5),
+        ));
+      case 'computer.step':
+        final action = data['action'];
+        final kind = action is Map ? action['action']?.toString() ?? '' : '';
+        final note = data['note']?.toString() ?? '';
+        showPopup(HudPopup(
+          title: 'PC control · step ${data['step']}',
+          body: [kind, note].where((s) => s.isNotEmpty).join(' · '),
+          icon: Icons.mouse_outlined,
+          duration: const Duration(seconds: 4),
+        ));
+      case 'dev.fix.round':
+        showPopup(HudPopup(
+          title: 'Fixing build · round ${data['round']}',
+          body: '${data['errors']} errors, ${data['edits']} edits in ${data['project']}',
+          icon: Icons.build_outlined,
+          duration: const Duration(seconds: 6),
+        ));
       case 'ai.switched':
         log('AI switched to ${data['label'] ?? data['id']}');
         showPopup(HudPopup(
@@ -604,6 +633,16 @@ class JarvisStore extends ChangeNotifier {
     try {
       final reply = await client.chat(text);
       messages.add(ChatMessage(false, reply.content));
+      // With the browser over the page, the answer shows beside the results.
+      if (browser.visible) {
+        showPopup(HudPopup(
+          title: 'JARVIS',
+          body: reply.content,
+          icon: Icons.travel_explore,
+          typewriter: true,
+          duration: const Duration(seconds: 30),
+        ));
+      }
       state = JarvisState.speaking;
       statusLine = 'Ready to help.';
       Timer(const Duration(seconds: 3), () {
