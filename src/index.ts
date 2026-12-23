@@ -40,7 +40,7 @@ try {
     };
     const tray = startTray({
       title: `${config.assistantName} - Jarvis on port ${config.port}`,
-      iconPath: config.trayIcon || undefined,
+      iconPath: config.trayIcon,
       onOpen: config.trayOpen
         ? () => {
             openUrl(config.trayOpen).catch((error) => console.warn(`Could not open ${config.trayOpen}: ${error}`));

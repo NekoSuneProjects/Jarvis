@@ -19,6 +19,8 @@ const example = resolve(".env.example");
 mkdirSync("../logs", { recursive: true });
 let server;
 let ui;
+let tray;
+let trayAction;
 let exitCode = 1;
 try {
   if (test) process.chdir(mkdtempSync(resolve(tmpdir(), "jarvis-test-")));
@@ -51,13 +53,39 @@ try {
     if (!response.ok) throw Error(`Core health check failed (${response.status})`);
     exitCode = 0;
   } else {
-    exitCode = (await closed)[0] ?? 1;
+    if (process.platform === "win32" && config.tray && !config.headless) {
+      const { startTray } = await import("./dist/windows/tray.js");
+      const { openUrl } = await import("./dist/utils/launch.js");
+      const close = (action) => {
+        trayAction = action;
+        ui.kill();
+      };
+      tray = startTray({
+        title: `${config.assistantName} - Jarvis on port ${config.port}`,
+        iconPath: config.trayIcon,
+        onOpen: config.trayOpen
+          ? () => openUrl(config.trayOpen).catch(console.warn)
+          : undefined,
+        onRestart: () => close("restart"),
+        onQuit: () => close("quit"),
+      });
+    }
+    const [code] = await closed;
+    exitCode = trayAction ? 0 : (code ?? 1);
   }
 } catch (error) {
   appendFileSync(log, new Date().toISOString() + " " + error.stack + "\n");
 } finally {
+  tray?.stop();
   if (test && ui?.pid && ui.exitCode === null) ui.kill();
   // The UI's open connections can hold close() for minutes: do not wait on them.
   await Promise.race([server?.close(), delay(5000)]);
+}
+if (trayAction === "restart") {
+  spawn(process.execPath, [process.argv[1]], {
+    detached: true,
+    stdio: "ignore",
+    windowsHide: true,
+  }).unref();
 }
 process.exit(exitCode);

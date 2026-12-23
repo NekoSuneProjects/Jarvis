@@ -1,7 +1,16 @@
 import "dotenv/config";
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { AI_PROVIDERS, resolveAiSettings, type AiSettings, type AiSettingsInput } from "./ai/settings.js";
 import { parseQuietHours, type NotificationPolicy } from "./assistant/notification-policy.js";
+
+function defaultTrayIcon(): string {
+  // This module lives in src/ or dist/ under the Core directory.
+  const packaged = fileURLToPath(new URL("../../ui/jarvis.ico", import.meta.url));
+  if (existsSync(packaged)) return packaged;
+  return fileURLToPath(new URL("../apps/jarvis_ui/windows/runner/resources/app_icon.ico", import.meta.url));
+}
 
 const schema = z.object({
   JARVIS_HOST: z.string().default("127.0.0.1"),
@@ -443,7 +452,7 @@ export const config = {
   } as NotificationPolicy,
   tray: parsed.data.JARVIS_TRAY.toLowerCase() === "true",
   trayOpen: parsed.data.JARVIS_TRAY_OPEN,
-  trayIcon: parsed.data.JARVIS_TRAY_ICON,
+  trayIcon: parsed.data.JARVIS_TRAY_ICON || defaultTrayIcon(),
   /** No desktop: no tray icon, no desktop notifications, browser windows hidden. */
   headless: truthy(parsed.data.JARVIS_HEADLESS),
   sshHostKeyPolicy: parsed.data.SSH_HOST_KEY_POLICY,

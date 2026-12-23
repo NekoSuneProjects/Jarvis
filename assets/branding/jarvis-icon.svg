@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <radialGradient id="panel">
+      <stop stop-color="#07577c"/>
+      <stop offset=".51" stop-color="#061528"/>
+      <stop offset=".73" stop-color="#083556"/>
+      <stop offset="1" stop-color="#020814"/>
+    </radialGradient>
+    <linearGradient id="light" x2=".3" y2="1">
+      <stop stop-color="#baffff"/>
+      <stop offset=".48" stop-color="#1ed6ff"/>
+      <stop offset="1" stop-color="#008aff"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="252" height="252" rx="55" fill="url(#panel)" stroke="#103855" stroke-width="4"/>
+  <g fill="none" transform="rotate(-45 128 128)">
+    <circle cx="128" cy="128" r="107" stroke="#1ed6ff" stroke-width="7" stroke-dasharray="3 11.0066"/>
+    <circle cx="128" cy="128" r="89" stroke="#1ed6ff" stroke-opacity=".16" stroke-width="24"/>
+    <circle cx="128" cy="128" r="89" stroke="url(#light)" stroke-width="13" stroke-dasharray="121.8 18" stroke-dashoffset="-9"/>
+    <circle cx="128" cy="128" r="73" stroke="#1ed6ff" stroke-width="3"/>
+    <path d="M118 23h20l-10 15z M118 233h20l-10-15z" fill="#baffff"/>
+  </g>
+  <path d="M104 79h69l-11 23h-8v41a38 38 0 0 1-75 9l24-6a13.5 13.5 0 0 0 27-3v-41H93z" fill="#dfffff" stroke="#1ed6ff" stroke-opacity=".22" stroke-width="10"/>
+  <circle cx="102" cy="124" r="10" fill="#1ed6ff"/>
+</svg>

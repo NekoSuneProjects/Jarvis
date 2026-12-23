@@ -8,7 +8,8 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 $icon = New-Object System.Windows.Forms.NotifyIcon
 if ($env:JARVIS_TRAY_ICON -and (Test-Path -LiteralPath $env:JARVIS_TRAY_ICON)) {
-  $icon.Icon = New-Object System.Drawing.Icon($env:JARVIS_TRAY_ICON)
+  $size = [System.Windows.Forms.SystemInformation]::SmallIconSize
+  $icon.Icon = [System.Drawing.Icon]::new($env:JARVIS_TRAY_ICON, $size)
 } else {
   $icon.Icon = [System.Drawing.SystemIcons]::Application
 }

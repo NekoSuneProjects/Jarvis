@@ -14,14 +14,15 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-UninstallDisplayIcon={app}\ui\nekosune_jarvis_ui.exe
+SetupIconFile=packaging\windows\installer-icon.ico
+UninstallDisplayIcon={app}\NekoSune Jarvis.exe
 
 [Files]
 Source: "package\*"; Excludes: "*.pdb,*.iobj,*.ipdb,*.lib,*.exp,*.obj,*.log,.env"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\NekoSune Jarvis"; Filename: "{app}\NekoSune Jarvis.exe"; WorkingDir: "{app}"; IconFilename: "{app}\ui\nekosune_jarvis_ui.exe"
-Name: "{autodesktop}\NekoSune Jarvis"; Filename: "{app}\NekoSune Jarvis.exe"; WorkingDir: "{app}"; IconFilename: "{app}\ui\nekosune_jarvis_ui.exe"; Tasks: desktopicon
+Name: "{autoprograms}\NekoSune Jarvis"; Filename: "{app}\NekoSune Jarvis.exe"; WorkingDir: "{app}"; IconFilename: "{app}\NekoSune Jarvis.exe"
+Name: "{autodesktop}\NekoSune Jarvis"; Filename: "{app}\NekoSune Jarvis.exe"; WorkingDir: "{app}"; IconFilename: "{app}\NekoSune Jarvis.exe"; Tasks: desktopicon
 Name: "{autoprograms}\NekoSune Jarvis Logs"; Filename: "explorer.exe"; Parameters: """{app}\logs"""
 Name: "{autoprograms}\NekoSune Jarvis Settings"; Filename: "notepad.exe"; Parameters: """{app}\core\.env"""
 

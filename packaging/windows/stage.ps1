@@ -7,6 +7,7 @@ foreach ($folder in 'ui','runtime','logs','core') {
     New-Item -ItemType Directory -Force "$Package/$folder" | Out-Null
 }
 Copy-Item "$ui/*" "$Package/ui/" -Recurse -Force
+Copy-Item 'apps/jarvis_ui/windows/runner/resources/app_icon.ico' "$Package/ui/jarvis.ico" -Force
 Copy-Item 'dist' "$Package/core/" -Recurse -Force
 Copy-Item package.json,.env.example,packaging/desktop.mjs "$Package/core/" -Force
 # Folders the Core loads beside dist/ at run time.
