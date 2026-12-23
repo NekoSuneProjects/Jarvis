@@ -96,6 +96,12 @@ export function siteOf(url:string):string{
   return labels.slice(-keep).join(".");
 }
 
+/** The search page for a query, from BROWSER_SEARCH_URL (%s is the query). */
+export function searchPageUrl(query:string,template=config.browser.searchUrl):string{
+  const encoded=encodeURIComponent(query.trim());
+  return template.includes("%s")?template.replace("%s",encoded):`${template}${encoded}`;
+}
+
 export function createBrowserPlugin(browser:BrowserAutomation,vault?:BrowserVault):JarvisPlugin{
   const needVault=()=>{
     if(!vault) throw new Error("The secret vault is not available");
@@ -113,6 +119,17 @@ export function createBrowserPlugin(browser:BrowserAutomation,vault?:BrowserVaul
     version:"0.3.0",
     description:"Playwright browser automation in Chrome, Edge, Chromium or Firefox, with saved profiles, sessions and safe login autofill.",
     tools:[
+      defineTool({
+        name:"browser.search",
+        description:"Search the web in the browser the user can see (the Jarvis app's built-in browser), and read the results page. Use when the user asks to search for something or look something up.",
+        capability:"browser.navigate",
+        input:z.object({query:z.string().min(1).max(400)}),
+        async execute(value){
+          const opened=await browser.open(searchPageUrl(value.query));
+          const page=await browser.read().catch(()=>undefined);
+          return {...opened,text:page?.text.slice(0,6000)};
+        }
+      }),
       defineTool({
         name:"browser.open",
         description:"Navigate the automation browser to a URL, optionally in a new tab.",

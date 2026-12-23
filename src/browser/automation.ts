@@ -121,12 +121,30 @@ export function loginOrigin(url: string): string {
   return parsed.origin;
 }
 
+/** Only a browser on this computer may be attached: never an address elsewhere. */
+export function appCdpUrl(value: string): string {
+  const url = new URL(value);
+  if (url.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) || !url.port) {
+    throw new Error("The app's browser must be at http://127.0.0.1:<port>");
+  }
+  return `http://127.0.0.1:${url.port}`;
+}
+
+export type BrowserMode = "app" | "hidden" | "window" | "off";
+
 export class BrowserAutomation {
   private browser?: Browser;
   private context?: BrowserContext;
   private page?: Page;
   readonly guard: ActionGuard;
   private options: BrowserOptions;
+  /** The desktop app's built-in browser, driven over CDP, when it is attached. */
+  private appUrl?: string;
+  private attaching?: Promise<unknown>;
+  /** Called after each action, so the app can show its browser window. */
+  onActivity?: (info: { action: string; url: string; title?: string }) => void;
+  /** app: use the desktop app's browser when attached, otherwise a hidden one. */
+  private readonly preferApp: boolean;
 
   constructor(options: Partial<BrowserOptions> = {}, guard = new ActionGuard(), private readonly keeper?: SessionCookieKeeper) {
     this.options = {
@@ -139,6 +157,70 @@ export class BrowserAutomation {
       ...options
     };
     this.guard = guard;
+    this.preferApp = (options as { mode?: string }).mode ? (options as { mode?: string }).mode === "app" : config.browser.mode === "app";
+  }
+
+  /** Where pages open: the app's built-in browser, a hidden one, a separate window, or none yet. */
+  get mode(): BrowserMode {
+    if (this.appUrl && this.context) return "app";
+    if (!this.context) return "off";
+    return this.launchOptions().headless ? "hidden" : "window";
+  }
+
+  get appAttached(): boolean {
+    return Boolean(this.appUrl && this.context);
+  }
+
+  /**
+   * Drives the browser built into the Jarvis desktop app (WebView2) instead of
+   * launching Chrome: the user sees every page Jarvis opens, in the app.
+   */
+  async attachApp(cdpUrl: string) {
+    const url = appCdpUrl(cdpUrl);
+    if (this.appUrl === url && this.context) return { ok: true, attached: true, already: true };
+    if (this.attaching) await this.attaching.catch(() => {});
+    const attach = (async () => {
+      const browser = await chromium.connectOverCDP(url, { timeout: 10_000 });
+      const context = browser.contexts()[0];
+      if (!context) {
+        await browser.close().catch(() => {});
+        throw new Error("The app's browser has no page open yet");
+      }
+      await this.close();
+      this.browser = browser;
+      this.context = context;
+      this.appUrl = url;
+      this.page = context.pages().find((page) => !page.isClosed());
+      browser.on("disconnected", () => {
+        if (this.browser !== browser) return;
+        this.browser = undefined;
+        this.context = undefined;
+        this.page = undefined;
+        this.appUrl = undefined;
+      });
+      return { ok: true, attached: true, pages: context.pages().length };
+    })();
+    this.attaching = attach;
+    try {
+      return await attach;
+    } finally {
+      this.attaching = undefined;
+    }
+  }
+
+  async detachApp() {
+    if (!this.appUrl) return { ok: true, attached: false };
+    await this.close();
+    return { ok: true, attached: false };
+  }
+
+  private activity(action: string, page?: Page) {
+    if (!this.onActivity || !page || page.isClosed()) return;
+    const url = page.url();
+    void page.title().then(
+      (title) => this.onActivity?.({ action, url, title }),
+      () => this.onActivity?.({ action, url })
+    );
   }
 
   get settings(): Readonly<BrowserOptions> {
@@ -152,7 +234,8 @@ export class BrowserAutomation {
   private launchOptions() {
     const engine = this.options.engine;
     return {
-      headless: this.options.headless,
+      // In app mode, Jarvis never pops up a Chrome window: without the app it works out of sight.
+      headless: this.options.headless || this.preferApp,
       ...(this.options.executablePath
         ? { executablePath: this.options.executablePath }
         : engine === "chromium" && this.options.channel
@@ -162,6 +245,7 @@ export class BrowserAutomation {
   }
 
   private async ensureContext(): Promise<BrowserContext> {
+    if (this.attaching) await this.attaching.catch(() => {});
     if (this.context) return this.context;
     const type = this.options.engine === "firefox" ? firefox : chromium;
     try {
@@ -204,7 +288,9 @@ export class BrowserAutomation {
   private async act<T>(kind: string, target: string, run: (page: Page) => Promise<T>): Promise<T> {
     const page = await this.ensurePage();
     this.guard.check(kind, page.url(), target);
-    return run(page);
+    const result = await run(page);
+    if (!["read", "screenshot", "cookies"].includes(kind)) this.activity(kind, this.page ?? page);
+    return result;
   }
 
   /** Restarts the browser with another engine or profile. */
@@ -242,9 +328,11 @@ export class BrowserAutomation {
   async open(url: string, newTab = false) {
     await this.ensurePage();
     this.guard.check("open", url);
-    const page = newTab ? await this.context!.newPage() : this.page!;
+    // The app's browser shows one page; it cannot be given new tabs from here.
+    const page = newTab && !this.appUrl ? await this.context!.newPage() : this.page!;
     this.page = page;
     await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30000 });
+    this.activity("open", page);
     return { url: page.url(), title: await page.title() };
   }
 
@@ -427,13 +515,17 @@ export class BrowserAutomation {
    * sees what was typed.
    */
   async waitForLogin(options: { url: string; doneUrl?: string; doneSelector?: string; timeoutSec: number }) {
-    if (this.options.headless) {
-      throw new Error("Signing in needs a visible browser. Restart it with headless false, or set BROWSER_HEADLESS=false.");
+    if (!this.appUrl && this.launchOptions().headless) {
+      throw new Error(
+        this.preferApp
+          ? "Signing in needs the browser you can see: open the Jarvis desktop app, then try again."
+          : "Signing in needs a visible browser. Restart it with headless false, or set BROWSER_HEADLESS=false."
+      );
     }
     if (!options.doneUrl && !options.doneSelector) throw new Error("Give doneUrl or doneSelector so Jarvis knows when you have signed in");
     await this.open(options.url, true);
     const page = this.page!;
-    await page.bringToFront();
+    await page.bringToFront().catch(() => {});
     const timeout = options.timeoutSec * 1000;
     try {
       await Promise.race([
@@ -490,6 +582,14 @@ export class BrowserAutomation {
     const context = this.context;
     this.context = undefined;
     this.page = undefined;
+    if (this.appUrl) {
+      // Only let go of the app's browser: closing it would close the app's page.
+      this.appUrl = undefined;
+      const browser = this.browser;
+      this.browser = undefined;
+      await browser?.close().catch(() => {});
+      return;
+    }
     if (context && this.options.profile && this.keeper) {
       const session = (await context.cookies().catch(() => [])).filter((cookie) => cookie.expires === -1);
       this.keeper.save(this.keeperKey(), session);

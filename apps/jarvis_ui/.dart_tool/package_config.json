@@ -260,6 +260,12 @@
       "languageVersion": "3.3"
     },
     {
+      "name": "webview_windows",
+      "rootUri": "file:///C:/Users/Chisd/AppData/Local/Pub/Cache/hosted/pub.dev/webview_windows-0.4.0",
+      "packageUri": "lib/",
+      "languageVersion": "2.13"
+    },
+    {
       "name": "nekosune_jarvis_ui",
       "rootUri": "../",
       "packageUri": "lib/",

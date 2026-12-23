@@ -28,7 +28,7 @@ import {
 import { ApprovalRequiredError, PermissionManager } from "./permissions/permission-manager.js";
 import { createAssistantPlugin } from "./plugins/assistant-plugin.js";
 import { androidPlugin } from "./plugins/android-plugin.js";
-import { BrowserVault, createBrowserPlugin } from "./plugins/browser-plugin.js";
+import { BrowserVault, createBrowserPlugin, searchPageUrl } from "./plugins/browser-plugin.js";
 import { createDiscordPlugin } from "./plugins/discord-plugin.js";
 import { createDiscoveryPlugin } from "./plugins/discovery-plugin.js";
 import { documentsPlugin } from "./plugins/documents-plugin.js";
@@ -119,6 +119,8 @@ import { AiProfiles, AiSwitch, type ProfileInput } from "./ai/profiles.js";
 import { WorldIntel } from "./integrations/world-intel.js";
 import { AtcReceiver } from "./integrations/sdr.js";
 import { LocalSatellite } from "./voice/local-satellite.js";
+import { NowPlayingDetector, type NowPlayingAction } from "./media/now-playing.js";
+import { createNowPlayingPlugin } from "./plugins/now-playing-plugin.js";
 import { fileURLToPath } from "node:url";
 import { registerWorldRoutes } from "./world/routes.js";
 import { NominatimProvider, OsrmProvider } from "./integrations/maps.js";
@@ -304,6 +306,15 @@ export async function createServer(initialAi: AiProvider) {
   const fileWatchers = new FileWatchers(events);
   const assistantPlugin = createAssistantPlugin(store, events);
   const browserPlugin = createBrowserPlugin(browser, browserVault);
+  // The desktop app shows its built-in browser when Jarvis uses it.
+  browser.onActivity = (info) => events.publish("browser.show", { ...info, attached: browser.appAttached });
+  // A web search also shows its results page in the app's browser, beside the spoken answer.
+  events.subscribe((event) => {
+    if (event.type !== "tool.requested") return;
+    const call = event.payload as { name?: string; arguments?: { query?: unknown } };
+    if (call?.name !== "web.search" || typeof call.arguments?.query !== "string") return;
+    events.publish("browser.show", { action: "search", url: searchPageUrl(call.arguments.query), navigate: true });
+  });
   const devicesPlugin = createDevicesPlugin(devices, { files: agentFiles, events });
   const discoveryPlugin = createDiscoveryPlugin(discovery, networkDevices);
   const discordPlugin = createDiscordPlugin(credentials, summarise);
@@ -347,6 +358,7 @@ export async function createServer(initialAi: AiProvider) {
   const weatherPlaces = new WeatherPlaces(database, settings);
   const worldIntel = new WorldIntel({ dataDir: config.dataDir, adsbLocalUrl: config.world.adsbLocalUrl, aisApiKey: config.world.aisApiKey });
   const atcReceiver = new AtcReceiver();
+  const nowPlaying = new NowPlayingDetector({ artwork: config.media.nowPlayingArtwork });
   // The voice satellite on this computer: wake word, speech recognition and speaker.
   const localSatellite = new LocalSatellite({
     dataDir: config.dataDir,
@@ -429,6 +441,7 @@ export async function createServer(initialAi: AiProvider) {
       unit: config.maps.unit
     }),
     createSystemHealthPlugin(systemMonitor),
+    createNowPlayingPlugin(nowPlaying),
     createWorldPlugin({
       intel: worldIntel,
       receiver: atcReceiver,
@@ -928,6 +941,23 @@ export async function createServer(initialAi: AiProvider) {
   });
 
   app.get("/api/v1/monitor/live", async () => readLive());
+
+  // The desktop app offers its built-in browser (WebView2) over CDP on 127.0.0.1.
+  // Only from this computer: the Core connects to that address itself.
+  app.get("/api/v1/browser/app", async () => ({ mode: browser.mode, attached: browser.appAttached, preferApp: config.browser.mode === "app" }));
+  app.post<{ Body: { cdpUrl?: string } }>("/api/v1/browser/app", async (request, reply) => {
+    if (!isLoopback(request.ip)) return reply.code(403).send({ ok: false, error: "Only the app on this computer can offer its browser" });
+    if (config.browser.mode !== "app") return { ok: true, attached: false, reason: "BROWSER_MODE is window" };
+    try {
+      return await browser.attachApp(String(request.body?.cdpUrl ?? ""));
+    } catch (error) {
+      return reply.code(400).send({ ok: false, error: error instanceof Error ? error.message.split("\n")[0] : "Could not attach" });
+    }
+  });
+  app.delete("/api/v1/browser/app", async (request, reply) => {
+    if (!isLoopback(request.ip)) return reply.code(403).send({ ok: false, error: "Only the app on this computer can do that" });
+    return browser.detachApp();
+  });
 
   // Starts the local voice satellite once the Core is listening, so its first calls work.
   app.addHook("onListen", async () => {
@@ -2451,6 +2481,18 @@ export async function createServer(initialAi: AiProvider) {
   );
 
   app.get("/api/v1/media/status", async () => ({ ...player.status(), speakers: player.listOutputs() }));
+
+  // Music playing in other apps on this computer: Spotify, browsers, VLC...
+  app.get("/api/v1/media/now-playing", async () => nowPlaying.get());
+  app.post<{ Params: { action: string } }>("/api/v1/media/now-playing/:action", async (request, reply) => {
+    const actions = ["play", "pause", "toggle", "next", "previous", "stop"];
+    if (!actions.includes(request.params.action)) return reply.code(400).send({ ok: false, error: `action is one of ${actions.join(", ")}` });
+    return nowPlaying.control(request.params.action as NowPlayingAction);
+  });
+  app.post<{ Body: { source?: string } }>("/api/v1/media/now-playing/source", async (request) => {
+    nowPlaying.setPreferredSource(String(request.body?.source ?? ""));
+    return { ok: true, source: nowPlaying.preferredSource || "auto", sources: nowPlaying.sources };
+  });
 
   app.get("/api/v1/media/queue", async () => ({ queue: player.queueItems() }));
 

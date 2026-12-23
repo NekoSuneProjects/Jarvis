@@ -52,6 +52,11 @@ const schema = z.object({
   BROWSER_EXECUTABLE_PATH: z.string().default(""),
   BROWSER_CHANNEL: z.string().default("chrome"),
   BROWSER_HEADLESS: z.string().default("false"),
+  // app: use the browser built into the Jarvis desktop app when it is open (else a hidden one);
+  // window: always open a separate Chrome / Edge window, as before.
+  BROWSER_MODE: z.enum(["app", "window"]).default("app"),
+  // Where "search for ..." opens in the browser; %s is the search.
+  BROWSER_SEARCH_URL: z.string().default("https://www.google.com/search?q=%s"),
   BROWSER_ENGINE: z.enum(["chromium", "firefox"]).default("chromium"),
   BROWSER_PROFILE: z.string().regex(/^[\w-]{0,40}$/, "use letters, numbers, - and _").default("default"),
 
@@ -94,6 +99,7 @@ const schema = z.object({
   INTEGRATION_HEALTH_SECONDS: z.coerce.number().int().min(5).default(60),
 
   MEDIA_PLAYER: z.string().default("auto"),
+  MEDIA_NOW_PLAYING_ARTWORK: z.string().default("true"),
   MEDIA_DEFAULT_ZONES: z.string().default("core"),
   GITHUB_CLONE_DIR: z.string().default(""),
   DOCKER_HOSTS_JSON: z.string().default("{}"),
@@ -348,6 +354,8 @@ export const config = {
     executablePath: parsed.data.BROWSER_EXECUTABLE_PATH,
     channel: parsed.data.BROWSER_CHANNEL,
     headless: parsed.data.BROWSER_HEADLESS.toLowerCase() === "true",
+    mode: parsed.data.BROWSER_MODE,
+    searchUrl: parsed.data.BROWSER_SEARCH_URL,
     engine: parsed.data.BROWSER_ENGINE,
     /** Persistent profile under data/browser-profiles. Empty keeps nothing between runs. */
     profile: parsed.data.BROWSER_PROFILE
@@ -404,6 +412,8 @@ export const config = {
   media: {
     /** auto tries mpv, then ffplay. */
     player: parsed.data.MEDIA_PLAYER,
+    /** Album art for other apps' music, looked up on Deezer and iTunes by title and artist. */
+    nowPlayingArtwork: parsed.data.MEDIA_NOW_PLAYING_ARTWORK.toLowerCase() !== "false",
     defaultZones: parsed.data.MEDIA_DEFAULT_ZONES.split(",").map((zone) => zone.trim()).filter(Boolean)
   },
   githubCloneDir: parsed.data.GITHUB_CLONE_DIR,

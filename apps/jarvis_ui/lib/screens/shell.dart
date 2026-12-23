@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../state/jarvis_store.dart';
+import '../widgets/app_browser_view.dart';
 import '../theme/hud.dart';
 import '../widgets/arc_reactor.dart';
 import '../widgets/hud_popup.dart';
@@ -116,7 +117,7 @@ class _JarvisShellState extends State<JarvisShell> {
     return Scaffold(
       body: HudBackground(
         child: AnimatedBuilder(
-          animation: store,
+          animation: Listenable.merge([store, store.browser]),
           builder: (context, _) => Stack(
             children: [
               Positioned.fill(
@@ -127,6 +128,28 @@ class _JarvisShellState extends State<JarvisShell> {
                 ),
               ),
               if (!booted) const Positioned.fill(child: _BootScreen()),
+              // The browser pops up over any page when Jarvis browses or searches.
+              if (booted &&
+                  store.browser.visible &&
+                  navItems[page].label != 'Browser & Web')
+                Positioned(
+                  left: 90,
+                  right: 28,
+                  top: 70,
+                  bottom: 24,
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(begin: 0, end: 1),
+                    duration: const Duration(milliseconds: 350),
+                    curve: Curves.easeOutCubic,
+                    builder: (context, t, child) => Opacity(
+                      opacity: t,
+                      child:
+                          Transform.scale(scale: .96 + .04 * t, child: child),
+                    ),
+                    child: AppBrowserView(
+                        browser: store.browser, onClose: store.browser.hide),
+                  ),
+                ),
               HudPopupLayer(store: store),
               if (console)
                 Positioned.fill(
@@ -488,8 +511,7 @@ class _JarvisShellState extends State<JarvisShell> {
         padding: EdgeInsets.zero,
         children: [
           action(Icons.public, 'World View', () => goLabel('World View')),
-          action(
-              Icons.language, 'Open Browser', () => goLabel('Browser & Web')),
+          action(Icons.language, 'Open Browser', () => store.browser.show()),
           action(
               Icons.mail_outline,
               'Check Emails',

@@ -155,6 +155,14 @@ class JarvisClient {
 
   Future<Map<String, dynamic>> mediaStatus() => getJson('/api/v1/media/status');
 
+  /// What any app on the Core's computer is playing (Spotify, a browser...).
+  Future<Map<String, dynamic>> nowPlaying() =>
+      getJson('/api/v1/media/now-playing');
+
+  /// play, pause, toggle, next, previous or stop, sent to that app.
+  Future<Map<String, dynamic>> nowPlayingAction(String action) =>
+      postJson('/api/v1/media/now-playing/$action');
+
   /// [action] is `pause`, `resume`, `stop`, `next` or `previous`.
   Future<Map<String, dynamic>> mediaAction(String action) =>
       postJson('/api/v1/media/$action');

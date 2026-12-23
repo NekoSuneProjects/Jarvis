@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import '../state/jarvis_store.dart';
+import '../widgets/app_browser_view.dart';
 import '../theme/hud.dart';
 import '../widgets/arc_reactor.dart';
 import '../widgets/gauges.dart';
@@ -510,8 +511,9 @@ class BrowserPage extends StatelessWidget {
   final JarvisStore store;
 
   @override
-  Widget build(BuildContext context) =>
-      BrowserWorkspace(store: store, large: true);
+  Widget build(BuildContext context) => store.browser.supported
+      ? AppBrowserView(browser: store.browser)
+      : BrowserWorkspace(store: store, large: true);
 }
 
 // ------------------------------------------------------------ email and calendar

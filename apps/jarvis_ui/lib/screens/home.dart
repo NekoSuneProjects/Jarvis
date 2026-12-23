@@ -38,11 +38,11 @@ class HomePage extends StatelessWidget {
       final middle = Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(flex: 30, child: BrowserWorkspace(store: store)),
-          const SizedBox(width: 12),
           SizedBox(width: 280, child: QuickAppsPanel(store: store)),
           const SizedBox(width: 12),
-          Expanded(flex: 24, child: MediaPanel(store: store)),
+          Expanded(flex: 30, child: MediaPanel(store: store)),
+          const SizedBox(width: 12),
+          Expanded(flex: 24, child: UpcomingPanel(store: store)),
         ],
       );
       final bottom = Row(
@@ -79,11 +79,11 @@ class HomePage extends StatelessWidget {
               child: AiProvidersPanel(
                   store: store, onManage: () => onNavigate('AI Providers'))),
           const SizedBox(height: 12),
-          SizedBox(height: 320, child: BrowserWorkspace(store: store)),
-          const SizedBox(height: 12),
           SizedBox(height: 260, child: QuickAppsPanel(store: store)),
           const SizedBox(height: 12),
           SizedBox(height: 260, child: MediaPanel(store: store)),
+          const SizedBox(height: 12),
+          SizedBox(height: 240, child: UpcomingPanel(store: store)),
           const SizedBox(height: 12),
           SizedBox(
               height: 200,
@@ -788,16 +788,44 @@ class MediaPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final media = store.media;
     final current = media?['current'] as Map<String, dynamic>?;
-    final playing = media?['state'] == 'playing';
-    final title =
-        media?['nowPlaying']?.toString() ?? current?['title']?.toString();
-    final artist = current?['artist']?.toString() ??
-        current?['album']?.toString() ??
-        (current?['kind'] == 'radio' ? 'Internet radio' : null);
-    final position = (media?['position'] as num?)?.toDouble();
-    final duration = (current?['duration'] as num?)?.toDouble() ??
-        (media?['duration'] as num?)?.toDouble();
-    final trackId = current?['id']?.toString();
+    // Jarvis's own player first; otherwise whatever another app is playing.
+    final own = media?['state'] == 'playing' || media?['state'] == 'paused';
+    final np = store.nowPlaying;
+    final system = !own && np?['found'] == true;
+    final npPlaying = system && np?['status'] == 'Playing';
+    final playing = system ? npPlaying : media?['state'] == 'playing';
+    final title = system
+        ? np!['title']?.toString()
+        : media?['nowPlaying']?.toString() ?? current?['title']?.toString();
+    final artist = system
+        ? [np!['artist'], np['album']]
+            .where((v) => v != null && '$v'.isNotEmpty)
+            .join(' · ')
+        : current?['artist']?.toString() ??
+            current?['album']?.toString() ??
+            (current?['kind'] == 'radio' ? 'Internet radio' : null);
+    double? position;
+    double? duration;
+    if (system) {
+      final dur = (np!['durationMs'] as num?)?.toDouble() ?? 0;
+      var pos = (np['progressMs'] as num?)?.toDouble() ?? 0;
+      // Run the clock between polls while the song plays.
+      if (npPlaying && store.nowPlayingAt != null) {
+        pos += DateTime.now().difference(store.nowPlayingAt!).inMilliseconds;
+      }
+      duration = dur > 0 ? dur / 1000 : null;
+      position =
+          duration != null ? (pos / 1000).clamp(0, duration) : pos / 1000;
+    } else {
+      position = (media?['elapsedSeconds'] as num?)?.toDouble() ??
+          (media?['position'] as num?)?.toDouble();
+      duration = (current?['duration'] as num?)?.toDouble() ??
+          (media?['duration'] as num?)?.toDouble();
+    }
+    final trackId = system ? null : current?['id']?.toString();
+    final image = system ? np!['image']?.toString() ?? '' : '';
+    void act(String jarvis, String other) =>
+        system ? store.nowPlayingAction(other) : store.mediaAction(jarvis);
     String time(double? s) => s == null
         ? '--:--'
         : '${(s ~/ 60).toString().padLeft(2, '0')}:${(s % 60).floor().toString().padLeft(2, '0')}';
@@ -805,6 +833,15 @@ class MediaPanel extends StatelessWidget {
     return HudPanel(
       title: 'Media Controls',
       icon: Icons.album_outlined,
+      trailing: system
+          ? Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: BoxDecoration(
+                  border: Border.all(color: Hud.green.withValues(alpha: .6))),
+              child: Text(np!['source']?.toString() ?? 'Player',
+                  style: const TextStyle(color: Hud.green, fontSize: 11.5)),
+            )
+          : null,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -823,18 +860,22 @@ class MediaPanel extends StatelessWidget {
                   ],
                 ),
               ),
-              child: trackId != null && current?['kind'] != 'radio'
-                  ? Image.network(
-                      store.client.mediaArtUrl(trackId),
-                      headers: store.client.apiToken.isEmpty
-                          ? null
-                          : {
-                              'authorization': 'Bearer ${store.client.apiToken}'
-                            },
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => _note(),
-                    )
-                  : _note(),
+              child: image.startsWith('https://')
+                  ? Image.network(image,
+                      fit: BoxFit.cover, errorBuilder: (_, __, ___) => _note())
+                  : trackId != null && current?['kind'] != 'radio'
+                      ? Image.network(
+                          store.client.mediaArtUrl(trackId),
+                          headers: store.client.apiToken.isEmpty
+                              ? null
+                              : {
+                                  'authorization':
+                                      'Bearer ${store.client.apiToken}'
+                                },
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => _note(),
+                        )
+                      : _note(),
             ),
           ),
           const SizedBox(width: 14),
@@ -881,17 +922,17 @@ class MediaPanel extends StatelessWidget {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    _control(
-                        Icons.stop, 'Stop', () => store.mediaAction('stop')),
+                    _control(Icons.stop, 'Stop', () => act('stop', 'stop')),
                     _control(Icons.skip_previous, 'Previous',
-                        () => store.mediaAction('previous')),
+                        () => act('previous', 'previous')),
                     _control(
                         playing ? Icons.pause : Icons.play_arrow,
                         playing ? 'Pause' : 'Play',
-                        () => store.mediaAction(playing ? 'pause' : 'resume'),
+                        () => act(playing ? 'pause' : 'resume',
+                            playing ? 'pause' : 'play'),
                         big: true),
-                    _control(Icons.skip_next, 'Next',
-                        () => store.mediaAction('next')),
+                    _control(
+                        Icons.skip_next, 'Next', () => act('next', 'next')),
                     _control(Icons.queue_music, 'Ask Jarvis to play',
                         () => store.send('Play some music')),
                   ],
@@ -928,6 +969,99 @@ class MediaPanel extends StatelessWidget {
           ),
         ),
       );
+}
+
+// ------------------------------------------------------------ upcoming
+
+/// Timers, alarms and reminders, soonest first.
+class UpcomingPanel extends StatelessWidget {
+  const UpcomingPanel({super.key, required this.store});
+
+  final JarvisStore store;
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final items = <({DateTime at, String text, IconData icon, Color color})>[
+      for (final t in store.timers)
+        if (t['state'] == 'running' &&
+            DateTime.tryParse('${t['ends_at']}') != null)
+          (
+            at: DateTime.parse('${t['ends_at']}').toLocal(),
+            text: '${t['name'] ?? 'Timer'}',
+            icon: Icons.timer_outlined,
+            color: Hud.amber
+          ),
+      for (final a in store.alarms)
+        if (a['enabled'] != 0 &&
+            a['enabled'] != false &&
+            DateTime.tryParse('${a['fire_at']}') != null)
+          (
+            at: DateTime.parse('${a['fire_at']}').toLocal(),
+            text: '${a['name'] ?? 'Alarm'}',
+            icon: Icons.alarm,
+            color: Hud.cyan
+          ),
+      for (final r in store.reminders)
+        if (r['completed'] != 1 &&
+            r['completed'] != true &&
+            DateTime.tryParse('${r['fire_at']}') != null)
+          (
+            at: DateTime.parse('${r['fire_at']}').toLocal(),
+            text: '${r['text'] ?? 'Reminder'}',
+            icon: Icons.event_note,
+            color: Hud.purple
+          ),
+    ]..sort((a, b) => a.at.compareTo(b.at));
+
+    String when(DateTime at) {
+      final left = at.difference(now);
+      if (left.isNegative) return 'now';
+      if (left.inMinutes < 60) {
+        return 'in ${left.inMinutes}m ${left.inSeconds % 60}s';
+      }
+      final sameDay =
+          at.year == now.year && at.month == now.month && at.day == now.day;
+      return sameDay
+          ? 'at ${clockTime(at)}'
+          : '${at.day}/${at.month} ${clockTime(at)}';
+    }
+
+    return HudPanel(
+      title: 'Upcoming',
+      icon: Icons.schedule,
+      trailing: IconButton(
+        tooltip: 'Ask Jarvis to set a timer',
+        visualDensity: VisualDensity.compact,
+        onPressed: () => store.send('Set a timer for 10 minutes'),
+        icon: const Icon(Icons.add_alarm, size: 18, color: Hud.dim),
+      ),
+      child: items.isEmpty
+          ? const HudEmpty(
+              'No timers, alarms or reminders.\nSay "set a timer for 10 minutes".')
+          : ListView(padding: EdgeInsets.zero, children: [
+              for (final item in items.take(8))
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: HudTile(
+                    color: item.color,
+                    child: Row(children: [
+                      Icon(item.icon, size: 18, color: item.color),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(item.text,
+                            overflow: TextOverflow.ellipsis,
+                            style:
+                                const TextStyle(color: Hud.text, fontSize: 13)),
+                      ),
+                      Text(when(item.at),
+                          style: TextStyle(color: item.color, fontSize: 12)),
+                    ]),
+                  ),
+                ),
+            ]),
+    );
+  }
 }
 
 // ------------------------------------------------------------ smart home

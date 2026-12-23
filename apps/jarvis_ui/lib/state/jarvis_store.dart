@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import '../api/jarvis_client.dart';
+import 'app_browser.dart';
 import '../theme/hud.dart';
 import '../widgets/arc_reactor.dart';
 
@@ -61,6 +62,15 @@ class JarvisStore extends ChangeNotifier {
   JarvisStore(this.client);
 
   final JarvisClient client;
+
+  /// The browser built into the app.
+  late final browser = AppBrowser(client);
+
+  /// Music playing in other apps on the Core's computer.
+  Map<String, dynamic>? nowPlaying;
+  DateTime? nowPlayingAt;
+  bool _nowPlayingBusy = false;
+  Timer? _nowPlayingTimer;
 
   Map<String, dynamic>? health;
   Map<String, dynamic>? live;
@@ -120,6 +130,34 @@ class JarvisStore extends ChangeNotifier {
     _connectEvents();
     _slow = Timer.periodic(const Duration(seconds: 20), (_) => refresh());
     _fast = Timer.periodic(const Duration(seconds: 2), (_) => pollLive());
+    pollNowPlaying();
+    _nowPlayingTimer =
+        Timer.periodic(const Duration(seconds: 5), (_) => pollNowPlaying());
+    browser.start();
+  }
+
+  Future<void> pollNowPlaying() async {
+    if (_nowPlayingBusy) return;
+    _nowPlayingBusy = true;
+    final result = await _try(client.nowPlaying);
+    _nowPlayingBusy = false;
+    if (result == null) return;
+    nowPlaying = result;
+    nowPlayingAt = DateTime.now();
+    _changed();
+  }
+
+  Future<void> nowPlayingAction(String action) async {
+    final result = await _try(() => client.nowPlayingAction(action));
+    if (result != null && result['ok'] != true) {
+      showPopup(HudPopup(
+          title: 'Media control',
+          body: result['error']?.toString() ?? 'The player did not respond',
+          color: Hud.amber,
+          icon: Icons.music_off_outlined));
+    }
+    // Players take a moment to report the change.
+    Timer(const Duration(milliseconds: 700), pollNowPlaying);
   }
 
   @override
@@ -129,6 +167,8 @@ class JarvisStore extends ChangeNotifier {
     _eventsRetry?.cancel();
     _slow?.cancel();
     _fast?.cancel();
+    _nowPlayingTimer?.cancel();
+    browser.dispose();
     super.dispose();
   }
 
@@ -337,6 +377,10 @@ class JarvisStore extends ChangeNotifier {
             .toString();
 
     switch (type) {
+      case 'browser.show':
+        browser.show(
+            target: data['url']?.toString(),
+            navigate: data['navigate'] == true || data['attached'] != true);
       case 'ai.switched':
         log('AI switched to ${data['label'] ?? data['id']}');
         showPopup(HudPopup(
