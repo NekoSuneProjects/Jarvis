@@ -27,6 +27,11 @@ class ModelSpec:
     description: str
     # Archives unpack into this folder; single files are saved under this name.
     target: str
+    # Approximate download size, checked against the free space first.
+    download_mb: int = 0
+    # Files in the archive that are never used (full-precision copies of int8
+    # models, sample audio), left out when unpacking to save disk space.
+    skip: tuple[str, ...] = ()
 
 
 MODELS: dict[str, ModelSpec] = {
@@ -50,8 +55,10 @@ MODELS: dict[str, ModelSpec] = {
             "sensevoice",
             "asr",
             f"{RELEASES}/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2",
-            "SenseVoice speech recognition: English, Chinese, Japanese, Korean, Cantonese (about 230 MB)",
+            "SenseVoice speech recognition: English, Chinese, Japanese, Korean, Cantonese (1 GB download, 240 MB installed)",
             "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17",
+            1000,
+            ("model.onnx", "test_wavs"),
         ),
         ModelSpec(
             "whisper-tiny-en",
@@ -59,6 +66,8 @@ MODELS: dict[str, ModelSpec] = {
             f"{RELEASES}/asr-models/sherpa-onnx-whisper-tiny.en.tar.bz2",
             "Whisper tiny, English only: smaller and lighter, for a Raspberry Pi (about 110 MB)",
             "sherpa-onnx-whisper-tiny.en",
+            110,
+            ("tiny.en-encoder.onnx", "tiny.en-decoder.onnx", "test_wavs"),
         ),
         *[
             ModelSpec(
@@ -67,6 +76,7 @@ MODELS: dict[str, ModelSpec] = {
                 f"{RELEASES}/tts-models/vits-piper-{voice}.tar.bz2",
                 f"Offline voice: {label} (about 65 MB)",
                 f"vits-piper-{voice}",
+                65,
             )
             for voice, label in [
                 ("en_GB-alan-medium", "UK English, male"),
@@ -110,19 +120,41 @@ def download(url: str, destination: Path) -> None:
     partial.replace(destination)
 
 
-def extract(archive: Path, folder: Path) -> None:
+def skipped(name: str, skip: tuple[str, ...]) -> bool:
+    """True when any part of the member's path is one of the names to leave out."""
+    return any(part in skip for part in Path(name).parts[1:])
+
+
+def extract(archive: Path, folder: Path, skip: tuple[str, ...] = ()) -> None:
     with tarfile.open(archive, "r:*") as tar:
         root = folder.resolve()
-        for member in tar.getmembers():
+        members = [member for member in tar.getmembers() if not skipped(member.name, skip)]
+        for member in members:
             target = (folder / member.name).resolve()
             if root not in target.parents and target != root:
                 raise RuntimeError(f"Unsafe path in {archive.name}: {member.name}")
             if member.issym() or member.islnk():
                 raise RuntimeError(f"Links are not allowed in {archive.name}: {member.name}")
         if hasattr(tarfile, "data_filter"):
-            tar.extractall(folder, filter="data")
+            tar.extractall(folder, members=members, filter="data")
         else:
-            tar.extractall(folder)
+            tar.extractall(folder, members=members)
+
+
+def check_space(models_dir: Path, spec: ModelSpec, archive_present: bool = False) -> None:
+    """Stops with a clear message, rather than filling the disk, when a model will not fit."""
+    if not spec.download_mb:
+        return
+    models_dir.mkdir(parents=True, exist_ok=True)
+    free_mb = shutil.disk_usage(models_dir).free // (1 << 20)
+    # The archive, plus room to unpack the files that are kept.
+    need_mb = (0 if archive_present else spec.download_mb) + min(spec.download_mb, 300) + 50
+    if free_mb < need_mb:
+        raise SystemExit(
+            f"Not enough disk space for {spec.description}: about {need_mb} MB is needed and "
+            f"{free_mb} MB is free in {models_dir}. Free some space, give --models-dir on another "
+            f"drive (VOICE_SATELLITE_MODELS_DIR for the Core's satellite), or use --asr whisper-tiny-en."
+        )
 
 
 def installed(models_dir: Path, key: str) -> bool:
@@ -138,6 +170,7 @@ def ensure(models_dir: Path, key: str) -> Path:
     log(f"Downloading {spec.description}")
     if spec.url.endswith(".tar.bz2"):
         archive = models_dir / Path(spec.url).name
+        check_space(models_dir, spec, archive.exists())
         if not archive.exists():
             download(spec.url, archive)
         # Unpack beside the models, then move into place, so a stopped unpack never
@@ -145,7 +178,7 @@ def ensure(models_dir: Path, key: str) -> Path:
         staging = models_dir / f".unpacking-{key}"
         shutil.rmtree(staging, ignore_errors=True)
         log(f"  unpacking {archive.name}")
-        extract(archive, staging)
+        extract(archive, staging, spec.skip)
         unpacked = staging / spec.target
         if not unpacked.exists():
             shutil.rmtree(staging, ignore_errors=True)
@@ -154,6 +187,7 @@ def ensure(models_dir: Path, key: str) -> Path:
         shutil.rmtree(staging, ignore_errors=True)
         archive.unlink()
     else:
+        check_space(models_dir, spec)
         download(spec.url, target)
     return target
 

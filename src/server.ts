@@ -354,6 +354,7 @@ export async function createServer(initialAi: AiProvider) {
     coreUrl: `${config.tls.certFile ? "https" : "http"}://127.0.0.1:${config.port}`,
     python: config.localSatellite.python,
     extraArgs: config.localSatellite.args,
+    modelsDir: config.localSatellite.modelsDir,
     onEvent: (type, payload) => events.publish(type, payload)
   });
   const runLocalSatellite = config.localSatellite.mode === "true" || (config.localSatellite.mode === "auto" && !config.headless);

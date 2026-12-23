@@ -211,7 +211,7 @@ Hey NekoSune
 
 The desktop app has no microphone of its own: the wake word is heard by the voice satellite. The Core now runs one itself on the computer it runs on (`VOICE_SATELLITE_LOCAL=auto`). The first start needs Python 3.10–3.12 installed; the Core makes a virtual environment in its data folder, installs `services/voice_satellite/requirements.txt` and downloads the models (a few minutes), then listens for "hey jarvis" and "jarvis". It signs in with a token that changes on every start, so it works with `JARVIS_API_TOKEN` and accounts on.
 
-The **Voice Control** page shows its state, the microphone and its log, with Start, Stop and Restart. Pick another microphone with `VOICE_SATELLITE_ARGS=--device N` (`python -m sounddevice` lists them). `GET /api/v1/voice/satellite/local` gives the same status; `POST .../start|stop|restart` are admin-only.
+The **Voice Control** page shows its state, the microphone and its log, with Start, Stop and Restart. The models take about 350 MB (the first download briefly needs about 1.3 GB free); put them on another drive with `VOICE_SATELLITE_MODELS_DIR`, or use the smaller English-only Whisper with `VOICE_SATELLITE_ARGS=--asr whisper-tiny-en`. Pick another microphone with `VOICE_SATELLITE_ARGS=--device N` (`python -m sounddevice` lists them). `GET /api/v1/voice/satellite/local` gives the same status; `POST .../start|stop|restart` are admin-only.
 
 ## Listening Modes
 

@@ -123,6 +123,7 @@ const schema = z.object({
   VOICE_SATELLITE_LOCAL: z.enum(["auto", "true", "false"]).default("auto"),
   VOICE_SATELLITE_PYTHON: z.string().default(""),
   VOICE_SATELLITE_ARGS: z.string().default(""),
+  VOICE_SATELLITE_MODELS_DIR: z.string().default(""),
   MQTT_PUBLISH_EVENTS: z.string().default("voice.,timer.,alarm.,reminder.,routine."),
   MQTT_HA_DISCOVERY: z.string().default("true"),
   MQTT_DISCOVERY_PREFIX: z.string().default("homeassistant"),
@@ -301,7 +302,8 @@ export const config = {
     /** auto: run it unless JARVIS_HEADLESS; true: always; false: never. */
     mode: parsed.data.VOICE_SATELLITE_LOCAL,
     python: parsed.data.VOICE_SATELLITE_PYTHON,
-    args: parsed.data.VOICE_SATELLITE_ARGS
+    args: parsed.data.VOICE_SATELLITE_ARGS,
+    modelsDir: parsed.data.VOICE_SATELLITE_MODELS_DIR
   },
   homeAssistant: {
     url: parsed.data.HOME_ASSISTANT_URL,

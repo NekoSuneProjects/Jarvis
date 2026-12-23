@@ -35,6 +35,8 @@ export interface LocalSatelliteOptions {
   coreUrl: string;
   /** A python 3.10+ command; empty finds one. */
   python?: string;
+  /** Where the speech models go (about 350 MB); empty keeps them in the data folder. */
+  modelsDir?: string;
   /** Extra satellite arguments, such as "--device 2 --wake-words 'hey jarvis,jarvis'". */
   extraArgs?: string;
   onEvent?: (type: string, payload: Record<string, unknown>) => void;
@@ -185,7 +187,7 @@ export class LocalSatellite {
       path.join(this.options.satelliteDir, "satellite.py"),
       "--core-url", this.options.coreUrl,
       "--name", os.hostname(),
-      "--models-dir", path.join(this.home, "models"),
+      "--models-dir", this.options.modelsDir ? path.resolve(this.options.modelsDir) : path.join(this.home, "models"),
       "--download-models",
       ...splitArgs(this.options.extraArgs ?? "")
     ];
@@ -206,6 +208,12 @@ export class LocalSatellite {
       this.status.pid = null;
       if (this.stopping) {
         this.set("off", "Stopped");
+        return;
+      }
+      // Retrying cannot help a full disk, and each try would download again.
+      const full = this.status.log.slice(-15).find((l) => /Not enough disk space|No space left on device/i.test(l));
+      if (full) {
+        this.set("error", /Not enough/.test(full) ? full : "The disk is full. Free some space or set VOICE_SATELLITE_MODELS_DIR to another drive, then press Start.");
         return;
       }
       const quick = Date.now() - startedAt < 60_000;
@@ -234,8 +242,14 @@ export class LocalSatellite {
   stop(): SatelliteStatus {
     this.stopping = true;
     clearTimeout(this.restartTimer);
-    this.child?.kill();
-    if (!this.child) this.set("off", "Stopped");
+    const child = this.child;
+    if (child?.pid && process.platform === "win32") {
+      // The venv's python.exe is a launcher that starts the real interpreter: end both.
+      spawn("taskkill", ["/pid", String(child.pid), "/t", "/f"], { windowsHide: true }).on("error", () => child.kill());
+    } else {
+      child?.kill();
+    }
+    if (!child) this.set("off", "Stopped");
     return this.getStatus();
   }
 
