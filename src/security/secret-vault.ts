@@ -7,6 +7,7 @@ import {
 import fs from "node:fs";
 import path from "node:path";
 import type { JarvisDatabase } from "../storage/database.js";
+import type { KeyProtector } from "./key-store.js";
 
 const now=()=>new Date().toISOString();
 
@@ -16,18 +17,20 @@ export class SecretVault {
   constructor(
     private readonly database:JarvisDatabase,
     dataDir:string,
-    configuredKey:string
+    configuredKey:string,
+    protector?:KeyProtector
   ){
-    this.key=this.loadKey(dataDir,configuredKey);
+    this.key=this.loadKey(dataDir,configuredKey,protector);
   }
 
-  private loadKey(dataDir:string,configuredKey:string){
+  private loadKey(dataDir:string,configuredKey:string,protector?:KeyProtector){
     if(configuredKey){
       return createHash("sha256").update(configuredKey,"utf8").digest();
     }
 
     fs.mkdirSync(dataDir,{recursive:true});
     const filename=path.join(dataDir,"secrets.key");
+    if(protector) return this.loadProtectedKey(filename,protector);
 
     if(fs.existsSync(filename)){
       const raw=fs.readFileSync(filename);
@@ -38,6 +41,26 @@ export class SecretVault {
     const key=randomBytes(32);
     fs.writeFileSync(filename,key,{mode:0o600});
     try{fs.chmodSync(filename,0o600);}catch{}
+    return key;
+  }
+
+  /**
+   * The key kept by the operating system (secrets.key.os holds only protected data).
+   * An existing plain secrets.key is moved in, and deleted once that has worked.
+   */
+  private loadProtectedKey(filename:string,protector:KeyProtector){
+    const protectedFile=`${filename}.os`;
+    if(fs.existsSync(protectedFile)){
+      const key=protector.unprotect(fs.readFileSync(protectedFile));
+      if(key.length!==32) throw new Error(`The vault key from ${protector.name} has the wrong length`);
+      return key;
+    }
+    const key=fs.existsSync(filename)?fs.readFileSync(filename):randomBytes(32);
+    if(key.length!==32) throw new Error("Invalid Jarvis secrets.key length");
+    const sealed=protector.protect(key);
+    if(!protector.unprotect(sealed).equals(key)) throw new Error(`${protector.name} did not give the key back unchanged`);
+    fs.writeFileSync(protectedFile,sealed,{mode:0o600});
+    if(fs.existsSync(filename)) fs.rmSync(filename);
     return key;
   }
 

@@ -15,7 +15,7 @@ export class ApprovalRequiredError extends Error {
   }
 }
 
-const DEFAULT_RULES: PermissionRule[] = [
+export const DEFAULT_RULES: PermissionRule[] = [
   { capability: "assistant.chat", decision: "allow" },
   { capability: "assistant.local", decision: "allow" },
   { capability: "smart-home.read", decision: "allow" },
@@ -37,6 +37,8 @@ const DEFAULT_RULES: PermissionRule[] = [
   { capability: "browser.navigate", decision: "allow" },
   { capability: "browser.read", decision: "allow" },
   { capability: "browser.interact", decision: "ask" },
+  { capability: "browser.session", decision: "ask" },
+  { capability: "browser.autofill", decision: "ask" },
   { capability: "communication.read", decision: "allow" },
   { capability: "communication.send", decision: "ask" },
   { capability: "calendar.read", decision: "allow" },
@@ -84,8 +86,12 @@ const STRICTNESS: Record<PermissionDecision, number> = { allow: 0, ask: 1, deny:
 
 export const PERMISSION_DECISIONS: readonly PermissionDecision[] = ["allow", "ask", "deny"];
 
+const EMERGENCY = "jarvis.emergency_stop";
+
 export class PermissionManager {
   private readonly rules = new Map<string, PermissionDecision>();
+  /** While set, every tool is refused, whatever its rule. */
+  private emergencyStop = false;
   /**
    * Rules for one device. They only take effect when stricter than the global rule, so
    * a client that names a device can never gain a permission by doing so.
@@ -101,6 +107,10 @@ export class PermissionManager {
       .all() ?? []) as PermissionRule[];
 
     for (const rule of [...rules, ...saved]) {
+      if (rule.capability === EMERGENCY) {
+        this.emergencyStop = rule.decision === "deny";
+        continue;
+      }
       this.rules.set(rule.capability, rule.decision);
     }
 
@@ -184,8 +194,26 @@ export class PermissionManager {
     }));
   }
 
+  get emergency(): boolean {
+    return this.emergencyStop;
+  }
+
+  /** The emergency stop: refuses every tool until it is turned off again. Survives restarts. */
+  setEmergency(on: boolean): void {
+    this.emergencyStop = on;
+    this.database?.db
+      .prepare(
+        `INSERT INTO permission_settings (capability,decision,updated_at) VALUES (?,?,?)
+         ON CONFLICT(capability) DO UPDATE SET decision=excluded.decision,updated_at=excluded.updated_at`
+      )
+      .run(EMERGENCY, on ? "deny" : "allow", new Date().toISOString());
+  }
+
   /** `approved` satisfies an "ask" rule for one call. It never overrides "deny". */
   assertAllowed(capability: string, approved = false, deviceId?: string | null): void {
+    if (this.emergencyStop) {
+      throw new Error("Permission denied: Jarvis is in emergency stop. An admin can resume it in Settings (POST /api/v1/security/resume).");
+    }
     const decision = this.get(capability, deviceId);
     if (decision === "deny") throw new Error(`Permission denied: ${capability}`);
     if (decision === "ask" && !approved) throw new ApprovalRequiredError(capability);

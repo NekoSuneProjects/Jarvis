@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { z } from "zod";
 import { AI_PROVIDERS, resolveAiSettings, type AiSettings, type AiSettingsInput } from "./ai/settings.js";
+import { parseQuietHours, type NotificationPolicy } from "./assistant/notification-policy.js";
 
 const schema = z.object({
   JARVIS_HOST: z.string().default("127.0.0.1"),
@@ -51,6 +52,8 @@ const schema = z.object({
   BROWSER_EXECUTABLE_PATH: z.string().default(""),
   BROWSER_CHANNEL: z.string().default("chrome"),
   BROWSER_HEADLESS: z.string().default("false"),
+  BROWSER_ENGINE: z.enum(["chromium", "firefox"]).default("chromium"),
+  BROWSER_PROFILE: z.string().regex(/^[\w-]{0,40}$/, "use letters, numbers, - and _").default("default"),
 
   GOOGLE_ACCESS_TOKEN: z.string().default(""),
   GOOGLE_CLIENT_ID: z.string().default(""),
@@ -96,9 +99,56 @@ const schema = z.object({
   DOCKER_HOSTS_JSON: z.string().default("{}"),
   NEWS_LOCALE: z.string().default(""),
   DESKTOP_NOTIFICATIONS: z.enum(["off", "high", "all"]).default("high"),
+  QUIET_HOURS: z.string().default(""),
+  NOTIFY_READ_ALOUD: z.enum(["off", "critical", "high", "all"]).default("off"),
+  SEARCH_FALLBACK: z.enum(["none", "duckduckgo"]).default("none"),
+  EDGE_TTS_FALLBACK_VOICE: z.string().default("en-GB-RyanNeural"),
+  TTS_ORDER: z.string().default("piper,custom,edge"),
+  CUSTOM_TTS_URL: z.string().default(""),
+  CUSTOM_TTS_API_KEY: z.string().default(""),
+  CUSTOM_TTS_AUTH_HEADER: z.string().default("Authorization"),
+  CUSTOM_TTS_AUTH_SCHEME: z.string().default("Bearer"),
+  CUSTOM_TTS_METHOD: z.enum(["POST", "GET"]).default("POST"),
+  CUSTOM_TTS_BODY: z.string().default(""),
+  CUSTOM_TTS_VOICE: z.string().default("alloy"),
+  CUSTOM_TTS_VOICE_MAP_JSON: z.string().default("{}"),
+  CUSTOM_TTS_HEADERS_JSON: z.string().default("{}"),
+  CUSTOM_TTS_FORMAT: z.enum(["mp3", "wav", "ogg", "opus", "flac", "aac"]).default("mp3"),
+  CUSTOM_TTS_TIMEOUT_MS: z.coerce.number().int().positive().default(60000),
+  MQTT_CA_FILE: z.string().default(""),
+  MQTT_CERT_FILE: z.string().default(""),
+  MQTT_KEY_FILE: z.string().default(""),
+  MQTT_TLS_INSECURE: z.string().default("false"),
+  MQTT_BASE_TOPIC: z.string().default("jarvis"),
+  MQTT_PUBLISH_EVENTS: z.string().default("voice.,timer.,alarm.,reminder.,routine."),
+  MQTT_HA_DISCOVERY: z.string().default("true"),
+  MQTT_DISCOVERY_PREFIX: z.string().default("homeassistant"),
   JARVIS_TRAY: z.string().default("false"),
   JARVIS_TRAY_OPEN: z.string().default(""),
-  JARVIS_TRAY_ICON: z.string().default("")
+  JARVIS_TRAY_ICON: z.string().default(""),
+  JARVIS_HEADLESS: z.string().default("false"),
+  JELLYFIN_USER: z.string().default(""),
+  SSH_HOST_KEY_POLICY: z.enum(["tofu", "strict", "off"]).default("tofu"),
+  DISCORD_USER_ID: z.string().default(""),
+  DISCORD_WATCH_CHANNELS: z.string().default(""),
+  MAPS_DISTANCE_UNIT: z.enum(["mi", "km"]).default("mi"),
+  MAPS_COUNTRY_CODES: z.string().default(""),
+  NOMINATIM_URL: z.string().default("https://nominatim.openstreetmap.org"),
+  ROUTING_URL: z.string().default("https://routing.openstreetmap.de"),
+  DEVICE_CHECK_MINUTES: z.coerce.number().min(0).default(5),
+  HA_WATCH_SECONDS: z.coerce.number().min(0).default(30),
+  MONITOR_SAMPLE_SECONDS: z.coerce.number().min(0).default(60),
+  MONITOR_HISTORY_DAYS: z.coerce.number().min(1).max(365).default(7),
+  MONITOR_ALERTS: z.string().default(""),
+  AUTH_ACCESS_MINUTES: z.coerce.number().int().min(1).max(1440).default(15),
+  AUTH_REFRESH_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+  AUTH_IDLE_DAYS: z.coerce.number().int().min(0).max(365).default(14),
+  JARVIS_NETWORK_MODE: z.enum(["local", "lan", "any"]).default("lan"),
+  JARVIS_PUBLIC_URL: z.string().default(""),
+  TLS_CERT_FILE: z.string().default(""),
+  TLS_KEY_FILE: z.string().default(""),
+  JARVIS_KEY_STORE: z.enum(["file", "os"]).default("file"),
+  AGENT_FILE_MAX_MB: z.coerce.number().int().min(1).max(2048).default(50)
 });
 
 const parsed = schema.safeParse(process.env);
@@ -189,6 +239,53 @@ try {
   process.exit(1);
 }
 
+const TTS_PROVIDERS = ["piper", "custom", "edge"] as const;
+type TtsProviderId = (typeof TTS_PROVIDERS)[number];
+
+function stringMap(name: string, text: string): Record<string, string> {
+  const value = json(name, text);
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.values(value).some((item) => typeof item !== "string")) {
+    throw new Error(`${name} must be a JSON object of strings`);
+  }
+  return value as Record<string, string>;
+}
+
+function ttsSettings(data: z.infer<typeof schema>) {
+  const order = [...new Set(data.TTS_ORDER.split(",").map((item) => item.trim().toLowerCase()).filter(Boolean))];
+  const unknown = order.filter((item) => !TTS_PROVIDERS.includes(item as TtsProviderId));
+  if (unknown.length) throw new Error(`TTS_ORDER has unknown providers: ${unknown.join(", ")}. Use ${TTS_PROVIDERS.join(", ")}`);
+  if (data.CUSTOM_TTS_BODY) json("CUSTOM_TTS_BODY", data.CUSTOM_TTS_BODY);
+  if (data.QUIET_HOURS && !parseQuietHours(data.QUIET_HOURS)) {
+    throw new Error("QUIET_HOURS must look like 22:00-07:00");
+  }
+  return {
+    order: order as TtsProviderId[],
+    customApiKey: data.CUSTOM_TTS_API_KEY,
+    custom: {
+      url: data.CUSTOM_TTS_URL,
+      authHeader: data.CUSTOM_TTS_AUTH_HEADER,
+      authScheme: data.CUSTOM_TTS_AUTH_SCHEME,
+      method: data.CUSTOM_TTS_METHOD,
+      bodyTemplate: data.CUSTOM_TTS_BODY,
+      voice: data.CUSTOM_TTS_VOICE,
+      voiceMap: stringMap("CUSTOM_TTS_VOICE_MAP_JSON", data.CUSTOM_TTS_VOICE_MAP_JSON),
+      headers: stringMap("CUSTOM_TTS_HEADERS_JSON", data.CUSTOM_TTS_HEADERS_JSON),
+      format: data.CUSTOM_TTS_FORMAT,
+      timeoutMs: data.CUSTOM_TTS_TIMEOUT_MS
+    }
+  };
+}
+
+let tts: ReturnType<typeof ttsSettings>;
+try {
+  tts = ttsSettings(parsed.data);
+} catch (error) {
+  console.error(`Invalid Jarvis configuration: ${errorText(error)}`);
+  process.exit(1);
+}
+
+const truthy = (text: string) => ["true", "1", "yes", "on"].includes(text.trim().toLowerCase());
+
 export const config = {
   host: parsed.data.JARVIS_HOST,
   port: parsed.data.JARVIS_PORT,
@@ -202,12 +299,25 @@ export const config = {
   mqtt: {
     url: parsed.data.MQTT_URL,
     username: parsed.data.MQTT_USERNAME,
-    password: parsed.data.MQTT_PASSWORD
+    password: parsed.data.MQTT_PASSWORD,
+    tls: {
+      ca: parsed.data.MQTT_CA_FILE || undefined,
+      cert: parsed.data.MQTT_CERT_FILE || undefined,
+      key: parsed.data.MQTT_KEY_FILE || undefined,
+      rejectUnauthorized: !truthy(parsed.data.MQTT_TLS_INSECURE)
+    },
+    baseTopic: parsed.data.MQTT_BASE_TOPIC.replace(/\/+$/, "") || "jarvis",
+    /** Event type prefixes published to MQTT. */
+    publishEvents: parsed.data.MQTT_PUBLISH_EVENTS.split(",").map((item) => item.trim()).filter(Boolean),
+    homeAssistantDiscovery: truthy(parsed.data.MQTT_HA_DISCOVERY),
+    discoveryPrefix: parsed.data.MQTT_DISCOVERY_PREFIX
   },
   searxngUrl: parsed.data.SEARXNG_URL,
   search: {
     /** Tried first; the other configured backend takes over if it fails. */
     provider: parsed.data.SEARCH_PROVIDER,
+    /** A no-key backend tried last, when the others fail or are not set up. */
+    fallback: parsed.data.SEARCH_FALLBACK,
     omniroute: {
       url: parsed.data.OMNIROUTE_URL,
       apiKey: parsed.data.OMNIROUTE_API_KEY,
@@ -224,7 +334,10 @@ export const config = {
   browser: {
     executablePath: parsed.data.BROWSER_EXECUTABLE_PATH,
     channel: parsed.data.BROWSER_CHANNEL,
-    headless: parsed.data.BROWSER_HEADLESS.toLowerCase() === "true"
+    headless: parsed.data.BROWSER_HEADLESS.toLowerCase() === "true",
+    engine: parsed.data.BROWSER_ENGINE,
+    /** Persistent profile under data/browser-profiles. Empty keeps nothing between runs. */
+    profile: parsed.data.BROWSER_PROFILE
   },
   googleAccessToken: parsed.data.GOOGLE_ACCESS_TOKEN,
   googleClientId: parsed.data.GOOGLE_CLIENT_ID,
@@ -235,7 +348,9 @@ export const config = {
   agentHeartbeatSeconds: parsed.data.AGENT_HEARTBEAT_SECONDS,
   jellyfin: {
     url: parsed.data.JELLYFIN_URL,
-    apiKey: parsed.data.JELLYFIN_API_KEY
+    apiKey: parsed.data.JELLYFIN_API_KEY,
+    /** The user profile Jarvis acts as, by name; empty for the first admin. */
+    user: parsed.data.JELLYFIN_USER
   },
   plex: {
     url: parsed.data.PLEX_URL,
@@ -252,8 +367,12 @@ export const config = {
     bin: parsed.data.EDGE_TTS_BIN,
     voice: parsed.data.EDGE_TTS_VOICE,
     rate: parsed.data.EDGE_TTS_RATE,
-    pitch: parsed.data.EDGE_TTS_PITCH
+    pitch: parsed.data.EDGE_TTS_PITCH,
+    /** Used when the chosen voice fails. */
+    fallbackVoice: parsed.data.EDGE_TTS_FALLBACK_VOICE
   },
+  /** Text-to-speech providers in the order they are tried, and the custom TTS API. */
+  tts,
   apiToken: parsed.data.JARVIS_API_TOKEN,
   secretKey: parsed.data.JARVIS_SECRET_KEY,
   adbBin: parsed.data.ADB_BIN,
@@ -279,7 +398,41 @@ export const config = {
   /** Such as en-CA. Empty uses the computer's locale. */
   newsLocale: parsed.data.NEWS_LOCALE || Intl.DateTimeFormat().resolvedOptions().locale || "en-US",
   desktopNotifications: parsed.data.DESKTOP_NOTIFICATIONS,
+  notifications: {
+    quietHours: parseQuietHours(parsed.data.QUIET_HOURS),
+    readAloud: parsed.data.NOTIFY_READ_ALOUD
+  } as NotificationPolicy,
   tray: parsed.data.JARVIS_TRAY.toLowerCase() === "true",
   trayOpen: parsed.data.JARVIS_TRAY_OPEN,
-  trayIcon: parsed.data.JARVIS_TRAY_ICON
+  trayIcon: parsed.data.JARVIS_TRAY_ICON,
+  /** No desktop: no tray icon, no desktop notifications, browser windows hidden. */
+  headless: truthy(parsed.data.JARVIS_HEADLESS),
+  sshHostKeyPolicy: parsed.data.SSH_HOST_KEY_POLICY,
+  discord: {
+    userId: parsed.data.DISCORD_USER_ID,
+    watchChannels: parsed.data.DISCORD_WATCH_CHANNELS.split(",").map((item) => item.trim()).filter(Boolean)
+  },
+  maps: {
+    unit: parsed.data.MAPS_DISTANCE_UNIT,
+    countryCodes: parsed.data.MAPS_COUNTRY_CODES,
+    nominatimUrl: parsed.data.NOMINATIM_URL,
+    routingUrl: parsed.data.ROUTING_URL
+  },
+  devices: { checkMinutes: parsed.data.DEVICE_CHECK_MINUTES, agentFileMaxMb: parsed.data.AGENT_FILE_MAX_MB },
+  homeAssistantWatchSeconds: parsed.data.HA_WATCH_SECONDS,
+  monitor: {
+    sampleSeconds: parsed.data.MONITOR_SAMPLE_SECONDS,
+    historyDays: parsed.data.MONITOR_HISTORY_DAYS,
+    alerts: parsed.data.MONITOR_ALERTS
+  },
+  auth: {
+    accessMinutes: parsed.data.AUTH_ACCESS_MINUTES,
+    refreshDays: parsed.data.AUTH_REFRESH_DAYS,
+    idleDays: parsed.data.AUTH_IDLE_DAYS
+  },
+  /** Who may connect: this computer only, the local network, or anyone. */
+  networkMode: parsed.data.JARVIS_NETWORK_MODE,
+  publicUrl: parsed.data.JARVIS_PUBLIC_URL,
+  tls: { certFile: parsed.data.TLS_CERT_FILE, keyFile: parsed.data.TLS_KEY_FILE },
+  keyStore: parsed.data.JARVIS_KEY_STORE
 } as const;

@@ -3,6 +3,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import websocket from "@fastify/websocket";
 import Fastify from "fastify";
+import { z } from "zod";
 import { config } from "./config.js";
 import { BrowserAutomation } from "./browser/automation.js";
 import type { AiProvider, ChatMessage } from "./ai/types.js";
@@ -27,7 +28,7 @@ import {
 import { ApprovalRequiredError, PermissionManager } from "./permissions/permission-manager.js";
 import { createAssistantPlugin } from "./plugins/assistant-plugin.js";
 import { androidPlugin } from "./plugins/android-plugin.js";
-import { createBrowserPlugin } from "./plugins/browser-plugin.js";
+import { BrowserVault, createBrowserPlugin } from "./plugins/browser-plugin.js";
 import { createDiscordPlugin } from "./plugins/discord-plugin.js";
 import { createDiscoveryPlugin } from "./plugins/discovery-plugin.js";
 import { documentsPlugin } from "./plugins/documents-plugin.js";
@@ -35,7 +36,11 @@ import { createDevicesPlugin } from "./plugins/devices-plugin.js";
 import { computerPlugin } from "./plugins/computer-plugin.js";
 import { desktopInputPlugin } from "./plugins/desktop-input-plugin.js";
 import { createDockerPlugin } from "./plugins/docker-plugin.js";
-import { filesPlugin } from "./plugins/files-plugin.js";
+import { createFilesPlugin } from "./plugins/files-plugin.js";
+import { FileWatchers } from "./plugins/file-formats.js";
+import { createRoutinesPlugin } from "./plugins/routines-plugin.js";
+import { exportRoutines, routineDefinitionSchema, routineExportSchema } from "./assistant/routine-engine.js";
+import { mayInterrupt, shouldReadAloud, PRIORITIES } from "./assistant/notification-policy.js";
 import { createGithubPlugin } from "./plugins/github-plugin.js";
 import { createGooglePlugin } from "./plugins/google-plugin.js";
 import { createHomeAssistantPlugin } from "./plugins/home-assistant-plugin.js";
@@ -77,6 +82,10 @@ import { OmniRouteSearch } from "./integrations/omniroute-search.js";
 import { OmniRouteClient } from "./integrations/omniroute.js";
 import { createOmniRoutePlugin } from "./plugins/omniroute-plugin.js";
 import { WebSearch } from "./integrations/web-search.js";
+import { DuckDuckGoSearch } from "./integrations/duckduckgo.js";
+import { MqttBridge } from "./integrations/mqtt-bridge.js";
+import { CustomTtsProvider } from "./voice/custom-tts.js";
+import type { SpeechProvider } from "./voice/speech.js";
 import { MusicLibrary } from "./media/library.js";
 import { MediaPlayer, ProcessOutput } from "./media/player.js";
 import { Settings } from "./storage/settings.js";
@@ -93,21 +102,96 @@ import { SecretVault } from "./security/secret-vault.js";
 import { ToolRouter } from "./tools/tool-router.js";
 import { openUrl } from "./utils/launch.js";
 import { workspacePath } from "./utils/workspace-path.js";
+import fsSync from "node:fs";
+import { X509Certificate, randomBytes as cryptoRandomBytes, timingSafeEqual as safeEqual, createHash as sha } from "node:crypto";
+import os from "node:os";
+import type { Readable } from "node:stream";
+import QRCode from "qrcode";
+import type { FastifyServerOptions } from "fastify";
+import { AgentFiles } from "./devices/agent-files.js";
+import { NetworkDevices } from "./devices/network-devices.js";
+import { createMediaServers } from "./plugins/media-servers-plugin.js";
+import { UpnpClient } from "./integrations/upnp.js";
+import { createDocumentsPlugin } from "./plugins/documents-plugin.js";
+import { createMapsPlugin } from "./plugins/maps-plugin.js";
+import { NominatimProvider, OsrmProvider } from "./integrations/maps.js";
+import { SystemMonitor, parseAlertRules, seriesSvg, METRICS, METRIC_UNITS, type Metric } from "./assistant/system-monitor.js";
+import { createSystemHealthPlugin } from "./plugins/system-health-plugin.js";
+import { PiperManager } from "./voice/piper.js";
+import { createPiperPlugin } from "./plugins/piper-plugin.js";
+import { EventReminders, StateWatcher } from "./assistant/state-triggers.js";
+import { createEventRemindersPlugin } from "./plugins/event-reminders-plugin.js";
+import { Accounts, LoginLimiter, addressAllowed, isLoopback, type Role } from "./security/accounts.js";
+import { osKeyProtector } from "./security/key-store.js";
+import { BUILT_IN_PROFILES, customProfile, profileRules, type PermissionProfile } from "./permissions/profiles.js";
+import { DEFAULT_RULES } from "./permissions/permission-manager.js";
+import { isReachable } from "./plugins/wol-plugin.js";
+
+/** Zod issues as one readable line, such as "actions: Required". */
+function issuesText(error: z.ZodError): string {
+  return error.issues.map((issue) => `${issue.path.join(".") || "value"}: ${issue.message}`).join("; ");
+}
+
+/** The TLS certificate and key, if TLS_CERT_FILE and TLS_KEY_FILE are set. */
+function tlsOptions(): { cert: Buffer; key: Buffer; fingerprint: string } | undefined {
+  if (!config.tls.certFile && !config.tls.keyFile) return undefined;
+  if (!config.tls.certFile || !config.tls.keyFile) throw new Error("Set both TLS_CERT_FILE and TLS_KEY_FILE");
+  const cert = fsSync.readFileSync(config.tls.certFile);
+  return { cert, key: fsSync.readFileSync(config.tls.keyFile), fingerprint: new X509Certificate(cert).fingerprint256 };
+}
+
+/** Admin-only API: secrets, users, security, permissions, revoking and pairing. */
+function adminOnly(method: string, url: string): boolean {
+  const path = url.split("?")[0];
+  if (/^\/api\/v1\/(secrets|security|pairing|browser\/logins|auth\/users)(\/|$)/.test(path)) return true;
+  if (/^\/api\/v1\/auth\/sessions(\/|$)/.test(path) && method === "GET" && !path.endsWith("/mine")) return true;
+  if (/^\/api\/v1\/permissions(\/|$)/.test(path) && method !== "GET") return true;
+  if (/^\/api\/v1\/(integrations|devices)\/[^/]+\/revoke$/.test(path)) return true;
+  if (/^\/api\/v1\/devices\/[^/]+\/permissions/.test(path) && method !== "GET") return true;
+  return false;
+}
+
+const sameSecret = (a: string, b: string) => {
+  const left = sha("sha256").update(a).digest();
+  const right = sha("sha256").update(b).digest();
+  return safeEqual(left, right);
+};
+
+/** Vault secrets each integration keeps, for revoking them. */
+const INTEGRATION_SECRETS: Record<string, string[]> = {
+  "home-assistant": ["HOME_ASSISTANT_TOKEN"],
+  mqtt: ["MQTT_PASSWORD"],
+  jellyfin: ["JELLYFIN_API_KEY", "JELLYFIN_USER"],
+  plex: ["PLEX_TOKEN"],
+  kodi: ["KODI_PASSWORD"],
+  discord: ["DISCORD_BOT_TOKEN"],
+  github: ["GITHUB_TOKEN"],
+  hue: ["HUE_USERNAME"],
+  omniroute: ["OMNIROUTE_API_KEY"],
+  "custom-tts": ["CUSTOM_TTS_API_KEY"]
+};
+const INTEGRATION_PREFIXES: Record<string, string[]> = { ssh: ["SSH_PASSWORD_", "SSH_PASSPHRASE_"], browser: ["browser.login.", "browser.session.", "browser.profile-cookies."] };
 
 export async function createServer(ai: AiProvider) {
-  const app = Fastify({ logger: true });
+  const tls = tlsOptions();
+  const fastifyOptions: FastifyServerOptions = { logger: true };
+  // Fastify serves https (and wss for the WebSocket) when given a certificate.
+  if (tls) Object.assign(fastifyOptions, { https: { cert: tls.cert, key: tls.key } });
+  const app = Fastify(fastifyOptions);
+  // Agents upload screenshots and files as raw bytes; the route streams them to disk.
+  app.addContentTypeParser("application/octet-stream", (_request, payload, done) => done(null, payload));
   await app.register(websocket);
 
   const database = new JarvisDatabase();
   const store = new AssistantStore(database);
-  const secrets = new SecretVault(database, config.dataDir, config.secretKey);
+  const secrets = new SecretVault(database, config.dataDir, config.secretKey, config.keyStore === "os" ? osKeyProtector() : undefined);
   const events = new EventBus();
   const credentials = new Credentials(secrets);
   const oauth = new OAuthManager(secrets, credentials, events, config.port);
   const devices = new DeviceRegistry(database);
   const discovery = new DiscoveryService();
   const scheduler = new Scheduler(store, events);
-  const alerts = new AlertService(store, events, nativeNotify);
+  const alerts = new AlertService(store, events, nativeNotify, () => config.notifications);
   const permissions = new PermissionManager(database);
   const approvals = new ApprovalManager();
   const plugins = new PluginRegistry(database);
@@ -122,7 +206,20 @@ export async function createServer(ai: AiProvider) {
     notify,
     healthIntervalMs: config.integrationHealthMs
   });
-  const routines = new RoutineEngine(store, tools, events, approvals);
+  const routines = new RoutineEngine(store, tools, events, approvals, {
+    network: () => (offlineCache.network === "offline" ? "offline" : "online"),
+    // An "ai" condition: the AI answers a yes/no question about what triggered the routine.
+    ask: async (question, context) => {
+      const reply = await ai.chat({
+        messages: [
+          { role: "system", content: "You check conditions for home automations. Reply with only yes or no." },
+          { role: "user", content: `${question}\n\nContext (JSON):\n${JSON.stringify(context ?? {}).slice(0, 4000)}` }
+        ],
+        temperature: 0
+      });
+      return /^\W*yes\b/i.test(reply.content);
+    }
+  });
   const queue = new EventQueue(database, events);
   const webhooks = new WebhookService(database, secrets, events, queue);
   const polls = new PollingService(database, tools, events);
@@ -148,7 +245,18 @@ export async function createServer(ai: AiProvider) {
     const item = event.payload as { title?: string; body?: string; priority?: string; source?: string };
     if (item.source === "assistant" || item.source === "desktop") return;
     if (config.desktopNotifications === "high" && item.priority !== "high" && item.priority !== "critical") return;
+    // Quiet hours hush everything but critical notifications. They are still saved.
+    if (!mayInterrupt(config.notifications, item.priority)) return;
     nativeNotify(item.title ?? "Jarvis", item.body ?? "").catch(() => {});
+  });
+  // Optionally, notifications are read out on the voice satellites (NOTIFY_READ_ALOUD).
+  events.subscribe((event) => {
+    if (event.type !== "notification.created") return;
+    const item = event.payload as { title?: string; body?: string; priority?: string; source?: string };
+    // Alarms, timers and reminders speak already.
+    if (item.source === "assistant") return;
+    if (!shouldReadAloud(config.notifications, item.priority)) return;
+    announce(events, { text: speakable(`${item.title ?? "Notification"}. ${item.body ?? ""}`) });
   });
   events.subscribe((event) => {
     if (event.type === "routine.waiting") {
@@ -162,16 +270,34 @@ export async function createServer(ai: AiProvider) {
     config.mockIntegrations.includes(id);
   const agent = new JarvisAgent(ai, tools, events, store, approvals);
 
-  const browser = new BrowserAutomation();
-  const assistantPlugin = createAssistantPlugin(store);
-  const browserPlugin = createBrowserPlugin(browser);
-  const devicesPlugin = createDevicesPlugin(devices);
-  const discoveryPlugin = createDiscoveryPlugin(discovery);
-  const discordPlugin = createDiscordPlugin(credentials);
+  const summarise = async (prompt: string) =>
+    (
+      await ai.chat({
+        messages: [
+          { role: "system", content: "You summarise accurately and briefly. Use only what you are given." },
+          { role: "user", content: prompt }
+        ],
+        temperature: 0.2
+      })
+    ).content;
+  const agentFiles = new AgentFiles(database, config.dataDir, config.devices.agentFileMaxMb * 1024 * 1024);
+  const networkDevices = new NetworkDevices(database, events, async (address, port) =>
+    (await isReachable(address, port ? [port] : undefined)).online
+  );
+  const mediaServers = createMediaServers(credentials);
+  const upnp = new UpnpClient((durationMs, target) => discovery.ssdpScan(durationMs, target));
+  const browserVault = new BrowserVault(secrets);
+  const browser = new BrowserAutomation({}, undefined, browserVault);
+  const fileWatchers = new FileWatchers(events);
+  const assistantPlugin = createAssistantPlugin(store, events);
+  const browserPlugin = createBrowserPlugin(browser, browserVault);
+  const devicesPlugin = createDevicesPlugin(devices, { files: agentFiles, events });
+  const discoveryPlugin = createDiscoveryPlugin(discovery, networkDevices);
+  const discordPlugin = createDiscordPlugin(credentials, summarise);
   const githubPlugin = createGithubPlugin(credentials);
   const googlePlugin = createGooglePlugin(oauth.source("google"));
   const memoryPlugin = createMemoryPlugin(store);
-  const mediaServersPlugin = createMediaServersPlugin(credentials);
+  const mediaServersPlugin = createMediaServersPlugin(mediaServers, upnp, (name, value) => secrets.set(name, value));
   const lanSmartHomePlugin = createLanSmartHomePlugin(credentials);
   const notificationsPlugin = createNotificationsPlugin(store, events);
   const nativeNotificationPlugin = createNativeNotificationPlugin(store, events);
@@ -181,8 +307,21 @@ export async function createServer(ai: AiProvider) {
     apiKey: credentials.source("OMNIROUTE_API_KEY"),
     provider: config.search.omniroute.provider
   });
-  const webSearch = new WebSearch(config.search.provider === "omniroute" ? [omniroute, searxng] : [searxng, omniroute]);
-  const searchPlugin = createSearchPlugin(webSearch);
+  const webSearch = new WebSearch([
+    ...(config.search.provider === "omniroute" ? [omniroute, searxng] : [searxng, omniroute]),
+    new DuckDuckGoSearch(config.search.fallback === "duckduckgo")
+  ]);
+  const searchPlugin = createSearchPlugin(webSearch, async (prompt) =>
+    (
+      await ai.chat({
+        messages: [
+          { role: "system", content: "You summarise web search results accurately and briefly, citing sources by number." },
+          { role: "user", content: prompt }
+        ],
+        temperature: 0.2
+      })
+    ).content
+  );
   const omniRoutePlugin = createOmniRoutePlugin(
     new OmniRouteClient({ url: config.search.omniroute.url, apiKey: credentials.source("OMNIROUTE_API_KEY") })
   );
@@ -207,10 +346,20 @@ export async function createServer(ai: AiProvider) {
   const newsPlugin = createNewsPlugin(news, settings, events, weatherPlaces);
   const youtubePlugin = createYoutubePlugin(webSearch);
   const spotifyPlugin = createSpotifyPlugin(oauth.source("spotify"));
-  const sshPlugin = createSshPlugin(credentials);
+  const sshPlugin = createSshPlugin(credentials, { database, events });
+  const systemMonitor = new SystemMonitor(database, events, store, settings, {
+    keepDays: config.monitor.historyDays,
+    defaultRules: parseAlertRules(config.monitor.alerts)
+  });
+  const piperManager = new PiperManager(config.dataDir, {
+    get: () => settings.get<string | null>("voice.piper.voice", null),
+    set: (voice) => settings.set("voice.piper.voice", voice)
+  });
+  const eventReminders = new EventReminders(database, events);
   const builtInPlugins = [
     systemPlugin,
     assistantPlugin,
+    createRoutinesPlugin(store, routines),
     androidPlugin,
     browserPlugin,
     computerPlugin,
@@ -218,8 +367,8 @@ export async function createServer(ai: AiProvider) {
     devicesPlugin,
     discoveryPlugin,
     discordPlugin,
-    documentsPlugin,
-    filesPlugin,
+    createDocumentsPlugin(summarise),
+    createFilesPlugin(fileWatchers),
     githubPlugin,
     googlePlugin,
     memoryPlugin,
@@ -241,6 +390,15 @@ export async function createServer(ai: AiProvider) {
     createVoicePlugin(events),
     spotifyPlugin,
     sshPlugin,
+    createMapsPlugin({
+      places: weatherPlaces,
+      locations: new NominatimProvider(config.maps.nominatimUrl, config.maps.countryCodes),
+      routes: new OsrmProvider(config.maps.routingUrl),
+      unit: config.maps.unit
+    }),
+    createSystemHealthPlugin(systemMonitor),
+    createPiperPlugin(piperManager),
+    createEventRemindersPlugin(eventReminders),
     musicPlugin,
     newsPlugin,
     createWindowsPlugin()
@@ -285,13 +443,42 @@ export async function createServer(ai: AiProvider) {
     }
   }
 
-  const piper = new PiperTtsProvider();
+  const piper = new PiperTtsProvider(piperManager);
   const edgeTts = new EdgeTtsProvider();
+  const customTts = new CustomTtsProvider({ ...config.tts.custom, apiKey: credentials.source("CUSTOM_TTS_API_KEY") });
   const speechDir = path.resolve(config.dataDir, "tts");
-  const speech = new SpeechService(piper, edgeTts, speechDir);
+  const ttsProviders: Record<"piper" | "custom" | "edge", SpeechProvider> = {
+    piper: { provider: piper, format: "wav", mimeType: "audio/wav" },
+    custom: { provider: customTts, format: customTts.format, mimeType: customTts.mimeType },
+    edge: { provider: edgeTts, format: "mp3", mimeType: "audio/mpeg" }
+  };
+  const isTtsProvider = (id: unknown): id is keyof typeof ttsProviders =>
+    typeof id === "string" && Object.hasOwn(ttsProviders, id);
+  const speech = new SpeechService(config.tts.order.map((id) => ttsProviders[id]), speechDir);
+
+  // Local accounts sign tokens with a key of their own, kept in the vault.
+  const signingKey = (() => {
+    const stored = secrets.get("auth.signing-key");
+    if (stored) return Buffer.from(stored, "base64");
+    const key = cryptoRandomBytes(32);
+    secrets.set("auth.signing-key", key.toString("base64"));
+    return key;
+  })();
+  const accounts = new Accounts(database, signingKey, config.auth);
+  const loginLimiter = new LoginLimiter();
+
+  type RequestUser = { id: string; username: string; role: Role; sessionId?: string };
+  const users = new WeakMap<object, RequestUser>();
+  const requestUser = (request: object) => users.get(request);
 
   app.addHook("onRequest", async (request, reply) => {
-    if (!config.apiToken) return;
+    // Who may connect at all: this computer, the local network, or anyone.
+    if (!addressAllowed(config.networkMode, request.ip)) {
+      return reply.code(403).send({
+        ok: false,
+        error: `Jarvis only accepts connections from ${config.networkMode === "local" ? "this computer" : "the local network"} (JARVIS_NETWORK_MODE)`
+      });
+    }
     if (request.url === "/health") return;
 
     // The provider redirects a browser here; the one-time state value protects it.
@@ -303,21 +490,33 @@ export async function createServer(ai: AiProvider) {
     // Incoming webhooks carry their own per-source secret.
     if (request.url.startsWith("/api/v1/webhooks/in/")) return;
 
-    const authorization = request.headers.authorization ?? "";
-    const bearer = authorization.startsWith("Bearer ")
-      ? authorization.slice(7)
-      : "";
-    const queryToken =
-      typeof (request.query as any)?.token === "string"
-        ? (request.query as any).token
-        : "";
+    // Signing in checks its own credentials.
+    const path = request.url.split("?")[0];
+    if (path === "/api/v1/auth/login" || path === "/api/v1/auth/refresh" || path === "/api/v1/auth/status") return;
 
-    if (bearer !== config.apiToken && queryToken !== config.apiToken) {
-      return reply.code(401).send({
-        ok: false,
-        error: "Jarvis API authentication required"
-      });
+    const authorization = request.headers.authorization ?? "";
+    const bearer = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+    const queryToken = typeof (request.query as any)?.token === "string" ? (request.query as any).token : "";
+    const token = bearer || queryToken;
+
+    let user: RequestUser | undefined;
+    if (token && config.apiToken && sameSecret(token, config.apiToken)) {
+      user = { id: "api-token", username: "api-token", role: "admin" };
+    } else if (token.startsWith("jat.")) {
+      const verified = accounts.verify(token);
+      if (verified) user = { ...verified.user, sessionId: verified.sessionId };
     }
+
+    // With no API token and no accounts, Jarvis is open to the allowed network, as before.
+    const authRequired = Boolean(config.apiToken) || accounts.count() > 0;
+    if (!user && !authRequired) user = { id: "local", username: "local", role: "admin" };
+    if (!user) {
+      return reply.code(401).send({ ok: false, error: "Jarvis API authentication required" });
+    }
+    if (user.role !== "admin" && adminOnly(request.method, request.url)) {
+      return reply.code(403).send({ ok: false, error: "Only an admin can do that" });
+    }
+    users.set(request, user);
   });
 
   const homeAssistant = mocked("home-assistant")
@@ -333,13 +532,25 @@ export async function createServer(ai: AiProvider) {
         {
           url: config.mqtt.url,
           username: config.mqtt.username,
-          password: credentials.get("MQTT_PASSWORD")
+          password: credentials.get("MQTT_PASSWORD"),
+          tls: config.mqtt.tls,
+          statusTopic: `${config.mqtt.baseTopic}/status`
         },
         events
       );
 
   integrations.register(homeAssistant);
   integrations.register(mqtt);
+  // Jarvis's status and chosen events go out on MQTT, and it appears in Home Assistant.
+  const mqttBridge = new MqttBridge(mqtt, events, {
+    baseTopic: config.mqtt.baseTopic,
+    publish: config.mqtt.publishEvents,
+    homeAssistantDiscovery: config.mqtt.homeAssistantDiscovery,
+    discoveryPrefix: config.mqtt.discoveryPrefix,
+    nodeId: config.assistantName,
+    name: `Jarvis ${config.assistantName}`,
+    version: "0.1.0"
+  });
 
   const homeAssistantPlugin = createHomeAssistantPlugin(homeAssistant);
   const mqttPlugin = createMqttPlugin(mqtt);
@@ -348,10 +559,20 @@ export async function createServer(ai: AiProvider) {
   tools.registerMany(homeAssistantPlugin.tools, homeAssistantPlugin.id);
   tools.registerMany(mqttPlugin.tools, mqttPlugin.id);
 
+  // Home Assistant states are polled for device and presence triggers and reminders.
+  const stateWatcher = new StateWatcher(async () => (await homeAssistant.states()) as any, events);
+  if (config.homeAssistant.url || mocked("home-assistant")) stateWatcher.start(config.homeAssistantWatchSeconds);
+  networkDevices.start(config.devices.checkMinutes);
+  eventReminders.start();
+  systemMonitor.start(config.monitor.sampleSeconds);
+  const pruneSessions = setInterval(() => accounts.prune(), 6 * 3_600_000);
+  pruneSessions.unref();
+
   discovery.advertise(config.port);
   alerts.start();
   scheduler.start();
   routines.start();
+  mqttBridge.start();
   queue.start();
   webhooks.start();
   polls.start();
@@ -366,9 +587,357 @@ export async function createServer(ai: AiProvider) {
     webhooks.stop();
     await queue.stop();
     discovery.close();
+    fileWatchers.close();
+    await mqttBridge.stop();
     await integrations.disconnectAll();
     await browser.close();
+    stateWatcher.stop();
+    networkDevices.stop();
+    eventReminders.stop();
+    systemMonitor.stop();
+    clearInterval(pruneSessions);
     database.close();
+  });
+
+  // ---------------------------------------------------------------- accounts and sessions
+
+  app.get("/api/v1/auth/status", async () => ({
+    accounts: accounts.count() > 0,
+    apiToken: Boolean(config.apiToken),
+    tls: Boolean(tls),
+    networkMode: config.networkMode
+  }));
+
+  app.post<{ Body: { username?: string; password?: string } }>("/api/v1/auth/login", async (request, reply) => {
+    const key = request.ip;
+    const wait = loginLimiter.blocked(key);
+    if (wait) return reply.code(429).send({ ok: false, error: `Too many failed sign-ins. Try again in ${wait} seconds.` });
+    const result = accounts.login(String(request.body?.username ?? ""), String(request.body?.password ?? ""), String(request.headers["user-agent"] ?? ""));
+    if (!result) {
+      loginLimiter.fail(key);
+      store.audit("auth", "login.failed", { username: request.body?.username ?? "", ip: request.ip });
+      return reply.code(401).send({ ok: false, error: "Wrong username or password" });
+    }
+    loginLimiter.succeed(key);
+    store.audit(result.user.username, "login", { sessionId: result.sessionId, ip: request.ip });
+    return { ok: true, ...result };
+  });
+
+  app.post<{ Body: { refreshToken?: string } }>("/api/v1/auth/refresh", async (request, reply) => {
+    const tokens = accounts.refresh(String(request.body?.refreshToken ?? ""));
+    if (!tokens) return reply.code(401).send({ ok: false, error: "Sign in again" });
+    return { ok: true, ...tokens };
+  });
+
+  app.post("/api/v1/auth/logout", async (request) => {
+    const user = requestUser(request);
+    if (user?.sessionId) accounts.revoke(user.sessionId);
+    return { ok: true };
+  });
+
+  app.get("/api/v1/auth/me", async (request) => {
+    const user = requestUser(request)!;
+    return { user: { id: user.id, username: user.username, role: user.role }, sessionId: user.sessionId ?? null };
+  });
+
+  app.get("/api/v1/auth/sessions/mine", async (request) => {
+    const user = requestUser(request)!;
+    return { sessions: accounts.sessions(user.id).map((session) => ({ ...session, current: session.id === user.sessionId })) };
+  });
+
+  app.get("/api/v1/auth/sessions", async () => ({ sessions: accounts.sessions() }));
+
+  // People can end their own sessions; admins can end anyone's.
+  app.delete<{ Params: { id: string } }>("/api/v1/auth/sessions/:id", async (request, reply) => {
+    const user = requestUser(request)!;
+    const own = accounts.sessions(user.id).some((session) => session.id === request.params.id);
+    if (!own && user.role !== "admin") return reply.code(403).send({ ok: false, error: "Only an admin can do that" });
+    const ok = accounts.revoke(request.params.id);
+    if (ok) store.audit(user.username, "session.revoke", { sessionId: request.params.id });
+    return { ok };
+  });
+
+  app.get("/api/v1/auth/users", async () => ({ users: accounts.list() }));
+
+  // The first account is made from this computer (or with the API token) and is an admin.
+  app.post<{ Body: { username?: string; password?: string; role?: Role } }>("/api/v1/auth/users", async (request, reply) => {
+    const first = accounts.count() === 0;
+    const user = requestUser(request);
+    if (first && !isLoopback(request.ip) && user?.id !== "api-token") {
+      return reply.code(403).send({ ok: false, error: "Create the first account on the Jarvis computer itself, or with the API token" });
+    }
+    try {
+      const role: Role = first ? "admin" : request.body?.role === "admin" ? "admin" : "user";
+      const created = accounts.create(String(request.body?.username ?? ""), String(request.body?.password ?? ""), role);
+      store.audit(user?.username ?? "setup", "user.create", { username: created.username, role });
+      return { ok: true, user: created, firstAccount: first };
+    } catch (error) {
+      return reply.code(400).send({ ok: false, error: error instanceof Error ? error.message : "Could not create the account" });
+    }
+  });
+
+  app.patch<{ Params: { id: string }; Body: { password?: string; role?: Role; disabled?: boolean } }>(
+    "/api/v1/auth/users/:id",
+    async (request, reply) => {
+      try {
+        const body = request.body ?? {};
+        const updated = accounts.update(request.params.id, {
+          ...(body.password !== undefined ? { password: String(body.password) } : {}),
+          ...(body.role === "admin" || body.role === "user" ? { role: body.role } : {}),
+          ...(typeof body.disabled === "boolean" ? { disabled: body.disabled } : {})
+        });
+        store.audit(requestUser(request)!.username, "user.update", { id: request.params.id, changed: Object.keys(body) });
+        return { ok: true, user: updated };
+      } catch (error) {
+        return reply.code(400).send({ ok: false, error: error instanceof Error ? error.message : "Could not update the account" });
+      }
+    }
+  );
+
+  app.delete<{ Params: { id: string } }>("/api/v1/auth/users/:id", async (request, reply) => {
+    try {
+      const ok = accounts.delete(request.params.id);
+      if (ok) store.audit(requestUser(request)!.username, "user.delete", { id: request.params.id });
+      return { ok };
+    } catch (error) {
+      return reply.code(400).send({ ok: false, error: error instanceof Error ? error.message : "Could not delete the account" });
+    }
+  });
+
+  // Changing your own password needs the current one.
+  app.post<{ Body: { currentPassword?: string; newPassword?: string } }>("/api/v1/auth/password", async (request, reply) => {
+    const user = requestUser(request)!;
+    const account = accounts.get(user.id);
+    if (!account) return reply.code(400).send({ ok: false, error: "This sign-in has no account" });
+    if (!accounts.login(account.username, String(request.body?.currentPassword ?? ""))) {
+      return reply.code(403).send({ ok: false, error: "The current password is wrong" });
+    }
+    try {
+      accounts.update(user.id, { password: String(request.body?.newPassword ?? "") });
+      store.audit(user.username, "password.change", {});
+      return { ok: true, note: "All your sessions were signed out. Sign in again." };
+    } catch (error) {
+      return reply.code(400).send({ ok: false, error: error instanceof Error ? error.message : "Could not change the password" });
+    }
+  });
+
+  // ---------------------------------------------------------------- security
+
+  const emergencyStop = (actor: string, reason: string) => {
+    permissions.setEmergency(true);
+    for (const approval of approvals.list()) approvals.take(approval.id);
+    void player.close().catch(() => {});
+    void browser.close().catch(() => {});
+    store.audit(actor, "security.emergency_stop", { reason });
+    const notification = store.createNotification("Emergency stop", `Jarvis stopped everything: ${reason}`, "critical", "security");
+    events.publish("notification.created", notification);
+    events.publish("security.emergency_stop", { actor, reason });
+  };
+
+  app.get("/api/v1/security/status", async () => ({
+    emergencyStop: permissions.emergency,
+    networkMode: config.networkMode,
+    tls: Boolean(tls),
+    certificateFingerprint: tls?.fingerprint ?? null,
+    accounts: accounts.count(),
+    apiToken: Boolean(config.apiToken),
+    keyStore: config.keyStore,
+    permissionProfile: settings.get<string | null>("permissions.profile", null)
+  }));
+
+  app.post<{ Body: { reason?: string } }>("/api/v1/security/emergency-stop", async (request) => {
+    emergencyStop(requestUser(request)?.username ?? "api", String(request.body?.reason ?? "Requested from the API"));
+    return { ok: true, emergencyStop: true };
+  });
+
+  app.post("/api/v1/security/resume", async (request) => {
+    permissions.setEmergency(false);
+    store.audit(requestUser(request)?.username ?? "api", "security.resume", {});
+    events.publish("security.resumed", {});
+    return { ok: true, emergencyStop: false };
+  });
+
+  // ---------------------------------------------------------------- permission profiles
+
+  const customProfiles = () =>
+    settings.get<Array<{ name: string; description: string; rules: Array<{ capability: string; decision: "allow" | "ask" | "deny" }> }>>("permissions.profiles", []);
+  const allProfiles = (): PermissionProfile[] => [
+    ...BUILT_IN_PROFILES,
+    ...customProfiles().map((profile) => customProfile(profile.name, profile.description, profile.rules))
+  ];
+
+  app.get("/api/v1/permissions/profiles", async () => ({
+    active: settings.get<string | null>("permissions.profile", null),
+    profiles: allProfiles().map((profile) => ({ name: profile.name, description: profile.description, builtIn: profile.builtIn }))
+  }));
+
+  app.post<{ Params: { name: string } }>("/api/v1/permissions/profiles/:name/apply", async (request, reply) => {
+    const profile = allProfiles().find((item) => item.name === request.params.name);
+    if (!profile) return reply.code(404).send({ ok: false, error: "No such permission profile" });
+    const rules = profileRules(profile, DEFAULT_RULES, permissions.list().map((rule) => rule.capability));
+    for (const rule of rules) permissions.set(rule.capability, rule.decision);
+    settings.set("permissions.profile", profile.name);
+    store.audit(requestUser(request)?.username ?? "api", "permissions.profile", { name: profile.name });
+    events.publish("permission.updated", { profile: profile.name });
+    return { ok: true, profile: profile.name, rules };
+  });
+
+  app.post<{ Body: { name?: string; description?: string } }>("/api/v1/permissions/profiles", async (request, reply) => {
+    const name = String(request.body?.name ?? "").trim().toLowerCase();
+    if (!/^[a-z0-9-]{2,30}$/.test(name)) return reply.code(400).send({ ok: false, error: "Profile names are 2-30 letters, numbers and -" });
+    if (BUILT_IN_PROFILES.some((profile) => profile.name === name)) return reply.code(400).send({ ok: false, error: "That is a built-in profile" });
+    const saved = customProfiles().filter((profile) => profile.name !== name);
+    saved.push({ name, description: String(request.body?.description ?? "Saved from the current permissions"), rules: permissions.list() });
+    settings.set("permissions.profiles", saved);
+    return { ok: true, name };
+  });
+
+  app.delete<{ Params: { name: string } }>("/api/v1/permissions/profiles/:name", async (request) => {
+    const before = customProfiles();
+    settings.set("permissions.profiles", before.filter((profile) => profile.name !== request.params.name));
+    return { ok: before.length !== customProfiles().length };
+  });
+
+  // ---------------------------------------------------------------- revoking an integration
+
+  app.post<{ Params: { id: string } }>("/api/v1/integrations/:id/revoke", async (request, reply) => {
+    const id = request.params.id;
+    const names = [
+      ...(INTEGRATION_SECRETS[id] ?? []),
+      ...(secrets.list() as Array<{ name: string }>)
+        .map((item) => item.name)
+        .filter((name) => (INTEGRATION_PREFIXES[id] ?? []).some((prefix) => name.startsWith(prefix)))
+    ];
+    const oauthProvider = isOAuthProvider(id) ? id : undefined;
+    if (!names.length && !oauthProvider && !integrations.get(id)) {
+      return reply.code(404).send({ ok: false, error: "Unknown integration" });
+    }
+    const removed = names.filter((name) => secrets.delete(name));
+    const disconnected = oauthProvider ? await oauth.disconnect(oauthProvider) : false;
+    if (integrations.get(id)) await integrations.reconnect(id).catch(() => {});
+    store.audit(requestUser(request)?.username ?? "api", "integration.revoke", { id, removed, oauth: disconnected });
+    events.publish("integration.revoked", { id });
+    return {
+      ok: true,
+      removed,
+      ...(oauthProvider ? { signedOut: disconnected } : {}),
+      note: "Stored credentials were deleted. Values set in .env still apply: remove them there too."
+    };
+  });
+
+  // ---------------------------------------------------------------- QR pairing
+
+  const coreUrl = () => {
+    if (config.publicUrl) return config.publicUrl.replace(/\/$/, "");
+    const lan = Object.values(os.networkInterfaces())
+      .flat()
+      .find((item) => item && item.family === "IPv4" && !item.internal);
+    const host = config.host === "0.0.0.0" || config.host === "::" ? lan?.address ?? "127.0.0.1" : config.host;
+    return `${tls ? "https" : "http"}://${host}:${config.port}`;
+  };
+
+  app.post<{ Body: { minutes?: number } }>("/api/v1/pairing/codes", async (request) => {
+    const { code, expiresAt } = devices.issueCode(Number(request.body?.minutes ?? 10));
+    const link = new URL("jarvis://pair");
+    link.searchParams.set("url", coreUrl());
+    link.searchParams.set("code", code);
+    if (tls) link.searchParams.set("fingerprint", tls.fingerprint);
+    store.audit(requestUser(request)?.username ?? "api", "pairing.code", { expiresAt });
+    return {
+      ok: true,
+      code,
+      expiresAt,
+      url: coreUrl(),
+      link: link.toString(),
+      qrSvg: await QRCode.toString(link.toString(), { type: "svg", errorCorrectionLevel: "M", margin: 2 })
+    };
+  });
+
+  // ---------------------------------------------------------------- Jellyfin sign-in (the password never goes through chat)
+
+  app.post<{ Body: { username?: string; password?: string } }>("/api/v1/media/jellyfin/sign-in", async (request, reply) => {
+    try {
+      permissions.assertAllowed("secrets.manage", true);
+      const result = await mediaServers.jellyfin.signIn(String(request.body?.username ?? ""), String(request.body?.password ?? ""));
+      secrets.set("JELLYFIN_API_KEY", result.token);
+      secrets.set("JELLYFIN_USER", result.userId);
+      store.audit(requestUser(request)?.username ?? "api", "jellyfin.sign_in", { user: result.user });
+      return { ok: true, user: result.user, userId: result.userId };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Jellyfin sign-in failed";
+      return reply.code(message.startsWith("Permission") ? 403 : 400).send({ ok: false, error: message });
+    }
+  });
+
+  // ---------------------------------------------------------------- system history graphs
+
+  const metricOf = (value: unknown): Metric | undefined => (METRICS as readonly string[]).includes(String(value)) ? (value as Metric) : undefined;
+
+  app.get<{ Querystring: { metric?: string; hours?: string; points?: string } }>("/api/v1/monitor/history", async (request, reply) => {
+    const metric = metricOf(request.query.metric ?? "cpu");
+    if (!metric) return reply.code(400).send({ ok: false, error: `metric is one of ${METRICS.join(", ")}` });
+    return systemMonitor.history(metric, Math.min(Math.max(Number(request.query.hours ?? 24), 0.1), 720), Math.min(Number(request.query.points ?? 120), 1000));
+  });
+
+  app.get<{ Querystring: { metric?: string; hours?: string } }>("/api/v1/monitor/graph.svg", async (request, reply) => {
+    const metric = metricOf(request.query.metric ?? "cpu");
+    if (!metric) return reply.code(400).send({ ok: false, error: `metric is one of ${METRICS.join(", ")}` });
+    const hours = Math.min(Math.max(Number(request.query.hours ?? 24), 0.1), 720);
+    const history = systemMonitor.history(metric, hours, 300);
+    return reply.type("image/svg+xml").send(seriesSvg(history.series, `${metric} over ${hours} h`, METRIC_UNITS[metric]));
+  });
+
+  // ---------------------------------------------------------------- files from and to agents
+
+  const agentDevice = (request: { headers: Record<string, unknown> }) => {
+    const deviceId = String(request.headers["x-jarvis-device-id"] ?? "");
+    const authorization = String(request.headers.authorization ?? "");
+    const token = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+    return deviceId && token && devices.authenticate(deviceId, token) ? deviceId : undefined;
+  };
+
+  app.post<{ Querystring: { name?: string; purpose?: string } }>("/api/v1/agents/files", async (request, reply) => {
+    const deviceId = agentDevice(request);
+    if (!deviceId) return reply.code(401).send({ error: "Invalid device credentials" });
+    if (!(request.body && typeof (request.body as Readable).pipe === "function")) {
+      return reply.code(415).send({ error: "Send the file as application/octet-stream" });
+    }
+    try {
+      const file = await agentFiles.receive(deviceId, String(request.query.name ?? "file"), String(request.query.purpose ?? "file"), request.body as Readable);
+      events.publish("device.file.received", file);
+      return file;
+    } catch (error) {
+      return reply.code(413).send({ error: error instanceof Error ? error.message : "Upload failed" });
+    }
+  });
+
+  app.get<{ Params: { id: string } }>("/api/v1/agents/files/:id", async (request, reply) => {
+    const deviceId = agentDevice(request);
+    if (!deviceId) return reply.code(401).send({ error: "Invalid device credentials" });
+    const file = agentFiles.get(request.params.id);
+    // A device can only download what was sent to it.
+    if (!file || file.deviceId !== deviceId || file.direction !== "to-device") return reply.code(404).send({ error: "File not found" });
+    return reply.type("application/octet-stream").send(createReadStream(file.path));
+  });
+
+  app.get<{ Params: { id: string } }>("/api/v1/devices/:id/files", async (request) => {
+    permissions.assertAllowed("devices.read");
+    return { files: agentFiles.list(request.params.id) };
+  });
+
+  app.get<{ Params: { fileId: string } }>("/api/v1/devices/files/:fileId", async (request, reply) => {
+    permissions.assertAllowed("devices.read");
+    const file = agentFiles.get(request.params.fileId);
+    if (!file) return reply.code(404).send({ error: "File not found" });
+    return reply
+      .header("content-disposition", `attachment; filename="${file.name.replace(/"/g, "")}"`)
+      .type(file.name.endsWith(".png") ? "image/png" : "application/octet-stream")
+      .send(createReadStream(file.path));
+  });
+
+  app.delete<{ Params: { fileId: string } }>("/api/v1/devices/files/:fileId", async (request) => {
+    permissions.assertAllowed("devices.manage", true);
+    return { ok: await agentFiles.remove(request.params.fileId) };
   });
 
   app.get("/health", async () => {
@@ -405,12 +974,44 @@ export async function createServer(ai: AiProvider) {
     permissions: permissions.list()
   }));
 
+  // Logins for browser autofill. Only people (through this API) can save them; the AI can
+  // fill them in, on their own site only, but never read them.
+  app.get("/api/v1/browser/logins", async () => {
+    permissions.assertAllowed("secrets.manage", true);
+    return { logins: browserVault.logins() };
+  });
+  app.post<{ Body: { name?: string; url?: string; username?: string; password?: string } }>(
+    "/api/v1/browser/logins",
+    async (request, reply) => {
+      try {
+        permissions.assertAllowed("secrets.manage", true);
+        const body = request.body ?? {};
+        const login = browserVault.saveLogin(String(body.name ?? ""), String(body.url ?? ""), String(body.username ?? ""), String(body.password ?? ""));
+        store.audit("api", "browser.login.save", login);
+        return { ok: true, login };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Could not save the login";
+        return reply.code(message.startsWith("Permission") ? 403 : 400).send({ ok: false, error: message });
+      }
+    }
+  );
+  app.delete<{ Params: { name: string } }>("/api/v1/browser/logins/:name", async (request) => {
+    permissions.assertAllowed("secrets.manage", true);
+    const ok = browserVault.deleteLogin(request.params.name);
+    if (ok) store.audit("api", "browser.login.delete", { name: request.params.name });
+    return { ok };
+  });
+
   // Calling these endpoints is itself the user's approval, so "ask" passes and "deny" blocks.
   app.get("/api/v1/secrets", async () => {
     permissions.assertAllowed("secrets.manage", true);
     return {
       secrets: (secrets.list() as Array<{ name: string }>).filter(
-        (item) => !item.name.startsWith("oauth.") && !item.name.startsWith("webhook.")
+        (item) =>
+          !item.name.startsWith("oauth.") &&
+          !item.name.startsWith("webhook.") &&
+          !item.name.startsWith("browser.") &&
+          !item.name.startsWith("auth.")
       )
     };
   });
@@ -429,6 +1030,12 @@ export async function createServer(ai: AiProvider) {
         }
         if (name.startsWith("webhook.")) {
           return reply.code(400).send({ error: "webhook.* names are reserved for webhook secrets" });
+        }
+        if (name.startsWith("browser.")) {
+          return reply.code(400).send({ error: "browser.* names are reserved; use /api/v1/browser/logins" });
+        }
+        if (name.startsWith("auth.")) {
+          return reply.code(400).send({ error: "auth.* names are reserved" });
         }
         const entry = secrets.set(name, request.body.value);
         store.audit("api", "secret.set", { name });
@@ -694,6 +1301,23 @@ export async function createServer(ai: AiProvider) {
     return { ok: true, integration: await integrations.reconnect(request.params.id) };
   });
 
+  // A connection test for Settings: the integration's own test if it has one, else its health check.
+  app.post<{ Params: { id: string } }>("/api/v1/integrations/:id/test", async (request, reply) => {
+    const item = integrations.get(request.params.id) as
+      | (ReturnType<typeof integrations.get> & { testConnection?: () => Promise<Record<string, unknown>> })
+      | undefined;
+    if (!item) return reply.code(404).send({ ok: false, error: "Unknown integration" });
+    if (typeof item.testConnection === "function") {
+      return { id: request.params.id, ...(await item.testConnection()) };
+    }
+    const started = Date.now();
+    const health = await item.health().catch((error: unknown) => ({
+      ok: false,
+      detail: error instanceof Error ? error.message : String(error)
+    }));
+    return { id: request.params.id, ok: health.ok, ms: Date.now() - started, health };
+  });
+
   // Logs are kept for integrations and for plugins (tool failures), by id.
   app.get<{ Params: { id: string }; Querystring: { level?: IntegrationLogLevel; limit?: string } }>(
     "/api/v1/integrations/:id/logs",
@@ -874,7 +1498,7 @@ export async function createServer(ai: AiProvider) {
   app.post<{
     Body: {
       text: string;
-      provider?: "piper" | "edge";
+      provider?: "piper" | "edge" | "custom";
       outputPath?: string;
       voice?: string;
       rate?: string;
@@ -883,15 +1507,26 @@ export async function createServer(ai: AiProvider) {
     };
   }>("/api/v1/voice/tts", async (request, reply) => {
     try {
-      const provider = request.body.provider ?? (
-        await piper.available() ? "piper" : "edge"
-      );
+      let provider = request.body.provider;
+      if (provider !== undefined && !isTtsProvider(provider)) {
+        return reply.code(400).send({ ok: false, error: `Unknown provider ${provider}. Use piper, custom or edge.` });
+      }
+      if (!provider) {
+        for (const id of config.tts.order) {
+          if (await ttsProviders[id].provider.available().catch(() => false)) {
+            provider = id;
+            break;
+          }
+        }
+      }
+      provider ??= "edge";
+      const entry = ttsProviders[provider];
       // Only the file name is used, so callers cannot write outside the TTS folder.
       const outputPath = path.join(
         speechDir,
-        path.basename(request.body.outputPath ?? (provider === "edge" ? "output.mp3" : "output.wav"))
+        path.basename(request.body.outputPath ?? `output.${entry.format}`)
       );
-      const selected = provider === "edge" ? edgeTts : piper;
+      const selected = entry.provider;
       const result = await selected.synthesize({
         text: request.body.text,
         outputPath,
@@ -925,6 +1560,38 @@ export async function createServer(ai: AiProvider) {
         ok: false,
         error: "No working text-to-speech. Set PIPER_MODEL or install edge-tts."
       });
+    }
+  });
+
+  // A short sample of a voice, to try voices, speeds and pitches before choosing one.
+  app.get<{ Querystring: { provider?: string; voice?: string; rate?: string; pitch?: string; text?: string } }>(
+    "/api/v1/voice/preview",
+    async (request, reply) => {
+      const { provider, voice, rate, pitch } = request.query;
+      if (provider !== undefined && !isTtsProvider(provider)) {
+        return reply.code(400).send({ ok: false, error: "Use provider piper, custom or edge" });
+      }
+      const text = speakable(request.query.text?.slice(0, 300) || `Hello, I'm ${config.assistantName}. This is how I sound.`);
+      try {
+        const audio = await speech.audio(text, { provider, voice, rate, pitch });
+        return reply.header("x-tts-provider", audio.provider).type(audio.mimeType).send(audio.data);
+      } catch (error) {
+        return reply.code(503).send({ ok: false, error: error instanceof Error ? error.message : "Preview failed" });
+      }
+    }
+  );
+
+  // Checks that a text-to-speech provider works, and how fast it is.
+  app.post<{ Body: { provider?: string } }>("/api/v1/voice/tts/test", async (request, reply) => {
+    const id = request.body?.provider ?? "custom";
+    if (!isTtsProvider(id)) return reply.code(400).send({ ok: false, error: "Use provider piper, custom or edge" });
+    if (id === "custom") return { provider: id, ...(await customTts.test(speechDir)) };
+    const started = Date.now();
+    try {
+      const audio = await speech.audio("Testing, one, two, three.", { provider: id });
+      return { provider: id, ok: true, ms: Date.now() - started, bytes: audio.data.length };
+    } catch (error) {
+      return { provider: id, ok: false, error: error instanceof Error ? error.message : String(error) };
     }
   });
 
@@ -983,7 +1650,7 @@ export async function createServer(ai: AiProvider) {
     };
   }>("/api/v1/agents/register", async (request, reply) => {
     try {
-      const result = devices.register(request.body);
+      const result = { ...devices.register(request.body), ...(tls ? { certificateFingerprint: tls.fingerprint } : {}) };
       events.publish("device.paired", {
         id: result.id,
         name: request.body.name,
@@ -1166,6 +1833,48 @@ export async function createServer(ai: AiProvider) {
   app.delete<{ Params: { id: string } }>("/api/v1/notes/:id", async (request) => ({
     ok: store.deleteNote(Number(request.params.id))
   }));
+  const noteChanges = z.object({
+    title: z.string().min(1).optional(),
+    body: z.string().optional(),
+    append: z.string().optional(),
+    tags: z.array(z.string()).optional(),
+    addTags: z.array(z.string()).optional(),
+    removeTags: z.array(z.string()).optional(),
+    pinned: z.boolean().optional()
+  });
+  app.patch<{ Params: { id: string }; Body: unknown }>("/api/v1/notes/:id", async (request, reply) => {
+    const changes = noteChanges.safeParse(request.body ?? {});
+    if (!changes.success) return reply.code(400).send({ ok: false, error: issuesText(changes.error) });
+    const note = store.updateNote(Number(request.params.id), changes.data);
+    return note ? { note } : reply.code(404).send({ ok: false, error: "Note not found" });
+  });
+  app.get<{ Querystring: { q?: string; tag?: string; pinned?: string } }>("/api/v1/notes/search", async (request) => ({
+    notes: store.searchNotes({ query: request.query.q, tag: request.query.tag, pinnedOnly: request.query.pinned === "true" })
+  }));
+  app.get<{ Querystring: { tag?: string } }>("/api/v1/notes/export", async (request, reply) =>
+    reply
+      .type("text/markdown; charset=utf-8")
+      .header("content-disposition", 'attachment; filename="jarvis-notes.md"')
+      .send(store.exportNotesMarkdown(request.query.tag))
+  );
+
+  app.get("/api/v1/lists", async () => ({ lists: store.listLists() }));
+  app.delete<{ Params: { name: string; id: string } }>("/api/v1/lists/:name/items/:id", async (request, reply) => {
+    const removed = store.removeListItem(request.params.name, Number(request.params.id));
+    return removed ? { ok: true, removed } : reply.code(404).send({ ok: false, error: "Item not found" });
+  });
+  app.get<{ Params: { name: string }; Querystring: { format?: string; checked?: string } }>(
+    "/api/v1/lists/:name/share",
+    async (request, reply) => {
+      const markdown = request.query.format === "markdown";
+      return reply
+        .type(markdown ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8")
+        .send(store.listAsText(request.params.name, markdown ? "markdown" : "text", request.query.checked === "true"));
+    }
+  );
+  app.delete<{ Params: { name: string } }>("/api/v1/lists/:name", async (request) => ({
+    ok: store.deleteList(request.params.name)
+  }));
 
   app.get<{ Params: { name: string } }>("/api/v1/lists/:name", async (request) =>
     store.getList(request.params.name)
@@ -1199,22 +1908,41 @@ export async function createServer(ai: AiProvider) {
   }));
 
   app.get("/api/v1/alarms", async () => ({ alarms: store.listAlarms() }));
-  app.post<{ Body: { name?: string; fireAt: string; repeatRule?: string } }>("/api/v1/alarms", async (request) => ({
-    alarm: store.createAlarm(request.body.name ?? "Alarm", request.body.fireAt, request.body.repeatRule)
+  app.post<{ Body: { name?: string; fireAt: string; repeatRule?: string; sound?: string } }>("/api/v1/alarms", async (request) => ({
+    alarm: store.createAlarm(request.body.name ?? "Alarm", request.body.fireAt, request.body.repeatRule, request.body.sound)
   }));
+  app.post<{ Body: { id?: number } }>("/api/v1/alarms/dismiss", async (request, reply) => {
+    const alarm = store.dismissAlarm(request.body?.id);
+    if (!alarm) return reply.code(404).send({ ok: false, error: "No alarm to dismiss" });
+    events.publish("alarm.dismissed", { id: alarm.id, snoozed: false });
+    return { ok: true, id: alarm.id };
+  });
+  app.post<{ Body: { id?: number; minutes?: number } }>("/api/v1/alarms/snooze", async (request, reply) => {
+    const minutes = Math.min(120, Math.max(1, Number(request.body?.minutes ?? 9) || 9));
+    const alarm = store.snoozeAlarm(request.body?.id, minutes * 60000);
+    if (!alarm) return reply.code(404).send({ ok: false, error: "No alarm to snooze" });
+    events.publish("alarm.dismissed", { id: alarm.snoozedFrom, snoozed: true });
+    return { ok: true, alarm };
+  });
 
   app.delete<{ Params: { id: string } }>("/api/v1/alarms/:id", async (request) => ({
     ok: store.deleteAlarm(Number(request.params.id))
   }));
 
-  app.get<{ Querystring: { unreadOnly?: string } }>("/api/v1/notifications", async (request) => {
+  app.get<{ Querystring: { unreadOnly?: string; minPriority?: string } }>("/api/v1/notifications", async (request) => {
     permissions.assertAllowed("notifications.read");
+    const minPriority = PRIORITIES.find((item) => item === request.query.minPriority);
     return {
       notifications: store.listNotifications(
         100,
-        request.query.unreadOnly === "true"
+        request.query.unreadOnly === "true",
+        minPriority
       )
     };
+  });
+  app.post("/api/v1/notifications/read-all", async () => {
+    permissions.assertAllowed("notifications.read");
+    return { ok: true, marked: store.markAllNotificationsRead() };
   });
 
   app.post<{ Body: { title: string; body?: string; priority?: string; source?: string } }>(
@@ -1345,17 +2073,62 @@ export async function createServer(ai: AiProvider) {
   });
 
   app.get("/api/v1/routines", async () => ({ routines: store.listRoutines() }));
-  app.post<{ Body: { name: string; trigger?: unknown; actions: unknown[]; conditions?: unknown[] } }>(
-    "/api/v1/routines",
-    async (request) => ({
-      routine: store.createRoutine(
-        request.body.name,
-        request.body.trigger ?? { type: "manual" },
-        request.body.actions,
-        request.body.conditions ?? []
-      )
-    })
+  app.post<{ Body: unknown }>("/api/v1/routines", async (request, reply) => {
+    const parsed = routineDefinitionSchema.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ ok: false, error: issuesText(parsed.error) });
+    const routine = parsed.data;
+    return {
+      routine: store.createRoutine(routine.name, routine.trigger, routine.actions, routine.conditions, routine.enabled)
+    };
+  });
+  app.put<{ Params: { id: string }; Body: unknown }>("/api/v1/routines/:id", async (request, reply) => {
+    const parsed = routineDefinitionSchema.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ ok: false, error: issuesText(parsed.error) });
+    const routine = store.updateRoutine(Number(request.params.id), parsed.data);
+    return routine ? { routine } : reply.code(404).send({ ok: false, error: "Routine not found" });
+  });
+  app.delete<{ Params: { id: string } }>("/api/v1/routines/:id", async (request, reply) => {
+    const ok = store.deleteRoutine(Number(request.params.id));
+    if (ok) store.audit("api", "routine.delete", { id: Number(request.params.id) });
+    return ok ? { ok } : reply.code(404).send({ ok: false, error: "Routine not found" });
+  });
+  app.get("/api/v1/routines/export", async (_request, reply) =>
+    reply
+      .header("content-disposition", 'attachment; filename="jarvis-routines.json"')
+      .send(exportRoutines(store.listRoutines() as Array<Record<string, unknown>>))
   );
+  // mode=merge (default) updates routines with the same name; add keeps both; replace deletes the others first.
+  app.post<{ Body: unknown; Querystring: { mode?: string } }>("/api/v1/routines/import", async (request, reply) => {
+    const mode = request.query.mode ?? "merge";
+    if (!["merge", "add", "replace"].includes(mode)) {
+      return reply.code(400).send({ ok: false, error: "mode must be merge, add or replace" });
+    }
+    const parsed = routineExportSchema.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ ok: false, error: issuesText(parsed.error) });
+    const existing = store.listRoutines() as Array<{ id: number; name: string }>;
+    if (mode === "replace") for (const row of existing) store.deleteRoutine(row.id);
+    let created = 0;
+    let updated = 0;
+    for (const routine of parsed.data.routines) {
+      const match =
+        mode === "merge" ? existing.find((row) => row.name.toLowerCase() === routine.name.toLowerCase()) : undefined;
+      if (match) {
+        store.updateRoutine(match.id, routine);
+        updated++;
+      } else {
+        store.createRoutine(routine.name, routine.trigger, routine.actions, routine.conditions, routine.enabled);
+        created++;
+      }
+    }
+    store.audit("api", "routines.import", { mode, created, updated });
+    return { ok: true, mode, created, updated };
+  });
+  app.get<{ Querystring: { limit?: string } }>("/api/v1/routines/runs", async (request) => ({
+    runs: store.listRoutineRuns(undefined, Math.min(500, Number(request.query.limit) || 50))
+  }));
+  app.get<{ Params: { id: string }; Querystring: { limit?: string } }>("/api/v1/routines/:id/runs", async (request) => ({
+    runs: store.listRoutineRuns(Number(request.params.id), Math.min(500, Number(request.query.limit) || 50))
+  }));
   app.patch<{ Params: { id: string }; Body: { enabled: boolean } }>(
     "/api/v1/routines/:id",
     async (request) => ({
@@ -1374,8 +2147,13 @@ export async function createServer(ai: AiProvider) {
   });
 
   app.get("/api/v1/reminders", async () => ({ reminders: store.listReminders() }));
-  app.post<{ Body: { text: string; fireAt: string; repeatRule?: string } }>("/api/v1/reminders", async (request) => ({
-    reminder: store.createReminder(request.body.text, request.body.fireAt, request.body.repeatRule)
+  app.post<{ Body: { text: string; fireAt: string; repeatRule?: string; priority?: string } }>("/api/v1/reminders", async (request) => ({
+    reminder: store.createReminder(
+      request.body.text,
+      request.body.fireAt,
+      request.body.repeatRule,
+      PRIORITIES.find((item) => item === request.body.priority) ?? "normal"
+    )
   }));
   app.post<{ Params: { id: string } }>("/api/v1/reminders/:id/complete", async (request) => ({
     ok: store.completeReminder(Number(request.params.id))
@@ -1467,8 +2245,25 @@ export async function createServer(ai: AiProvider) {
         deviceId: request.body.deviceId ?? null
       });
 
+      // Said out loud, an emergency stop works at once, without the AI.
+      if (/^\W*(?:hey\s+)?(?:jarvis\W+)?emergency\s+stop\W*$/i.test(request.body.text ?? "")) {
+        emergencyStop("voice", `Voice command on ${request.body.deviceId ?? "a satellite"}`);
+        return { ok: true, reply: "Emergency stop. Everything is stopped until an admin resumes me.", approvals: [], conversationId: null };
+      }
+
       if (!request.body.respond) {
         return { ok: true };
+      }
+
+      // "Take a note ..." is saved straight away, so it works even when the AI is offline.
+      const voiceNote = /^\W*(?:please\s+)?(?:take|make)\s+a\s+note(?:\s+(?:that|saying|to))?[\s:,]+(.{2,})$|^\W*note\s+(?:to\s+self|down|that)[\s:,]+(.{2,})$/i.exec(
+        (request.body.text ?? "").trim()
+      );
+      if (voiceNote) {
+        const text = (voiceNote[1] ?? voiceNote[2]).trim().replace(/[.!]+$/, "");
+        const note = store.createNote(text.length > 60 ? `${text.slice(0, 57)}...` : text, text, ["voice"]);
+        events.publish("note.created", note);
+        return { ok: true, reply: "Noted.", note, approvals: [], conversationId: null };
       }
 
       const conversationId = `satellite:${request.body.deviceId ?? "default"}`;
@@ -1494,6 +2289,13 @@ export async function createServer(ai: AiProvider) {
         ok: true,
         reply: response.content,
         trace: response.trace,
+        // Actions waiting for permission, so a satellite can ask out loud.
+        approvals: (response.approvals ?? []).map((approval) => ({
+          id: approval.id,
+          tool: approval.tool,
+          capability: approval.capability,
+          expiresAt: approval.expiresAt
+        })),
         conversationId
       };
     }

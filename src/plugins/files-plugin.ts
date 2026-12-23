@@ -4,6 +4,7 @@ import { z } from "zod";
 import { config } from "../config.js";
 import { workspacePath } from "../utils/workspace-path.js";
 import { defineTool, type JarvisPlugin } from "./plugin-registry.js";
+import { fileFormatTools, type FileWatchers } from "./file-formats.js";
 
 async function walk(dir:string,root:string,query:string,results:Array<{path:string;type:string}>,limit:number,depth=0){
   if(depth>12 || results.length>=limit) return;
@@ -19,11 +20,12 @@ async function walk(dir:string,root:string,query:string,results:Array<{path:stri
   }
 }
 
-export const filesPlugin:JarvisPlugin={
+export function createFilesPlugin(watchers:FileWatchers):JarvisPlugin{
+  return {
   id:"files",
   name:"Files",
-  version:"0.2.0",
-  description:"Sandboxed file management under JARVIS_FILES_ROOT.",
+  version:"0.3.0",
+  description:"Sandboxed file management under JARVIS_FILES_ROOT: text, CSV, HTML and ZIP files, and folder watching.",
   tools:[
     defineTool({
       name:"files.list",
@@ -118,6 +120,8 @@ export const filesPlugin:JarvisPlugin={
         await fs.rm(workspacePath(value.path),{recursive:value.recursive,force:false});
         return {ok:true,path:value.path};
       }
-    })
+    }),
+    ...fileFormatTools(watchers)
   ]
-};
+  };
+}

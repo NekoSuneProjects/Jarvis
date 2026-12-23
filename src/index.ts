@@ -4,6 +4,7 @@ import { config } from "./config.js";
 import { createServer } from "./server.js";
 import { openUrl } from "./utils/launch.js";
 import { startTray } from "./windows/tray.js";
+import { startSystemdWatchdog } from "./utils/watchdog.js";
 
 const ai = createAiProvider();
 const server = await createServer(ai);
@@ -15,10 +16,15 @@ try {
   });
 
   console.log(
-    `NekoSune Jarvis is running at http://${config.host}:${config.port}`
+    `NekoSune Jarvis is running at ${config.tls.certFile ? "https" : "http"}://${config.host}:${config.port}`
   );
+  const watchdog = startSystemdWatchdog();
+  process.once("SIGTERM", () => {
+    watchdog.stop();
+    void server.close().finally(() => process.exit(0));
+  });
 
-  if (config.tray && process.platform === "win32") {
+  if (config.tray && !config.headless && process.platform === "win32") {
     const exit = async (restart: boolean) => {
       tray.stop();
       await server.close().catch(() => {});

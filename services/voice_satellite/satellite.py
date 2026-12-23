@@ -3,12 +3,17 @@
 NekoSune Jarvis lightweight voice satellite.
 
 CPU-oriented pipeline:
-  microphone -> sherpa-onnx keyword spotter -> Silero VAD -> SenseVoice -> Jarvis Core -> speaker
+  microphone -> sherpa-onnx keyword spotter -> Silero VAD -> SenseVoice/Whisper -> Jarvis Core -> speaker
 
-It also speaks alarms, timers, reminders and announcements sent by the Core,
-and plays music and radio the Core sends to it (with mpv or ffplay).
+Say the wake word ("hey jarvis" by default), hear a short beep, then speak. The
+Core's reply is spoken back. If the reply is a question, the satellite keeps
+listening for the answer without the wake word.
 
-Models are not bundled. Pass local model paths on the command line.
+It also rings for alarms and timers (until stopped), speaks reminders and
+announcements, and plays music and radio the Core sends to it (with mpv or ffplay).
+
+First run:  python satellite.py --download-models
+Check models without a microphone:  python satellite.py --test-file hello.wav
 """
 
 from __future__ import annotations
@@ -18,6 +23,7 @@ import io
 import json
 import os
 import queue
+import re
 import shutil
 import socket
 import subprocess
@@ -28,13 +34,26 @@ from pathlib import Path
 
 import numpy as np
 import requests
-import sherpa_onnx
-import sounddevice as sd
 import soundfile as sf
-import websocket
+
+import models as model_store
 
 SAMPLE_RATE = 16000
 SAMPLES_PER_READ = int(0.1 * SAMPLE_RATE)
+HERE = Path(__file__).resolve().parent
+
+STOP_PHRASES = {"stop", "cancel", "never mind", "nevermind", "nothing", "quiet", "be quiet", "shut up", "stop it", "dismiss", "off"}
+YES_PHRASES = {"yes", "yeah", "yep", "yup", "sure", "ok", "okay", "do it", "go ahead", "allow", "approve", "approved", "confirm", "yes please"}
+NO_PHRASES = {"no", "nope", "don't", "do not", "deny", "denied", "no thanks", "cancel", "stop", "never mind"}
+
+
+def log_event(kind: str, **fields) -> None:
+    print(json.dumps({"type": kind, **fields}), flush=True)
+
+
+def normalise(text: str) -> str:
+    """Lower case, no punctuation, single spaces: for matching short replies like "yes"."""
+    return " ".join(re.sub(r"[^\w\s']", " ", text.lower()).split())
 
 
 def existing_file(value: str) -> str:
@@ -44,59 +63,270 @@ def existing_file(value: str) -> str:
     return str(path)
 
 
-def args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--core-url", default="http://127.0.0.1:3000")
+def args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Jarvis voice satellite")
+    parser.add_argument("--core-url", default=os.environ.get("JARVIS_CORE_URL", "http://127.0.0.1:3000"))
     parser.add_argument(
         "--api-token",
         default=os.environ.get("JARVIS_API_TOKEN", ""),
         help="Core API token. Prefer the JARVIS_API_TOKEN environment variable.",
     )
-    parser.add_argument(
-        "--name",
-        default=socket.gethostname(),
-        help="Name used to address this satellite, such as bedroom",
-    )
-    parser.add_argument("--device", type=int, default=None, help="Microphone index")
+    parser.add_argument("--name", default=socket.gethostname(), help="Name used to address this satellite, such as bedroom")
+    parser.add_argument("--device", type=int, default=None, help="Microphone index (python -m sounddevice lists them)")
     parser.add_argument("--output-device", type=int, default=None, help="Speaker index")
     parser.add_argument("--mute", action="store_true", help="Never play audio")
-    parser.add_argument(
-        "--player",
-        default="auto",
-        help="Music and radio player: auto, mpv, ffplay or a path to one of them",
-    )
+    parser.add_argument("--player", default="auto", help="Music and radio player: auto, mpv, ffplay or a path to one of them")
     parser.add_argument("--num-threads", type=int, default=2)
+    parser.add_argument("--provider", default="cpu", help="onnxruntime provider: cpu (default), cuda or coreml")
 
-    parser.add_argument("--kws-tokens", type=existing_file, required=True)
-    parser.add_argument("--kws-encoder", type=existing_file, required=True)
-    parser.add_argument("--kws-decoder", type=existing_file, required=True)
-    parser.add_argument("--kws-joiner", type=existing_file, required=True)
-    parser.add_argument("--keywords-file", type=existing_file, required=True)
-    parser.add_argument("--keywords-score", type=float, default=1.0)
-    parser.add_argument("--keywords-threshold", type=float, default=0.25)
+    models = parser.add_argument_group("models")
+    models.add_argument("--models-dir", default=str(HERE / "models"), help="Where models are kept")
+    models.add_argument("--download-models", action="store_true", help="Download any missing models, then start")
+    models.add_argument("--download-only", action="store_true", help="Download any missing models, then stop")
+    models.add_argument("--list-models", action="store_true", help="Show the models and whether they are downloaded")
+    models.add_argument("--asr", choices=model_store.ASR_MODELS, default=model_store.DEFAULT_ASR, help="Speech recognition model")
+    models.add_argument("--language", default="en", help="Spoken language, for SenseVoice (auto, en, zh, ja, ko, yue)")
+    # Explicit paths override the models folder.
+    for name in ("kws-tokens", "kws-encoder", "kws-decoder", "kws-joiner", "kws-bpe", "keywords-file", "vad-model", "asr-model", "asr-tokens"):
+        models.add_argument(f"--{name}", type=existing_file, default=None)
 
-    parser.add_argument("--vad-model", type=existing_file, required=True)
-    parser.add_argument("--asr-model", type=existing_file, required=True)
-    parser.add_argument("--asr-tokens", type=existing_file, required=True)
-    parser.add_argument("--language", default="en")
-    return parser.parse_args()
+    wake = parser.add_argument_group("wake word")
+    wake.add_argument(
+        "--wake-word",
+        action="append",
+        default=None,
+        help='Wake phrase; repeat for more than one. Default: "hey jarvis" and "jarvis"',
+    )
+    wake.add_argument("--keywords-score", type=float, default=1.5, help="Higher makes the wake word easier to trigger")
+    wake.add_argument("--keywords-threshold", type=float, default=0.2, help="Lower makes the wake word easier to trigger")
+    wake.add_argument("--no-wake-sound", action="store_true", help="No beep when the wake word is heard")
+
+    talk = parser.add_argument_group("conversation")
+    talk.add_argument("--command-timeout", type=float, default=8, help="Seconds to wait for a command after the wake word")
+    talk.add_argument(
+        "--follow-up",
+        type=float,
+        default=0,
+        help="Keep listening this many seconds after every reply, without the wake word (0 = only after questions)",
+    )
+    talk.add_argument("--no-follow-up-questions", action="store_true", help="Do not listen for an answer when Jarvis asks a question")
+    talk.add_argument(
+        "--voice-approvals",
+        action="store_true",
+        help='Let a spoken "yes" approve actions that need permission. Anyone in the room can then approve them.',
+    )
+
+    alarms = parser.add_argument_group("alarms")
+    alarms.add_argument("--sounds-dir", default=str(HERE / "sounds"), help="Folder of alarm sounds (wav, flac or ogg)")
+    alarms.add_argument("--ring-seconds", type=float, default=60, help="How long alarms and timers ring unless stopped")
+
+    voice = parser.add_argument_group("offline voice")
+    voice.add_argument(
+        "--local-tts",
+        choices=["off", "fallback", "always"],
+        default="fallback",
+        help="Speak with an offline sherpa-onnx voice: when the Core cannot (fallback, the default, if the voice is downloaded) or always",
+    )
+    voice.add_argument("--tts-voice", choices=model_store.TTS_MODELS, default=model_store.DEFAULT_TTS, help="Offline voice to use")
+    voice.add_argument("--tts-speed", type=float, default=1.0, help="Offline voice speed (1.0 is normal)")
+
+    parser.add_argument("--test-file", type=existing_file, default=None, help="Run the wake word and speech models on a WAV file, then stop")
+    return parser.parse_args(argv)
+
+
+# ---------------------------------------------------------------- models
+
+
+def resolve_models(cfg: argparse.Namespace) -> None:
+    """Fills in model paths from the models folder, downloading missing ones if asked."""
+    folder = Path(cfg.models_dir)
+    download = cfg.download_models or cfg.download_only
+    needed = ["kws-en", "silero-vad", cfg.asr]
+    # The offline voice is optional: only fetched when asked, or always used if --local-tts always.
+    if cfg.local_tts == "always" or (cfg.local_tts == "fallback" and download):
+        needed.append(cfg.tts_voice)
+    missing = [key for key in needed if not model_store.installed(folder, key)]
+    explicit = {
+        "kws-en": cfg.kws_encoder and cfg.kws_tokens and (cfg.keywords_file or cfg.kws_bpe),
+        "silero-vad": cfg.vad_model,
+        cfg.asr: cfg.asr_model and cfg.asr_tokens,
+    }
+    missing = [key for key in missing if not explicit.get(key)]
+    if cfg.local_tts == "fallback" and not download and not model_store.installed(folder, cfg.tts_voice):
+        cfg.local_tts = "off"
+    if missing and not download:
+        raise SystemExit(
+            f"Missing models: {', '.join(missing)}. Run with --download-models to fetch them into {folder}, "
+            "or pass their paths."
+        )
+    for key in missing:
+        model_store.ensure(folder, key)
+    if cfg.download_only:
+        return
+
+    if not (cfg.kws_encoder and cfg.kws_tokens):
+        kws = model_store.kws_files(folder / model_store.MODELS["kws-en"].target)
+        cfg.kws_tokens = cfg.kws_tokens or kws["tokens"]
+        cfg.kws_encoder = cfg.kws_encoder or kws["encoder"]
+        cfg.kws_decoder = cfg.kws_decoder or kws["decoder"]
+        cfg.kws_joiner = cfg.kws_joiner or kws["joiner"]
+        cfg.kws_bpe = cfg.kws_bpe or kws["bpe"]
+    if not cfg.vad_model:
+        cfg.vad_model = str(folder / model_store.MODELS["silero-vad"].target)
+    cfg.tts_files = (
+        model_store.tts_files(folder / model_store.MODELS[cfg.tts_voice].target) if cfg.local_tts != "off" else None
+    )
+    if not (cfg.asr_model and cfg.asr_tokens):
+        cfg.asr_files = model_store.asr_files(cfg.asr, folder / model_store.MODELS[cfg.asr].target)
+    else:
+        cfg.asr_files = {"model": cfg.asr_model, "tokens": cfg.asr_tokens}
+
+    # The wake words are written fresh each start, so changing --wake-word just works.
+    cfg.wake_words = cfg.wake_word or model_store.DEFAULT_WAKE_WORDS
+    if not cfg.keywords_file:
+        if not cfg.kws_bpe:
+            raise SystemExit("Give --keywords-file, or --kws-bpe so wake words can be written")
+        cfg.keywords_file = str(
+            model_store.write_keywords(cfg.wake_words, cfg.kws_tokens, cfg.kws_bpe, folder / f"keywords-{cfg.name}.txt")
+        )
+
+
+def create_keyword_spotter(cfg: argparse.Namespace):
+    import sherpa_onnx
+
+    return sherpa_onnx.KeywordSpotter(
+        tokens=cfg.kws_tokens,
+        encoder=cfg.kws_encoder,
+        decoder=cfg.kws_decoder,
+        joiner=cfg.kws_joiner,
+        num_threads=cfg.num_threads,
+        max_active_paths=4,
+        keywords_file=cfg.keywords_file,
+        keywords_score=cfg.keywords_score,
+        keywords_threshold=cfg.keywords_threshold,
+        num_trailing_blanks=1,
+        provider=cfg.provider,
+    )
+
+
+def create_vad(cfg: argparse.Namespace):
+    import sherpa_onnx
+
+    vad_config = sherpa_onnx.VadModelConfig()
+    vad_config.silero_vad.model = cfg.vad_model
+    vad_config.silero_vad.threshold = 0.5
+    vad_config.silero_vad.min_silence_duration = 0.5
+    vad_config.silero_vad.min_speech_duration = 0.2
+    vad_config.silero_vad.max_speech_duration = 20
+    vad_config.sample_rate = SAMPLE_RATE
+    vad_config.provider = cfg.provider
+    return sherpa_onnx.VoiceActivityDetector(vad_config, buffer_size_in_seconds=30)
+
+
+def create_recognizer(cfg: argparse.Namespace):
+    import sherpa_onnx
+
+    files = cfg.asr_files
+    if "encoder" in files:
+        return sherpa_onnx.OfflineRecognizer.from_whisper(
+            encoder=files["encoder"],
+            decoder=files["decoder"],
+            tokens=files["tokens"],
+            num_threads=cfg.num_threads,
+            language="en",
+            task="transcribe",
+            provider=cfg.provider,
+        )
+    return sherpa_onnx.OfflineRecognizer.from_sense_voice(
+        model=files["model"],
+        tokens=files["tokens"],
+        num_threads=cfg.num_threads,
+        provider=cfg.provider,
+        language=cfg.language,
+        use_itn=True,
+        debug=False,
+    )
+
+
+def transcribe(recognizer, samples: np.ndarray) -> str:
+    stream = recognizer.create_stream()
+    stream.accept_waveform(SAMPLE_RATE, samples)
+    recognizer.decode_stream(stream)
+    return stream.result.text.strip()
+
+
+def resample(samples: np.ndarray, rate: int) -> np.ndarray:
+    if samples.ndim > 1:
+        samples = samples.mean(axis=1)
+    if rate == SAMPLE_RATE:
+        return samples.astype(np.float32)
+    count = int(len(samples) * SAMPLE_RATE / rate)
+    positions = np.linspace(0, len(samples) - 1, count)
+    return np.interp(positions, np.arange(len(samples)), samples).astype(np.float32)
+
+
+def test_file(cfg: argparse.Namespace) -> int:
+    """Runs the wake word spotter and speech recognition over a recording, for checking a setup."""
+    samples, rate = sf.read(cfg.test_file, dtype="float32")
+    samples = resample(samples, rate)
+    kws = create_keyword_spotter(cfg)
+    stream = kws.create_stream()
+    found = []
+    for start in range(0, len(samples), SAMPLES_PER_READ):
+        stream.accept_waveform(SAMPLE_RATE, samples[start : start + SAMPLES_PER_READ])
+        while kws.is_ready(stream):
+            kws.decode_stream(stream)
+        keyword = kws.get_result(stream)
+        if keyword:
+            found.append({"keyword": keyword, "at": round(start / SAMPLE_RATE, 1)})
+            kws.reset_stream(stream)
+    # A little silence at the end lets the spotter and VAD finish.
+    tail = np.zeros(SAMPLE_RATE, dtype=np.float32)
+    stream.accept_waveform(SAMPLE_RATE, tail)
+    while kws.is_ready(stream):
+        kws.decode_stream(stream)
+    if kws.get_result(stream):
+        found.append({"keyword": kws.get_result(stream), "at": round(len(samples) / SAMPLE_RATE, 1)})
+
+    vad = create_vad(cfg)
+    recognizer = create_recognizer(cfg)
+    padded = np.concatenate([samples, tail])
+    segments = []
+    for start in range(0, len(padded), 512):
+        vad.accept_waveform(padded[start : start + 512])
+        while not vad.empty():
+            segment = vad.front
+            segments.append(
+                {"at": round(segment.start / SAMPLE_RATE, 1), "text": transcribe(recognizer, np.asarray(segment.samples, dtype=np.float32))}
+            )
+            vad.pop()
+    vad.flush()
+    while not vad.empty():
+        segment = vad.front
+        segments.append({"at": round(segment.start / SAMPLE_RATE, 1), "text": transcribe(recognizer, np.asarray(segment.samples, dtype=np.float32))})
+        vad.pop()
+    print(json.dumps({"wakeWords": cfg.wake_words, "heard": found, "speech": segments}, indent=2))
+    return 0 if found or segments else 1
+
+
+# ---------------------------------------------------------------- Core
 
 
 def auth_headers(cfg: argparse.Namespace) -> dict[str, str]:
     return {"authorization": f"Bearer {cfg.api_token}"} if cfg.api_token else {}
 
 
-def post(cfg: argparse.Namespace, path: str, body: dict) -> dict | None:
+def post(cfg: argparse.Namespace, path: str, body: dict, timeout: float = 90) -> dict | None:
     url = cfg.core_url.rstrip("/") + path
     body = {"deviceId": cfg.name, **body}
     try:
-        response = requests.post(url, json=body, headers=auth_headers(cfg), timeout=90)
+        response = requests.post(url, json=body, headers=auth_headers(cfg), timeout=timeout)
         response.raise_for_status()
         if not response.content:
             return None
         return response.json()
     except Exception as exc:
-        print(json.dumps({"type": "core.error", "error": str(exc)}), flush=True)
+        log_event("core.error", path=path, error=str(exc))
         return None
 
 
@@ -111,6 +341,9 @@ def fetch_speech(cfg: argparse.Namespace, text: str) -> tuple[np.ndarray, int]:
     return sf.read(io.BytesIO(response.content), dtype="float32")
 
 
+# ---------------------------------------------------------------- sound
+
+
 def chime_tone(rate: int = 24000) -> np.ndarray:
     """Two short rising notes that fade out, to avoid clicks."""
     t = np.arange(int(rate * 0.25)) / rate
@@ -119,36 +352,185 @@ def chime_tone(rate: int = 24000) -> np.ndarray:
     return np.concatenate(notes).astype(np.float32)
 
 
-def play(cfg: argparse.Namespace, samples: np.ndarray, rate: int) -> None:
-    sd.play(samples, rate, device=cfg.output_device)
-    sd.wait()
+def wake_tone(rate: int = 24000, rising: bool = True) -> np.ndarray:
+    """A short soft blip: rising when listening starts, falling when it gives up."""
+    t = np.arange(int(rate * 0.12)) / rate
+    start, end = (520, 780) if rising else (700, 440)
+    frequency = np.linspace(start, end, len(t))
+    envelope = np.sin(np.pi * t / t[-1]) ** 2
+    return (0.18 * np.sin(2 * np.pi * np.cumsum(frequency) / rate) * envelope).astype(np.float32)
 
 
-def speak(
-    cfg: argparse.Namespace, text: str, chime: bool = False, repeat: int = 1
-) -> None:
+def load_sound(cfg: argparse.Namespace, name: str | None) -> tuple[np.ndarray, int] | None:
+    """An alarm sound from --sounds-dir by name (with or without its extension)."""
+    if not name:
+        return None
+    folder = Path(cfg.sounds_dir)
+    candidate = Path(name).name  # never outside the sounds folder
+    options = [folder / candidate] + [folder / f"{candidate}{ext}" for ext in (".wav", ".flac", ".ogg", ".mp3")]
+    for path in options:
+        if path.is_file():
+            try:
+                return sf.read(str(path), dtype="float32")
+            except Exception as exc:
+                log_event("sound.error", sound=name, error=str(exc))
+    return None
+
+
+class LocalVoice:
+    """An offline sherpa-onnx voice, loaded the first time it is needed."""
+
+    def __init__(self, cfg: argparse.Namespace) -> None:
+        self.cfg = cfg
+        self.tts = None
+        self.lock = threading.Lock()
+
+    def speak(self, text: str) -> tuple[np.ndarray, int]:
+        import sherpa_onnx
+
+        with self.lock:
+            if self.tts is None:
+                files = self.cfg.tts_files
+                model = sherpa_onnx.OfflineTtsModelConfig(
+                    vits=sherpa_onnx.OfflineTtsVitsModelConfig(
+                        model=files["model"], tokens=files["tokens"], data_dir=files["data_dir"]
+                    ),
+                    num_threads=self.cfg.num_threads,
+                    provider=self.cfg.provider,
+                )
+                self.tts = sherpa_onnx.OfflineTts(sherpa_onnx.OfflineTtsConfig(model=model))
+            audio = self.tts.generate(text, sid=0, speed=self.cfg.tts_speed)
+        return np.asarray(audio.samples, dtype=np.float32), audio.sample_rate
+
+
+def synthesize(cfg: argparse.Namespace, text: str) -> tuple[np.ndarray, int] | None:
+    """Speech for text: from the Core, else (or always, if asked) from the offline voice."""
+    local = getattr(cfg, "local_voice", None)
+    if local and cfg.local_tts == "always":
+        return local.speak(text)
+    try:
+        return fetch_speech(cfg, text)
+    except Exception as exc:
+        log_event("speech.error", error=str(exc), fallback=bool(local))
+        if local:
+            return local.speak(text)
+        return None
+
+
+class Speaker:
+    """One place that plays audio, so ringing can be stopped from another thread."""
+
+    def __init__(self, cfg: argparse.Namespace) -> None:
+        self.cfg = cfg
+        self.lock = threading.Lock()
+
+    def play(self, samples: np.ndarray, rate: int, stop: threading.Event | None = None) -> None:
+        if self.cfg.mute or (stop and stop.is_set()):
+            return
+        import sounddevice as sd
+
+        with self.lock:
+            sd.play(samples, rate, device=self.cfg.output_device)
+        # Wait in small steps so a stop request is noticed quickly.
+        duration = len(samples) / rate
+        end = time.time() + duration + 0.2
+        while time.time() < end:
+            if stop and stop.is_set():
+                sd.stop()
+                return
+            time.sleep(0.05)
+        sd.wait()
+
+    def interrupt(self) -> None:
+        import sounddevice as sd
+
+        sd.stop()
+
+
+def speak(cfg: argparse.Namespace, speaker: Speaker, text: str, chime: bool = False, repeat: int = 1) -> None:
     """Speak through the Core's text-to-speech. Failures never stop the satellite."""
     if cfg.mute or not text.strip():
         return
 
     speech = None
     try:
-        speech = fetch_speech(cfg, text)
+        speech = synthesize(cfg, text)
     except Exception as exc:
-        print(json.dumps({"type": "speech.error", "error": str(exc)}), flush=True)
+        log_event("speech.error", error=str(exc))
 
     post(cfg, "/api/v1/satellite/state", {"state": "speaking"})
     try:
         for _ in range(max(1, min(repeat, 5))):
             # The chime still sounds when speech is unavailable, so alarms are heard.
             if chime:
-                play(cfg, chime_tone(), 24000)
+                speaker.play(chime_tone(), 24000)
             if speech:
-                play(cfg, *speech)
+                speaker.play(*speech)
     except Exception as exc:
-        print(json.dumps({"type": "speaker.error", "error": str(exc)}), flush=True)
+        log_event("speaker.error", error=str(exc))
     finally:
         post(cfg, "/api/v1/satellite/state", {"state": "idle"})
+
+
+class Ringer:
+    """
+    Rings an alarm or timer in the background (its sound, then the spoken text, again
+    and again) until it is stopped, dismissed in the Core, or --ring-seconds pass.
+    The microphone keeps listening, so "hey jarvis, stop" works while it rings.
+    """
+
+    def __init__(self, cfg: argparse.Namespace, speaker: Speaker) -> None:
+        self.cfg = cfg
+        self.speaker = speaker
+        self.stop_event = threading.Event()
+        self.thread: threading.Thread | None = None
+        self.kind: str | None = None
+        self.last_rang = 0.0
+
+    @property
+    def ringing(self) -> bool:
+        return bool(self.thread and self.thread.is_alive())
+
+    def ring(self, item: dict) -> None:
+        self.stop()
+        self.stop_event = threading.Event()
+        self.kind = str(item.get("kind") or "alarm")
+        self.last_rang = time.time()
+        self.thread = threading.Thread(target=self._loop, args=(item, self.stop_event), daemon=True)
+        self.thread.start()
+
+    def _loop(self, item: dict, stop: threading.Event) -> None:
+        text = str(item.get("text") or "")
+        speech = None
+        if text and not self.cfg.mute:
+            try:
+                speech = fetch_speech(self.cfg, text)
+            except Exception as exc:
+                log_event("speech.error", error=str(exc))
+        sound = load_sound(self.cfg, item.get("sound")) or (chime_tone(), 24000)
+        end = time.time() + self.cfg.ring_seconds
+        post(self.cfg, "/api/v1/satellite/state", {"state": "speaking"})
+        log_event("ring.start", kind=self.kind, text=text)
+        try:
+            while not stop.is_set() and time.time() < end:
+                self.speaker.play(*sound, stop=stop)
+                if speech and not stop.is_set():
+                    self.speaker.play(*speech, stop=stop)
+                stop.wait(1.0)
+        except Exception as exc:
+            log_event("speaker.error", error=str(exc))
+        finally:
+            log_event("ring.stop", kind=self.kind)
+            post(self.cfg, "/api/v1/satellite/state", {"state": "idle"})
+
+    def stop(self) -> bool:
+        if not self.ringing:
+            return False
+        self.stop_event.set()
+        self.speaker.interrupt()
+        if self.thread:
+            self.thread.join(timeout=2)
+        return True
 
 
 class MediaPlayer:
@@ -159,6 +541,10 @@ class MediaPlayer:
         self.lock = threading.Lock()
         self.process: subprocess.Popen | None = None
         self.generation = 0
+
+    @property
+    def playing(self) -> bool:
+        return bool(self.process and self.process.poll() is None)
 
     def binary(self) -> str | None:
         if self.cfg.player != "auto":
@@ -211,7 +597,7 @@ class MediaPlayer:
                 stderr=subprocess.PIPE,
             )
             process = self.process
-        print(json.dumps({"type": "media.play", "title": payload.get("title")}), flush=True)
+        log_event("media.play", title=payload.get("title"))
         threading.Thread(target=self.wait, args=(process, generation), daemon=True).start()
 
     def wait(self, process: subprocess.Popen, generation: int) -> None:
@@ -232,6 +618,13 @@ class MediaPlayer:
             process.terminate()
 
 
+# ---------------------------------------------------------------- Core events
+
+
+def for_this_satellite(cfg: argparse.Namespace, device) -> bool:
+    return not device or str(device).strip().casefold() == cfg.name.strip().casefold()
+
+
 def read_media_command(cfg: argparse.Namespace, raw: str) -> dict | None:
     """Return a media command in a Core event if it is meant for this satellite."""
     event = json.loads(raw)
@@ -248,30 +641,33 @@ def read_announcement(cfg: argparse.Namespace, raw: str) -> dict | None:
     if event.get("type") != "voice.announce":
         return None
     payload = event.get("payload") or {}
-    device = payload.get("device")
-    if device and device.strip().casefold() != cfg.name.strip().casefold():
-        return None
-    return payload
+    return payload if for_this_satellite(cfg, payload.get("device")) else None
 
 
-def listen_for_announcements(
-    cfg: argparse.Namespace, announcements: queue.Queue, media: MediaPlayer
-) -> None:
+def listen_for_events(cfg: argparse.Namespace, announcements: queue.Queue, media: MediaPlayer, ringer: Ringer) -> None:
     """Follow the Core's event stream, reconnecting whenever it drops."""
+    import websocket
+
     # http -> ws and https -> wss
     url = "ws" + cfg.core_url.rstrip("/")[4:] + "/api/v1/events"
 
     def on_message(_socket, raw) -> None:
-        command = read_media_command(cfg, raw)
-        if command:
-            media.command(command)
-            return
-        announcement = read_announcement(cfg, raw)
-        if announcement:
-            announcements.put(announcement)
+        try:
+            if json.loads(raw).get("type") == "alarm.dismissed":
+                ringer.stop()
+                return
+            command = read_media_command(cfg, raw)
+            if command:
+                media.command(command)
+                return
+            announcement = read_announcement(cfg, raw)
+            if announcement:
+                announcements.put(announcement)
+        except Exception as exc:
+            log_event("events.error", error=str(exc))
 
     def on_error(_socket, exc) -> None:
-        print(json.dumps({"type": "events.error", "error": str(exc)}), flush=True)
+        log_event("events.error", error=str(exc))
 
     while True:
         websocket.WebSocketApp(
@@ -283,63 +679,100 @@ def listen_for_announcements(
         time.sleep(5)
 
 
-def create_keyword_spotter(cfg: argparse.Namespace):
-    return sherpa_onnx.KeywordSpotter(
-        tokens=cfg.kws_tokens,
-        encoder=cfg.kws_encoder,
-        decoder=cfg.kws_decoder,
-        joiner=cfg.kws_joiner,
-        num_threads=cfg.num_threads,
-        max_active_paths=4,
-        keywords_file=cfg.keywords_file,
-        keywords_score=cfg.keywords_score,
-        keywords_threshold=cfg.keywords_threshold,
-        num_trailing_blanks=1,
-        provider="cpu",
-    )
+# ---------------------------------------------------------------- conversation
 
 
-def create_vad(cfg: argparse.Namespace):
-    vad_config = sherpa_onnx.VadModelConfig()
-    vad_config.silero_vad.model = cfg.vad_model
-    vad_config.silero_vad.threshold = 0.5
-    vad_config.silero_vad.min_silence_duration = 0.35
-    vad_config.silero_vad.min_speech_duration = 0.2
-    vad_config.silero_vad.max_speech_duration = 20
-    vad_config.sample_rate = SAMPLE_RATE
-    return sherpa_onnx.VoiceActivityDetector(
-        vad_config,
-        buffer_size_in_seconds=30,
-    )
+class Conversation:
+    """What happens to each thing said after the wake word."""
 
+    def __init__(self, cfg: argparse.Namespace, speaker: Speaker, ringer: Ringer, media: MediaPlayer) -> None:
+        self.cfg = cfg
+        self.speaker = speaker
+        self.ringer = ringer
+        self.media = media
+        # Approvals waiting for a spoken yes or no.
+        self.pending: list[dict] = []
 
-def create_recognizer(cfg: argparse.Namespace):
-    return sherpa_onnx.OfflineRecognizer.from_sense_voice(
-        model=cfg.asr_model,
-        tokens=cfg.asr_tokens,
-        num_threads=cfg.num_threads,
-        provider="cpu",
-        language=cfg.language,
-        use_itn=True,
-        debug=False,
-    )
+    def handle(self, text: str) -> tuple[str, float]:
+        """
+        Returns what to say and how long to keep listening afterwards without the
+        wake word (0 to go back to waiting for it).
+        """
+        said = normalise(text)
 
+        if self.pending:
+            if said in YES_PHRASES:
+                return self.decide("once"), 0
+            if said in NO_PHRASES:
+                return self.decide("deny"), 0
+            # Something else: it is a new request; the approval stays in the app.
+            self.pending = []
 
-def transcribe(recognizer, samples: np.ndarray) -> str:
-    stream = recognizer.create_stream()
-    stream.accept_waveform(SAMPLE_RATE, samples)
-    recognizer.decode_stream(stream)
-    return stream.result.text.strip()
+        if said in STOP_PHRASES:
+            return self.stop(), 0
+
+        result = post(self.cfg, "/api/v1/satellite/transcript", {"text": text, "respond": True})
+        if not result:
+            return "Sorry, I couldn't reach Jarvis.", 0
+        reply = str(result.get("reply") or "")
+        log_event("assistant.reply", text=reply)
+
+        approvals = result.get("approvals") or []
+        if approvals and self.cfg.voice_approvals:
+            self.pending = approvals
+            tools = ", ".join(sorted({str(item.get("tool")) for item in approvals}))
+            prompt = f"{reply} Should I go ahead?" if reply else f"I need your approval to run {tools}. Should I go ahead?"
+            return prompt, 8
+
+        listen = self.cfg.follow_up
+        if not listen and not self.cfg.no_follow_up_questions and reply.rstrip().endswith("?"):
+            listen = 6
+        return reply, listen
+
+    def decide(self, decision: str) -> str:
+        approvals, self.pending = self.pending, []
+        failures = 0
+        for approval in approvals:
+            result = post(self.cfg, f"/api/v1/approvals/{approval.get('id')}", {"decision": decision})
+            if not result or (decision == "once" and not result.get("ok")):
+                failures += 1
+        if decision == "deny":
+            return "Okay, I won't."
+        return "Done." if not failures else "Sorry, that didn't work."
+
+    def stop(self) -> str:
+        """A bare "stop": silence an alarm (and dismiss it), or stop the music."""
+        if self.ringer.ringing or time.time() - self.ringer.last_rang < 600:
+            self.ringer.stop()
+            if self.ringer.kind == "alarm":
+                post(self.cfg, "/api/v1/alarms/dismiss", {})
+            self.ringer.last_rang = 0
+            return ""
+        if self.media.playing:
+            self.media.stop()
+            post(self.cfg, "/api/v1/media/stop", {})
+            return ""
+        return ""
 
 
 def main() -> int:
     cfg = args()
+    folder = Path(cfg.models_dir)
+    if cfg.list_models:
+        print(model_store.describe(folder))
+        return 0
+    resolve_models(cfg)
+    if cfg.download_only:
+        print(model_store.describe(folder))
+        return 0
+    if cfg.test_file:
+        return test_file(cfg)
+
+    import sounddevice as sd
 
     if cfg.device is not None:
         sd.default.device[0] = cfg.device
-
-    devices = sd.query_devices()
-    if not len(devices):
+    if not len(sd.query_devices()):
         print("No microphone devices found", file=sys.stderr)
         return 2
 
@@ -348,91 +781,85 @@ def main() -> int:
     recognizer = create_recognizer(cfg)
     kws_stream = kws.create_stream()
 
-    announcements: queue.Queue = queue.Queue()
+    cfg.local_voice = LocalVoice(cfg) if cfg.tts_files else None
+    speaker = Speaker(cfg)
+    ringer = Ringer(cfg, speaker)
     media = MediaPlayer(cfg)
-    threading.Thread(
-        target=listen_for_announcements, args=(cfg, announcements, media), daemon=True
-    ).start()
+    conversation = Conversation(cfg, speaker, ringer, media)
+    announcements: queue.Queue = queue.Queue()
+    threading.Thread(target=listen_for_events, args=(cfg, announcements, media, ringer), daemon=True).start()
     # Tells the Core this satellite exists, so it can be chosen as a speaker.
     post(cfg, "/api/v1/satellite/state", {"state": "idle"})
 
     state = "wake"
-    last_wake = 0.0
+    deadline = 0.0
 
-    print(
-        json.dumps(
-            {
-                "type": "satellite.ready",
-                "sampleRate": SAMPLE_RATE,
-                "device": sd.default.device[0],
-                "name": cfg.name,
-                "mode": "cpu",
-            }
-        ),
-        flush=True,
+    log_event(
+        "satellite.ready",
+        sampleRate=SAMPLE_RATE,
+        device=sd.default.device[0],
+        name=cfg.name,
+        wakeWords=cfg.wake_words,
+        asr=cfg.asr,
+        mode=cfg.provider,
     )
 
-    with sd.InputStream(
-        channels=1,
-        dtype="float32",
-        samplerate=SAMPLE_RATE,
-        device=cfg.device,
-    ) as microphone:
+    with sd.InputStream(channels=1, dtype="float32", samplerate=SAMPLE_RATE, device=cfg.device) as microphone:
 
-        def say(text: str, chime: bool = False, repeat: int = 1) -> None:
+        def drain() -> None:
+            """Drop what the microphone heard while Jarvis was talking, or it answers itself."""
             nonlocal kws_stream
-            speak(cfg, text, chime, repeat)
-            # Drop what the microphone heard meanwhile, or Jarvis answers itself.
             waiting = microphone.read_available
             if waiting:
                 microphone.read(waiting)
             vad.reset()
             kws_stream = kws.create_stream()
 
+        def say(text: str, chime: bool = False, repeat: int = 1) -> None:
+            speak(cfg, speaker, text, chime, repeat)
+            drain()
+
+        def listen(seconds: float, sound: bool) -> None:
+            nonlocal state, deadline
+            if sound and not cfg.no_wake_sound and not cfg.mute:
+                speaker.play(wake_tone(), 24000)
+            drain()
+            state = "command"
+            deadline = time.time() + seconds
+            post(cfg, "/api/v1/satellite/state", {"state": "listening"})
+
         while True:
             if state == "wake" and not announcements.empty():
                 item = announcements.get()
-                say(
-                    str(item.get("text", "")),
-                    chime=bool(item.get("chime")),
-                    repeat=int(item.get("repeat") or 1),
-                )
+                if item.get("kind") in ("alarm", "timer"):
+                    ringer.ring(item)
+                else:
+                    say(str(item.get("text", "")), chime=bool(item.get("chime")), repeat=int(item.get("repeat") or 1))
 
             samples, _ = microphone.read(SAMPLES_PER_READ)
             samples = np.copy(samples.reshape(-1))
 
             if state == "wake":
                 kws_stream.accept_waveform(SAMPLE_RATE, samples)
-
                 while kws.is_ready(kws_stream):
                     kws.decode_stream(kws_stream)
-
                 keyword = kws.get_result(kws_stream)
                 if keyword:
                     kws.reset_stream(kws_stream)
-                    last_wake = time.time()
-                    state = "command"
-                    print(
-                        json.dumps({"type": "wake", "keyword": keyword}),
-                        flush=True,
-                    )
-                    post(
-                        cfg,
-                        "/api/v1/satellite/wake",
-                        {"keyword": keyword},
-                    )
+                    # Quiet a ringing alarm so the command can be heard; "stop" then dismisses it.
+                    ringer.stop()
+                    log_event("wake", keyword=keyword)
+                    post(cfg, "/api/v1/satellite/wake", {"keyword": keyword}, timeout=5)
+                    listen(cfg.command_timeout, sound=True)
                 continue
 
             vad.accept_waveform(samples)
 
-            if time.time() - last_wake > 12 and vad.empty():
+            if time.time() > deadline and vad.empty() and not vad.is_speech_detected():
                 state = "wake"
+                conversation.pending = []
                 kws_stream = kws.create_stream()
-                post(
-                    cfg,
-                    "/api/v1/satellite/state",
-                    {"state": "idle"},
-                )
+                post(cfg, "/api/v1/satellite/state", {"state": "idle"})
                 continue
 
             while not vad.empty():
@@ -442,31 +869,18 @@ def main() -> int:
                 text = transcribe(recognizer, segment)
                 if not text:
                     continue
+                log_event("transcript", text=text)
+                post(cfg, "/api/v1/satellite/state", {"state": "thinking"}, timeout=5)
 
-                print(
-                    json.dumps({"type": "transcript", "text": text}),
-                    flush=True,
-                )
-
-                result = post(
-                    cfg,
-                    "/api/v1/satellite/transcript",
-                    {"text": text, "respond": True},
-                )
-
-                if result:
-                    print(
-                        json.dumps(
-                            {
-                                "type": "assistant.reply",
-                                "text": result.get("reply", ""),
-                            }
-                        ),
-                        flush=True,
-                    )
-
-                say(result.get("reply", "") if result else "Sorry, something went wrong.")
-                state = "wake"
+                reply, keep_listening = conversation.handle(text)
+                if reply:
+                    say(reply)
+                if keep_listening > 0:
+                    listen(keep_listening, sound=True)
+                else:
+                    state = "wake"
+                    kws_stream = kws.create_stream()
+                    post(cfg, "/api/v1/satellite/state", {"state": "idle"})
                 break
 
 
@@ -474,4 +888,4 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except KeyboardInterrupt:
-        print(json.dumps({"type": "satellite.stopped"}), flush=True)
+        log_event("satellite.stopped")

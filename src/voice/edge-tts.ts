@@ -46,7 +46,7 @@ export class EdgeTtsProvider implements TtsProvider {
     return voices;
   }
 
-  async synthesize(request:TtsRequest):Promise<{outputPath:string}>{
+  async synthesize(request:TtsRequest):Promise<{outputPath:string;voice:string}>{
     await fs.mkdir(path.dirname(path.resolve(request.outputPath)),{recursive:true});
 
     const voice=request.voice ?? config.edgeTts.voice;
@@ -54,19 +54,31 @@ export class EdgeTtsProvider implements TtsProvider {
     const pitch=request.pitch ?? config.edgeTts.pitch;
     const volume=request.volume ?? "+0%";
 
-    const result=await runProcess(config.edgeTts.bin,[
+    const run=(name:string)=>runProcess(config.edgeTts.bin,[
       `--text=${request.text}`,
-      "--voice",voice,
+      "--voice",name,
       `--rate=${rate}`,
       `--pitch=${pitch}`,
       `--volume=${volume}`,
       "--write-media",request.outputPath
     ],{timeoutMs:120000});
 
+    let result=await run(voice);
+    // A voice can be withdrawn or mistyped: try the fallback voice before giving up.
+    const fallback=config.edgeTts.fallbackVoice;
+    if(result.code!==0 && fallback && fallback!==voice){
+      const first=result.stderr.trim() || `Edge TTS exited with ${result.code}`;
+      result=await run(fallback);
+      if(result.code!==0){
+        throw new Error(`${first}; fallback voice ${fallback}: ${result.stderr.trim() || `exited with ${result.code}`}`);
+      }
+      return {outputPath:request.outputPath,voice:fallback};
+    }
+
     if(result.code!==0){
       throw new Error(result.stderr || `Edge TTS exited with ${result.code}`);
     }
 
-    return {outputPath:request.outputPath};
+    return {outputPath:request.outputPath,voice};
   }
 }

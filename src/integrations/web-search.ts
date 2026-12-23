@@ -37,7 +37,7 @@ export class WebSearch implements SearchBackend {
 
   async search(query: string, options: SearchOptions = {}): Promise<SearxResult[]> {
     const backends = this.order(options);
-    if (!backends.length) throw new Error("No web search is configured. Set SEARXNG_URL, or OMNIROUTE_URL and OMNIROUTE_API_KEY.");
+    if (!backends.length) throw new Error("No web search is configured. Set SEARXNG_URL, or OMNIROUTE_URL and OMNIROUTE_API_KEY, or SEARCH_FALLBACK=duckduckgo.");
     const failures: string[] = [];
     for (const backend of backends) {
       try {

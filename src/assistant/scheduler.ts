@@ -51,6 +51,7 @@ export class Scheduler {
       fire_at:string;
       repeat_rule:string|null;
     }>) {
+      this.store.markAlarmRang(alarm.id);
       this.events.publish("alarm.fired", alarm);
 
       if (alarm.repeat_rule) {

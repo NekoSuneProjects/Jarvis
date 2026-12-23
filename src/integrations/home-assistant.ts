@@ -6,6 +6,35 @@ import type {
 } from "./types.js";
 import { offlineCache } from "../utils/offline-cache.js";
 
+// Home Assistant templates that print JSON: areas with their devices and entities, and devices.
+const AREAS_TEMPLATE =
+  '{% set ns = namespace(items=[]) %}{% for area in areas() %}' +
+  '{% set ns.items = ns.items + [{"id": area, "name": area_name(area), "devices": area_devices(area), "entities": area_entities(area)}] %}' +
+  "{% endfor %}{{ ns.items | tojson }}";
+
+const DEVICES_TEMPLATE =
+  "{% set ns = namespace(ids=[], items=[]) %}{% for s in states %}{% set d = device_id(s.entity_id) %}" +
+  "{% if d and d not in ns.ids %}{% set ns.ids = ns.ids + [d] %}{% endif %}{% endfor %}" +
+  '{% for d in ns.ids %}{% set ns.items = ns.items + [{"id": d, "name": device_attr(d, "name_by_user") or device_attr(d, "name"), ' +
+  '"manufacturer": device_attr(d, "manufacturer"), "model": device_attr(d, "model"), "area": area_name(d), "entities": device_entities(d)}] %}' +
+  "{% endfor %}{{ ns.items | tojson }}";
+
+export interface HomeAssistantArea {
+  id: string;
+  name: string;
+  devices: string[];
+  entities: string[];
+}
+
+export interface HomeAssistantDevice {
+  id: string;
+  name: string | null;
+  manufacturer: string | null;
+  model: string | null;
+  area: string | null;
+  entities: string[];
+}
+
 export interface HomeAssistantOptions {
   baseUrl: string;
   token: string;
@@ -106,5 +135,42 @@ export class HomeAssistantIntegration implements JarvisIntegration {
   async turnOff(entityId:string) {
     const domain=entityId.split(".")[0] ?? "homeassistant";
     return this.callService(domain,"turn_off",{entity_id:entityId});
+  }
+
+  /** Renders a template in Home Assistant. The templates used here print JSON. */
+  async renderTemplate(template:string):Promise<unknown> {
+    return this.request("/api/template",{method:"POST",body:JSON.stringify({template})});
+  }
+
+  /** Checks the URL and token, and reports the version and how long it took to answer. */
+  async testConnection() {
+    if (!this.options.baseUrl || !this.options.token) {
+      return { ok:false, error:"Home Assistant is not set up. Set HOME_ASSISTANT_URL and HOME_ASSISTANT_TOKEN." };
+    }
+    const started=Date.now();
+    try{
+      const info=(await this.request("/api/config")) as {version?:string;location_name?:string;time_zone?:string}|null;
+      return {
+        ok:true,
+        ms:Date.now()-started,
+        version:info?.version ?? null,
+        location:info?.location_name ?? null,
+        timeZone:info?.time_zone ?? null
+      };
+    }catch(error){
+      return {ok:false,ms:Date.now()-started,error:error instanceof Error?error.message:String(error)};
+    }
+  }
+
+  async areas():Promise<HomeAssistantArea[]> {
+    return offlineCache.wrap(`home-assistant:${this.options.baseUrl}:areas`,async ()=>
+      (await this.renderTemplate(AREAS_TEMPLATE)) as HomeAssistantArea[]
+    );
+  }
+
+  async devices():Promise<HomeAssistantDevice[]> {
+    return offlineCache.wrap(`home-assistant:${this.options.baseUrl}:devices`,async ()=>
+      (await this.renderTemplate(DEVICES_TEMPLATE)) as HomeAssistantDevice[]
+    );
   }
 }

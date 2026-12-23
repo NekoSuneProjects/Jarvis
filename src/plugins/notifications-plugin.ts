@@ -41,14 +41,33 @@ export function createNotificationsPlugin(store:AssistantStore,events:EventBus):
       },
       defineTool({
         name:"notifications.list",
-        description:"Read Jarvis notifications.",
+        description:"Read Jarvis notifications, optionally only unread or important ones.",
         capability:"notifications.read",
         input:z.object({
             limit:z.number().int().min(1).max(500).default(100),
-            unreadOnly:z.boolean().default(false)
+            unreadOnly:z.boolean().default(false),
+            minPriority:z.enum(["low","normal","high","critical"]).optional().describe("Only this priority and above")
           }),
         async execute(value){
-          return store.listNotifications(value.limit,value.unreadOnly);
+          return store.listNotifications(value.limit,value.unreadOnly,value.minPriority);
+        }
+      }),
+      defineTool({
+        name:"notifications.mark_read",
+        description:"Mark one notification read or unread.",
+        capability:"notifications.read",
+        input:z.object({id:z.number().int().positive(),read:z.boolean().default(true)}),
+        async execute(value){
+          return {ok:store.markNotificationRead(value.id,value.read)};
+        }
+      }),
+      defineTool({
+        name:"notifications.read_all",
+        description:"Mark every notification read.",
+        capability:"notifications.read",
+        input:z.object({}),
+        async execute(){
+          return {marked:store.markAllNotificationsRead()};
         }
       })
     ]

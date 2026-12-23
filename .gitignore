@@ -8,3 +8,8 @@ coverage/
 .DS_Store
 .idea/
 .vscode/
+
+# Voice satellite models and environment
+services/voice_satellite/models/
+services/voice_satellite/.venv/
+__pycache__/

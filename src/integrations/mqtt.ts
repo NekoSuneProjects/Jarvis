@@ -1,11 +1,25 @@
+import fs from "node:fs";
 import mqtt, { type MqttClient } from "mqtt";
 import type { EventBus } from "../events/event-bus.js";
 import type { JarvisIntegration, IntegrationHealth, IntegrationState } from "./types.js";
+
+export interface MqttTlsOptions {
+  /** Path to a CA certificate, for a broker with its own certificate authority. */
+  ca?: string;
+  /** Client certificate and key paths, for brokers that want mutual TLS. */
+  cert?: string;
+  key?: string;
+  /** false accepts any certificate. Only for testing. */
+  rejectUnauthorized?: boolean;
+}
 
 export interface MqttOptions {
   url: string;
   username?: string;
   password?: string;
+  tls?: MqttTlsOptions;
+  /** Gets a retained "offline" last will, so others see when Jarvis drops off. */
+  statusTopic?: string;
 }
 
 export class MqttIntegration implements JarvisIntegration {
@@ -15,6 +29,7 @@ export class MqttIntegration implements JarvisIntegration {
   readonly mock: boolean = false;
   state: IntegrationState = "disconnected";
   private client?: MqttClient;
+  private readonly connectedHooks: Array<() => void | Promise<void>> = [];
 
   constructor(private readonly options:MqttOptions, protected readonly events:EventBus) {}
 
@@ -27,6 +42,13 @@ export class MqttIntegration implements JarvisIntegration {
     // A retry must not leave the previous client reconnecting in the background.
     this.client?.end(true);
     this.client=undefined;
+    let tls:ReturnType<MqttIntegration["tlsOptions"]>;
+    try{
+      tls=this.tlsOptions();
+    }catch(error){
+      this.state="error";
+      throw error;
+    }
 
     await new Promise<void>((resolve,reject)=>{
       const timer=setTimeout(()=>{
@@ -36,7 +58,11 @@ export class MqttIntegration implements JarvisIntegration {
       const client=mqtt.connect(this.options.url,{
         username:this.options.username || undefined,
         password:this.options.password || undefined,
-        reconnectPeriod:2000
+        reconnectPeriod:2000,
+        ...tls,
+        ...(this.options.statusTopic
+          ? {will:{topic:this.options.statusTopic,payload:Buffer.from("offline"),retain:true,qos:1 as const}}
+          : {})
       });
       this.client=client;
 
@@ -56,9 +82,33 @@ export class MqttIntegration implements JarvisIntegration {
       client.on("message",(topic,payload)=>{
         this.events.publish("mqtt.message",{topic,payload:payload.toString("utf8")});
       });
+      client.on("connect",()=>{
+        this.state="connected";
+        this.connected();
+      });
       client.on("reconnect",()=>{this.state="connecting";});
       client.on("close",()=>{if(this.state!=="disabled") this.state="disconnected";});
     });
+  }
+
+  private tlsOptions(){
+    const tls=this.options.tls ?? {};
+    const read=(file?:string)=>file?fs.readFileSync(file):undefined;
+    return {
+      ...(tls.ca?{ca:read(tls.ca)}:{}),
+      ...(tls.cert?{cert:read(tls.cert)}:{}),
+      ...(tls.key?{key:read(tls.key)}:{}),
+      ...(tls.rejectUnauthorized===false?{rejectUnauthorized:false}:{})
+    };
+  }
+
+  /** Runs after every successful connect, reconnects included. */
+  onConnected(hook:()=>void|Promise<void>):void{
+    this.connectedHooks.push(hook);
+  }
+
+  protected connected():void{
+    for(const hook of this.connectedHooks) void Promise.resolve().then(hook).catch(()=>{});
   }
 
   async disconnect(): Promise<void> {

@@ -193,6 +193,28 @@ Implemented in the repository so far:
 - [x] Add voice list
 - [x] Add locale selection foundation
 - [x] Add online/offline detection
+- [x] Add voice preview (`GET /api/v1/voice/preview`)
+- [x] Add speed control
+- [x] Add pitch control
+- [x] Add fallback voice if service fails (`EDGE_TTS_FALLBACK_VOICE`, then the next provider in `TTS_ORDER`)
+
+## Custom TTS API
+
+- [x] Add custom TTS endpoint
+- [x] Add authentication support
+- [x] Add voice parameter mapping
+- [x] Add audio format setting
+- [x] Add streamed audio response (streamed to disk as it arrives)
+- [x] Add connection test
+
+## sherpa-onnx
+
+- [x] Add wake word detection (any English phrase, `--wake-word`)
+- [x] Add VAD
+- [x] Add STT (SenseVoice or Whisper tiny)
+- [x] Add model download manager (`--download-models`)
+- [x] Add model selection (`--asr`)
+- [x] Add CPU-only mode (default; `--provider` for GPUs)
 
 ---
 
@@ -207,6 +229,7 @@ Implemented in the repository so far:
 - [x] Add result count setting
 - [x] Add language setting
 - [x] Add timeout handling
+- [x] Add fallback search provider (DuckDuckGo, `SEARCH_FALLBACK=duckduckgo`)
 
 ## General Web Search
 
@@ -215,6 +238,9 @@ Implemented in the repository so far:
 - [x] Add video search
 - [x] Add site-specific search
 - [x] Add date-filtered search
+- [x] Add pluggable search provider interface
+- [x] Add source citations
+- [x] Add search result summarisation
 
 ## Playwright
 
@@ -230,6 +256,12 @@ Implemented in the repository so far:
 - [x] Add uploads
 - [x] Add page screenshots
 - [x] Add browser action confirmation for sensitive actions
+- [x] Add Firefox support
+- [x] Add persistent profiles
+- [x] Add cookie storage
+- [x] Add login session support
+- [x] Add safe autofill permissions
+- [x] Add anti-loop protection
 
 ---
 
@@ -432,6 +464,20 @@ Implemented in the repository so far:
 - [x] Read entities
 - [x] Turn entity on/off
 - [x] Trigger service calls
+- [x] Connection test
+- [x] Read devices
+- [x] Read areas
+- [x] Set brightness
+- [x] Set colour
+- [x] Set temperature
+- [x] Read sensors
+- [x] Run scripts
+- [x] Run scenes
+- [x] Run automations
+- [x] Read automation state
+- [x] Presence integration
+- [x] Alarm panel support
+- [x] Media player support
 
 ---
 
@@ -445,6 +491,10 @@ Implemented in the repository so far:
 - [x] QoS support
 - [x] Trigger Jarvis routine from MQTT
 - [x] MQTT permissions
+- [x] TLS (custom CA, client certificates)
+- [x] Home Assistant MQTT discovery (Jarvis appears as a device)
+- [x] Publish Jarvis state to MQTT (retained status with a last will)
+- [x] Publish voice assistant events
 
 ---
 
@@ -605,6 +655,9 @@ Implemented in the repository so far:
 
 - [x] Smart-home notifications foundation
 - [x] Jarvis notification summary foundation
+- [x] Priority filtering
+- [x] Quiet hours
+- [x] Read aloud option
 
 ---
 
@@ -653,6 +706,14 @@ Implemented in the repository so far:
 
 - [x] One-time alarms
 - [x] TTS alarm
+- [x] Local alarm database
+- [x] Recurring alarms
+- [x] Weekday alarms
+- [x] Named alarms
+- [x] Snooze
+- [x] Dismiss (Core side; satellites do not stop ringing on `alarm.dismissed` yet)
+- [x] Offline operation
+- [x] Custom alarm sounds (played by satellites from their sounds folder)
 
 ---
 
@@ -665,6 +726,9 @@ Implemented in the repository so far:
 - [x] Cancel timer
 - [x] Timer notifications
 - [x] Timer TTS
+- [x] Add time
+- [x] Remove time
+- [x] Offline operation
 
 ---
 
@@ -674,6 +738,9 @@ Implemented in the repository so far:
 - [x] Date reminder
 - [x] Recurring reminder
 - [x] Read reminder aloud
+- [x] Reminder priority
+- [x] Snooze
+- [x] Complete
 
 ---
 
@@ -681,6 +748,12 @@ Implemented in the repository so far:
 
 - [x] Create note
 - [x] Delete note
+- [x] Edit note
+- [x] Search notes
+- [x] Tag notes
+- [x] Pin notes
+- [x] Markdown support (bodies kept as Markdown)
+- [x] Export notes (Markdown)
 
 ---
 
@@ -692,6 +765,9 @@ Implemented in the repository so far:
 - [x] Add item
 - [x] Check item
 - [x] Clear checked
+- [x] Remove item
+- [x] Read list aloud
+- [x] Share list (plain text or Markdown)
 
 ---
 
@@ -707,6 +783,9 @@ Implemented in the repository so far:
 - [x] Conditions
 - [x] Enable / disable
 - [x] Manual run
+- [x] Branching
+- [x] Routine logs
+- [x] Import / export routines
 
 ---
 
@@ -717,6 +796,18 @@ Implemented in the repository so far:
 - [x] Action system
 - [x] Webhooks
 - [x] Loop prevention
+- [x] AND conditions
+- [x] OR conditions
+- [x] NOT conditions
+- [x] Time windows
+- [x] Device state
+- [x] Network state
+- [x] Presence (Home Assistant person entities)
+- [x] Weather (through a tool condition)
+- [x] MQTT
+- [x] System state (through a tool condition)
+- [x] AI condition
+- [x] Cooldown
 
 ---
 
@@ -742,6 +833,7 @@ Implemented in the repository so far:
 - [x] Add device MAC address
 - [x] Add broadcast address
 - [x] Send magic packet
+- [x] Device online detection
 
 ---
 
@@ -777,6 +869,15 @@ Implemented in the repository so far:
 - [x] TXT
 - [x] JSON
 - [x] File search
+- [x] CSV
+- [x] HTML (read as text)
+- [x] ZIP
+- [x] Folder search
+- [x] Rename
+- [x] Move
+- [x] Copy
+- [x] Delete with confirmation
+- [x] File watcher
 
 ---
 

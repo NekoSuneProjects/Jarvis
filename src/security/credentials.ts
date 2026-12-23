@@ -15,7 +15,8 @@ const ENVIRONMENT = {
   PLEX_TOKEN: config.plex.token,
   KODI_PASSWORD: config.kodi.password,
   HUE_USERNAME: config.hue.username,
-  OMNIROUTE_API_KEY: config.search.omniroute.apiKey
+  OMNIROUTE_API_KEY: config.search.omniroute.apiKey,
+  CUSTOM_TTS_API_KEY: config.tts.customApiKey
 };
 
 export type CredentialName = keyof typeof ENVIRONMENT;

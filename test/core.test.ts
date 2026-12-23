@@ -873,3 +873,29 @@ test("satellites become speakers and the media routes answer", async () => {
   assert.equal((await post("/api/v1/satellite/media", { deviceId: "kitchen", event: "ended" })).body.ok, true);
   assert.equal((await app.inject({ url: "/api/v1/media/tracks/nope/stream" })).statusCode, 404);
 });
+
+test("a satellite gets pending approvals with its spoken reply", async () => {
+  await setPermission("files.write", "ask");
+  nextCalls = [{ id: "s1", name: "files.write_text", arguments: { path: "voice.txt", content: "hi" } }];
+  const { status, body } = await post("/api/v1/satellite/transcript", { text: "write a file", respond: true, deviceId: "kitchen" });
+  assert.equal(status, 200);
+  assert.equal(body.approvals.length, 1);
+  assert.equal(body.approvals[0].tool, "files.write_text");
+  assert.ok(body.approvals[0].id);
+  assert.equal(body.approvals[0].input, undefined, "only what a satellite needs to ask");
+  assert.equal((await post(`/api/v1/approvals/${body.approvals[0].id}`, { decision: "once", deviceId: "kitchen" })).body.ok, true);
+  assert.equal(fs.readFileSync(workspaceFile("voice.txt"), "utf8"), "hi");
+});
+
+test("alarm and timer announcements say what kind they are", () => {
+  const events = new EventBus();
+  const kinds: unknown[] = [];
+  events.subscribe((event) => event.type === "voice.announce" && kinds.push((event.payload as { kind?: string }).kind));
+  const alerts = new AlertService({ createNotification: () => ({}) } as any, events, async () => {});
+  alerts.start();
+  events.publish("alarm.fired", { name: "Wake", sound: "birds" });
+  events.publish("timer.finished", { name: "tea" });
+  events.publish("reminder.fired", { text: "bins" });
+  alerts.stop();
+  assert.deepEqual(kinds, ["alarm", "timer", "reminder"]);
+});

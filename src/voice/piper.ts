@@ -1,38 +1,221 @@
+import { createHash } from "node:crypto";
+import { spawn, execFile } from "node:child_process";
 import fs from "node:fs/promises";
+import { createWriteStream } from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { promisify } from "node:util";
+import JSZip from "jszip";
 import { config } from "../config.js";
+import { offlineCache } from "../utils/offline-cache.js";
+import { speedFromRate } from "./custom-tts.js";
 import type { TtsProvider, TtsRequest } from "./types.js";
 
-export class PiperTtsProvider implements TtsProvider {
-  readonly id="piper";
+const execFileAsync = promisify(execFile);
 
-  async available():Promise<boolean>{
-    if(!config.piper.model) return false;
-    try {
-      await fs.access(config.piper.model);
-      return true;
-    } catch {
-      return false;
-    }
+export const PIPER_VOICES_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main";
+export const PIPER_RELEASE = "https://github.com/rhasspy/piper/releases/download/2023.11.14-2";
+
+/** The Piper program for this computer; Raspberry Pi OS 64-bit uses linux_aarch64. */
+export function piperArchive(platform = process.platform, arch = process.arch): string {
+  if (platform === "win32" && arch === "x64") return "piper_windows_amd64.zip";
+  if (platform === "linux" && arch === "x64") return "piper_linux_x86_64.tar.gz";
+  if (platform === "linux" && arch === "arm64") return "piper_linux_aarch64.tar.gz";
+  if (platform === "linux" && arch === "arm") return "piper_linux_armv7l.tar.gz";
+  if (platform === "darwin" && arch === "arm64") return "piper_macos_aarch64.tar.gz";
+  if (platform === "darwin" && arch === "x64") return "piper_macos_x64.tar.gz";
+  throw new Error(`Piper has no ready-made program for ${platform} ${arch}`);
+}
+
+export interface PiperCatalogVoice {
+  key: string;
+  name: string;
+  language: string;
+  languageName: string;
+  quality: string;
+  speakers: number;
+  sizeMB: number;
+  files: Record<string, { size_bytes: number; md5_digest: string }>;
+}
+
+export function parseCatalog(json: Record<string, any>): PiperCatalogVoice[] {
+  return Object.values(json).map((voice: any) => {
+    const onnx = Object.entries(voice.files ?? {}).find(([file]) => file.endsWith(".onnx"));
+    return {
+      key: voice.key,
+      name: voice.name,
+      language: voice.language?.code ?? "",
+      languageName: `${voice.language?.name_english ?? ""} (${voice.language?.country_english ?? ""})`,
+      quality: voice.quality,
+      speakers: voice.num_speakers ?? 1,
+      sizeMB: onnx ? Math.round(((onnx[1] as any).size_bytes / 1e6) * 10) / 10 : 0,
+      files: voice.files ?? {}
+    };
+  });
+}
+
+/** Downloads and keeps Piper voices and the Piper program under data/piper. */
+export class PiperManager {
+  readonly dir: string;
+
+  constructor(
+    dataDir: string,
+    private readonly selected: { get(): string | null; set(model: string | null): void }
+  ) {
+    this.dir = path.resolve(dataDir, "piper");
   }
 
-  async synthesize(request:TtsRequest):Promise<{outputPath:string}>{
-    if(!(await this.available())) throw new Error("Piper model is not configured or missing");
-    await fs.mkdir(path.dirname(path.resolve(request.outputPath)),{recursive:true});
+  get voicesDir() {
+    return path.join(this.dir, "voices");
+  }
 
-    await new Promise<void>((resolve,reject)=>{
-      const child=spawn(config.piper.bin,["--model",config.piper.model,"--output_file",request.outputPath],{
-        shell:false,
-        windowsHide:true
+  /** The voice model in use: the chosen voice, else PIPER_MODEL. */
+  model(): string {
+    const chosen = this.selected.get();
+    if (chosen) return path.isAbsolute(chosen) ? chosen : path.join(this.voicesDir, `${chosen}.onnx`);
+    return config.piper.model;
+  }
+
+  /** The Piper program: PIPER_BIN if set to a path, else one installed here, else piper on the PATH. */
+  async bin(): Promise<string> {
+    if (config.piper.bin && config.piper.bin !== "piper") return config.piper.bin;
+    const local = path.join(this.dir, "bin", "piper", process.platform === "win32" ? "piper.exe" : "piper");
+    return (await exists(local)) ? local : "piper";
+  }
+
+  async catalog(language?: string): Promise<Array<Omit<PiperCatalogVoice, "files"> & { installed: boolean }>> {
+    const json = await offlineCache.wrap("piper:voices.json", async () => {
+      const response = await fetch(`${PIPER_VOICES_URL}/voices.json`, { signal: AbortSignal.timeout(30000) });
+      if (!response.ok) throw new Error(`Piper voice list HTTP ${response.status}`);
+      return response.json();
+    });
+    const installed = new Set((await this.installed()).map((voice) => voice.key));
+    const wanted = language?.replace("-", "_").toLowerCase();
+    return parseCatalog(json as Record<string, any>)
+      .filter((voice) => !wanted || voice.language.toLowerCase() === wanted || voice.language.toLowerCase().startsWith(`${wanted}_`))
+      .sort((a, b) => a.key.localeCompare(b.key))
+      .map(({ files: _files, ...voice }) => ({ ...voice, installed: installed.has(voice.key) }));
+  }
+
+  async installed() {
+    const files = await fs.readdir(this.voicesDir).catch(() => [] as string[]);
+    const active = path.resolve(this.model() || "");
+    return files
+      .filter((file) => file.endsWith(".onnx"))
+      .map((file) => {
+        const key = file.slice(0, -5);
+        return { key, path: path.join(this.voicesDir, file), active: path.resolve(this.voicesDir, file) === active };
       });
-      let stderr="";
-      child.stderr.on("data",(chunk)=>stderr+=chunk.toString());
-      child.on("error",reject);
-      child.on("close",(code)=>code===0?resolve():reject(new Error(stderr || `Piper exited with ${code}`)));
+  }
+
+  async download(key: string) {
+    if (!/^[a-z]{2,3}_[A-Z]{2}-[\w-]+$/.test(key)) throw new Error("Give a voice key such as en_GB-alan-medium (see voice.piper.voices)");
+    const json = (await offlineCache.wrap("piper:voices.json", async () => (await fetch(`${PIPER_VOICES_URL}/voices.json`)).json())) as Record<string, any>;
+    const voice = parseCatalog(json).find((item) => item.key === key);
+    if (!voice) throw new Error(`No Piper voice called ${key}`);
+    await fs.mkdir(this.voicesDir, { recursive: true });
+    for (const [file, info] of Object.entries(voice.files)) {
+      if (!file.endsWith(".onnx") && !file.endsWith(".onnx.json")) continue;
+      const target = path.join(this.voicesDir, path.basename(file));
+      if (await exists(target)) continue;
+      await downloadFile(`${PIPER_VOICES_URL}/${file}`, target, info.md5_digest);
+    }
+    return { ok: true, key, path: path.join(this.voicesDir, `${key}.onnx`) };
+  }
+
+  use(key: string | null) {
+    this.selected.set(key);
+    return { ok: true, model: this.model() || null };
+  }
+
+  async remove(key: string) {
+    if (this.selected.get() === key) this.selected.set(null);
+    for (const suffix of [".onnx", ".onnx.json"]) await fs.rm(path.join(this.voicesDir, `${key}${suffix}`), { force: true });
+    return { ok: true };
+  }
+
+  /** Downloads the Piper program for this computer into data/piper/bin. */
+  async installProgram() {
+    const archive = piperArchive();
+    const binDir = path.join(this.dir, "bin");
+    await fs.mkdir(binDir, { recursive: true });
+    const download = path.join(binDir, archive);
+    await downloadFile(`${PIPER_RELEASE}/${archive}`, download);
+    try {
+      if (archive.endsWith(".zip")) {
+        const zip = await JSZip.loadAsync(await fs.readFile(download));
+        for (const entry of Object.values(zip.files)) {
+          const target = path.resolve(binDir, entry.name);
+          if (!target.startsWith(binDir + path.sep)) continue;
+          if (entry.dir) await fs.mkdir(target, { recursive: true });
+          else {
+            await fs.mkdir(path.dirname(target), { recursive: true });
+            await fs.writeFile(target, await entry.async("nodebuffer"));
+          }
+        }
+      } else {
+        await execFileAsync("tar", ["-xzf", download, "-C", binDir]);
+        await fs.chmod(path.join(binDir, "piper", "piper"), 0o755).catch(() => {});
+      }
+    } finally {
+      await fs.rm(download, { force: true });
+    }
+    return { ok: true, program: await this.bin() };
+  }
+}
+
+async function exists(file: string) {
+  return fs.access(file).then(() => true, () => false);
+}
+
+/** Downloads to a .part file, checks the MD5 when given, then moves it into place. */
+export async function downloadFile(url: string, target: string, md5?: string) {
+  const response = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(10 * 60_000) });
+  if (!response.ok || !response.body) throw new Error(`Download failed: HTTP ${response.status} for ${url}`);
+  const part = `${target}.part`;
+  const hash = createHash("md5");
+  const body = Readable.fromWeb(response.body as any);
+  body.on("data", (chunk) => hash.update(chunk));
+  await pipeline(body, createWriteStream(part));
+  if (md5 && hash.digest("hex") !== md5) {
+    await fs.rm(part, { force: true });
+    throw new Error(`The download of ${path.basename(target)} was corrupt; try again`);
+  }
+  await fs.rename(part, target);
+}
+
+export class PiperTtsProvider implements TtsProvider {
+  readonly id = "piper";
+
+  constructor(private readonly manager?: PiperManager) {}
+
+  private model() {
+    return this.manager?.model() ?? config.piper.model;
+  }
+
+  async available(): Promise<boolean> {
+    const model = this.model();
+    if (!model) return false;
+    return exists(model);
+  }
+
+  async synthesize(request: TtsRequest): Promise<{ outputPath: string }> {
+    if (!(await this.available())) throw new Error("No Piper voice is set up. Download one with voice.piper.download, or set PIPER_MODEL.");
+    await fs.mkdir(path.dirname(path.resolve(request.outputPath)), { recursive: true });
+    const bin = (await this.manager?.bin()) ?? config.piper.bin;
+    // Piper's length scale is the inverse of speed: 0.8 is faster.
+    const lengthScale = (1 / speedFromRate(request.rate)).toFixed(2);
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(bin, ["--model", this.model(), "--output_file", request.outputPath, "--length_scale", lengthScale], { shell: false, windowsHide: true });
+      let stderr = "";
+      child.stderr.on("data", (chunk) => (stderr += chunk.toString()));
+      child.on("error", (error: NodeJS.ErrnoException) =>
+        reject(error.code === "ENOENT" ? new Error("The Piper program was not found. Install it with voice.piper.install, or set PIPER_BIN.") : error)
+      );
+      child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(stderr.slice(-500) || `Piper exited with ${code}`))));
       child.stdin.end(request.text);
     });
-
-    return {outputPath:request.outputPath};
+    return { outputPath: request.outputPath };
   }
 }

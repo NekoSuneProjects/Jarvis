@@ -156,6 +156,17 @@ macOS and iOS project files can be included, but Apple application builds must b
 
 NekoSune Jarvis should support both lightweight offline voice processing and optional higher-quality remote voice services.
 
+**Try it now.** With the Core running (`npm run dev`) and a voice set up (Piper, a custom TTS server, or `pip install edge-tts`):
+
+```bash
+cd services/voice_satellite
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+python satellite.py --download-models
+```
+
+Say "hey jarvis", wait for the blip, and ask something; the answer is spoken back. Choose your own wake words with `--wake-word "hey neko"`. See [services/voice_satellite/README.md](services/voice_satellite/README.md) for stopping alarms by voice, follow-up questions, spoken approvals and the other options.
+
 ## Voice Pipeline
 
 ```text
@@ -1696,6 +1707,7 @@ A vault password replaces the one in the JSON setting. Once the vault value is s
 | Route | Purpose |
 |---|---|
 | `POST /api/v1/integrations/:id/reconnect` | Reconnect now |
+| `POST /api/v1/integrations/:id/test` | Connection test for Settings (Home Assistant reports its version and response time) |
 | `GET /api/v1/integrations/:id/logs` | One integration's log (connections, failures, tool errors) |
 | `GET /api/v1/integration-logs` | All integration logs |
 | `GET /api/v1/capabilities` | What Jarvis can do now, with the tools and integrations behind each capability |
@@ -1722,6 +1734,57 @@ Send `"decision": null` to remove the rule. `GET /api/v1/devices/:id/permissions
 ## Routine approvals
 
 When a routine reaches a step whose permission is `ask`, it pauses and creates an approval, and Jarvis sends a notification. Approving runs that step and the rest of the routine; denying stops it.
+
+## Routines and IF/THEN conditions
+
+A routine has a trigger, conditions that must all pass, and actions. Actions are `tool`, `delay`, `event` and `if`:
+
+```json
+{
+  "name": "Evening lights",
+  "trigger": { "type": "mqtt", "topic": "home/front_door/opened", "cooldownSeconds": 600 },
+  "conditions": [
+    { "time": { "after": "17:00", "before": "23:30" } },
+    { "any": [{ "entity": "person.alex", "equals": "home" }, { "network": "offline" }] },
+    { "not": { "entity": "light.living_room", "equals": "on" } }
+  ],
+  "actions": [
+    {
+      "type": "if",
+      "conditions": [{ "entity": "sensor.outdoor_lux", "lt": 50 }],
+      "then": [{ "type": "tool", "tool": "home_assistant.light.set", "input": { "entityId": "light.living_room", "brightnessPct": 70 } }],
+      "else": [{ "type": "tool", "tool": "notifications.send", "input": { "title": "Still bright", "body": "Lights left off" } }]
+    }
+  ]
+}
+```
+
+Triggers are `manual`, `event`, `mqtt`, `voice`, `time` and `webhook`; any of them can have `cooldownSeconds`, which stops it running again too soon. Running a routine from the API ignores the cooldown.
+
+Conditions:
+
+| Condition | Passes when |
+|---|---|
+| `{ "all": [...] }`, `{ "any": [...] }`, `{ "not": {...} }` | All, any or none of the inner conditions pass |
+| `{ "time": { "after": "22:00", "before": "07:00", "days": [1,2,3,4,5] } }` | Now is in the window (it may cross midnight); days start with 0 for Sunday |
+| `{ "entity": "light.desk", "attribute": "brightness", "gt": 100 }` | A Home Assistant entity's state, or one of its attributes, compares true |
+| `{ "tool": "system.monitor.summary", "path": "cpu.loadPercent", "lt": 80 }` | A read-only tool's result compares true: system state, weather, anything a tool can read |
+| `{ "mqtt": "home/door", "path": "open", "equals": true }` | The last message on an MQTT topic (optionally a field of its JSON) compares true |
+| `{ "network": "offline" }` | Jarvis is online or offline |
+| `{ "ai": "Does this message sound urgent?" }` | The AI answers yes about what triggered the routine |
+| `{ "path": "event.payload.text", "contains": "lights" }` | A value from the trigger compares true. In an `if`, `last` is the previous step's result |
+
+Comparisons are `equals`, `notEquals`, `contains`, `gt`, `gte`, `lt`, `lte`, `in`, `matches` (a regular expression) and `exists`. `"21"` equals `21`, and `"on"` or `"home"` equals `true`. A tool that fails or needs approval makes its condition fail.
+
+| Route | Purpose |
+|---|---|
+| `POST /api/v1/routines` | Create (checked; a bad routine gets a 400 that says what is wrong) |
+| `PUT /api/v1/routines/:id`, `DELETE /api/v1/routines/:id` | Replace or delete |
+| `GET /api/v1/routines/:id/runs`, `GET /api/v1/routines/runs` | Run log: trigger, outcome, results and errors |
+| `GET /api/v1/routines/export` | Every routine as one JSON file |
+| `POST /api/v1/routines/import?mode=merge` | Import; `merge` updates routines with the same name, `add` keeps both, `replace` deletes the others first |
+
+The AI can list and run routines and read their logs with `routines.list`, `routines.run` and `routines.logs`.
 
 ## Webhooks, polling and the event queue
 
@@ -1799,6 +1862,10 @@ OMNIROUTE_SEARCH_PROVIDER=searxng-search
 
 `SEARCH_PROVIDER` is tried first, and the other one takes over if it fails. OmniRoute's search takes only a query, so news, image and video searches go to SearXNG first when both are set.
 
+`SEARCH_FALLBACK=duckduckgo` adds DuckDuckGo as a last resort that needs no key or server. It does plain web searches only, and it sends your queries to DuckDuckGo, so it is off by default.
+
+Search results are numbered with their source sites so the AI can cite them as `[1]`. `web.search.summarise` searches and has the AI write a short answer from the results, with numbered sources.
+
 ### Other OmniRoute endpoints
 
 With `OMNIROUTE_URL` and `OMNIROUTE_API_KEY` set, Jarvis can also use the rest of the gateway. Files it gets back are saved in the workspace under `omniroute/`.
@@ -1865,6 +1932,74 @@ Every Docker tool takes an optional `host`. It can be:
 - an `ssh://` or `tcp://` URL
 
 There are also tools to remove containers and images, and to list Compose stacks. Removing asks first.
+
+## Notifications
+
+Notifications have a priority: `low`, `normal`, `high` or `critical`. `GET /api/v1/notifications?minPriority=high` and the `notifications.list` tool filter by it, and `POST /api/v1/notifications/read-all` marks everything read.
+
+`QUIET_HOURS=22:00-07:00` keeps everything but critical notifications from popping up or speaking during those hours. They are still saved. Alarms and timers ring anyway, and reminders follow their own priority. `NOTIFY_READ_ALOUD=high` reads high and critical notifications out on the voice satellites (`critical` and `all` also work).
+
+## Notes, lists, alarms and reminders
+
+- **Notes:** edit (`assistant.note.update`, or `PATCH /api/v1/notes/:id`), add text, tag, pin, search by words or tag (`GET /api/v1/notes/search?q=&tag=`), delete, and export as Markdown (`GET /api/v1/notes/export?tag=`). Bodies are kept as Markdown.
+- **Lists:** remove an item by name or ID, tick items, delete a list, share it as text or a Markdown checklist (`GET /api/v1/lists/:name/share?format=markdown`), and read it aloud on the satellites.
+- **Alarms:** repeat on `days` such as `["weekdays"]` or `["monday","friday"]` (or any RRULE), carry a `sound`, and can be snoozed (`assistant.alarm.snooze`, default 9 minutes) or dismissed. With no ID, these act on the alarm that rang last. A snoozed alarm is a one-off copy; the repeating one still rings next time.
+- **Reminders:** have a priority, and can be listed by it.
+
+## Text-to-speech
+
+Jarvis tries the providers in `TTS_ORDER` (default `piper,custom,edge`), skipping any that are not set up and moving on when one fails. If the Edge voice fails, `EDGE_TTS_FALLBACK_VOICE` is tried first.
+
+**Custom TTS API.** Point `CUSTOM_TTS_URL` at any HTTP TTS service. The default body suits OpenAI-style `/v1/audio/speech` servers; change it with `CUSTOM_TTS_BODY`, for example:
+
+```bash
+CUSTOM_TTS_URL=http://tts.lan:5002/api/tts
+CUSTOM_TTS_METHOD=GET
+CUSTOM_TTS_BODY={"text":"{{text}}","speaker_id":"{{voice}}","length_scale":"{{speed}}"}
+CUSTOM_TTS_FORMAT=wav
+CUSTOM_TTS_AUTH_HEADER=X-Api-Key
+CUSTOM_TTS_AUTH_SCHEME=
+```
+
+A value that is only a placeholder keeps its type, so `"{{speed}}"` becomes a number (`+10%` becomes `1.1`). The audio is written to disk as it streams in.
+
+| Route | Purpose |
+|---|---|
+| `GET /api/v1/voice/preview?provider=edge&voice=en-GB-RyanNeural&rate=+10%` | Hear a voice before choosing it |
+| `POST /api/v1/voice/tts/test` with `{"provider":"custom"}` | Check a provider works and how fast it is |
+
+## Home Assistant
+
+Besides reading states and calling services, the AI has tools for areas, devices (by area), sensors (by type, such as temperature), presence (people and trackers), lights (brightness, colour name or hex, colour temperature), thermostats, scenes, scripts, automations (list, trigger, turn on or off), media players and alarm panels. Areas and devices come from Home Assistant templates, so they need no extra setup.
+
+## MQTT state and discovery
+
+Once connected, Jarvis publishes `jarvis/status` (`online`, retained, with a last will of `offline`) and the events in `MQTT_PUBLISH_EVENTS` to topics such as `jarvis/events/timer/finished`, as JSON. With `MQTT_HA_DISCOVERY=true` it also appears in Home Assistant as a device with a status sensor and a last-event sensor. For TLS, use an `mqtts://` URL and, if needed, `MQTT_CA_FILE`, `MQTT_CERT_FILE` and `MQTT_KEY_FILE`.
+
+## Files
+
+Inside `JARVIS_FILES_ROOT`, besides text files, Jarvis can read and write CSV, read HTML as text with its links, make, list and unpack ZIP files (entries that would land outside the folder are refused, and existing files are kept unless `overwrite` is true), rename files, and watch folders. `files.watch` publishes a `files.changed` event for each change, so a routine can react to new files. Watches last until Jarvis restarts.
+
+## Wake-on-LAN online check
+
+Save a device with its `host` (`network.wol.save`), then `network.wol.status` checks whether it is up, and `network.wol` with `waitSeconds` waits for it to come up after waking it. The check tries a few common TCP ports; any answer, even a refusal, counts as online, so it needs no ping permission.
+
+## Browser
+
+Jarvis drives its own browser window with Playwright: Chrome or Edge (`BROWSER_CHANNEL`), or Firefox with `BROWSER_ENGINE=firefox`. Firefox needs Playwright's build of it: run `npx playwright-core install firefox` once.
+
+- **Profiles:** the browser keeps its cookies, sign-ins and site data in a profile (`BROWSER_PROFILE`, default `default`) under `data/browser-profiles`. `browser.restart` switches profile, engine or visibility; an empty profile keeps nothing. Cookies that only last until the browser closes are kept for the profile too, encrypted in the vault.
+- **Cookies:** `browser.cookies` lists names, sites and expiry dates, never the values. `browser.cookies.clear` deletes all cookies or one site's, which signs you out of it.
+- **Signing in:** "sign me in to GitHub" opens the sign-in page in the visible window. You sign in yourself, and Jarvis waits until the page you name appears. Jarvis never sees what you type. `browser.session.save` and `browser.session.load` keep a set of sign-ins (cookies and site storage), encrypted in the vault, to restore later or in another profile.
+- **Autofill:** you save a login through the API, never through chat:
+
+  ```http
+  POST /api/v1/browser/logins
+  {"name": "router", "url": "https://192.168.1.1", "username": "admin", "password": "..."}
+  ```
+
+  `browser.autofill` then fills it in, after you approve (`browser.autofill` is `ask` by default). It only works on the exact site the login was saved for (https, or http on localhost), the password only goes into a real password field, and the AI never gets the username or password back. `browser.type` refuses password fields. `GET /api/v1/browser/logins` lists names and sites; `DELETE /api/v1/browser/logins/:name` removes one.
+- **Loop protection:** if the AI repeats the same action on the same page and target 5 times within a minute, or makes more than 60 browser actions in a minute, Jarvis stops it with an error telling it to try something else. The limit clears by itself after a minute.
 
 ## Windows
 

@@ -4,3 +4,4 @@ sounddevice
 soundfile
 websocket-client
 sherpa-onnx
+sentencepiece

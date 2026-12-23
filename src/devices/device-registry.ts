@@ -18,12 +18,14 @@ export class DeviceRegistry {
   constructor(private readonly database:JarvisDatabase) {}
 
   register(input:RegisterDeviceInput){
-    if(!config.pairingCode) throw new Error("Device pairing is disabled until JARVIS_PAIRING_CODE is configured");
-
-    const expected=Buffer.from(config.pairingCode);
-    const actual=Buffer.from(input.pairingCode);
-    if(expected.length!==actual.length || !timingSafeEqual(expected,actual)){
-      throw new Error("Invalid pairing code");
+    if(!this.useOneTimeCode(String(input.pairingCode ?? ""))){
+      if(!config.pairingCode){
+        throw new Error("Device pairing is off: set JARVIS_PAIRING_CODE, or make a one-time pairing code (QR pairing)");
+      }
+      // Hashes have equal length, so the comparison reveals nothing about the code's length.
+      const expected=Buffer.from(hash(config.pairingCode));
+      const actual=Buffer.from(hash(String(input.pairingCode ?? "")));
+      if(!timingSafeEqual(expected,actual)) throw new Error("Invalid pairing code");
     }
 
     const id=randomUUID();
@@ -45,6 +47,40 @@ export class DeviceRegistry {
     );
 
     return {id,token};
+  }
+
+  /** A one-time pairing code, for a QR code: it works once, until it expires. */
+  issueCode(minutes=10){
+    const alphabet="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    const bytes=randomBytes(12);
+    const raw=[...bytes].map((byte)=>alphabet[byte%alphabet.length]).join("");
+    const code=`${raw.slice(0,4)}-${raw.slice(4,8)}-${raw.slice(8,12)}`;
+    const expiresAt=new Date(Date.now()+Math.max(1,Math.min(minutes,60))*60_000).toISOString();
+    this.database.db.prepare("DELETE FROM pairing_codes WHERE expires_at<? OR used_at IS NOT NULL").run(now());
+    this.database.db.prepare("INSERT INTO pairing_codes (code_hash,expires_at,created_at) VALUES (?,?,?)").run(hash(code),expiresAt,now());
+    return {code,expiresAt};
+  }
+
+  private useOneTimeCode(code:string){
+    if(!code) return false;
+    return this.database.db.prepare(
+      "UPDATE pairing_codes SET used_at=? WHERE code_hash=? AND used_at IS NULL AND expires_at>?"
+    ).run(now(),hash(code.trim().toUpperCase()),now()).changes>0;
+  }
+
+  command(deviceId:string,id:string){
+    const row=this.database.db.prepare("SELECT * FROM agent_commands WHERE id=? AND device_id=?").get(id,deviceId) as any;
+    if(!row) return undefined;
+    return {
+      id:row.id,
+      deviceId:row.device_id,
+      command:row.command,
+      args:JSON.parse(row.args_json),
+      status:row.status as string,
+      result:row.result_json?JSON.parse(row.result_json):null,
+      createdAt:row.created_at,
+      updatedAt:row.updated_at
+    };
   }
 
   authenticate(id:string,token:string){

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { TtsProvider } from "./types.js";
+import type { TtsProvider, TtsRequest } from "./types.js";
 
 /** Turns a written reply into something that sounds right when read aloud. */
 export function speakable(text: string): string {
@@ -19,27 +19,56 @@ export function speakable(text: string): string {
     .slice(0, 3000);
 }
 
+export interface SpeechProvider {
+  provider: TtsProvider;
+  /** File extension of the audio it writes, such as wav or mp3. */
+  format: string;
+  mimeType: string;
+}
+
+export type SpeechOptions = Omit<TtsRequest, "text" | "outputPath">;
+
+/**
+ * Speaks text with the first provider that works, in order (by default Piper, which is
+ * offline, then a custom TTS API, then Edge TTS). A provider that is not set up is
+ * skipped, and one that fails hands over to the next.
+ */
 export class SpeechService {
   constructor(
-    private readonly piper: TtsProvider,
-    private readonly edge: TtsProvider,
+    private readonly providers: SpeechProvider[],
     private readonly directory: string
   ) {}
 
-  /** Returns audio from Piper if it is set up (offline), otherwise from Edge TTS. */
-  async audio(text: string): Promise<{ data: Buffer; mimeType: string; provider: string }> {
-    const offline = await this.piper.available();
-    const provider = offline ? this.piper : this.edge;
-    const outputPath = path.join(this.directory, `${randomUUID()}.${offline ? "wav" : "mp3"}`);
-    try {
-      await provider.synthesize({ text, outputPath });
-      return {
-        data: await fs.readFile(outputPath),
-        mimeType: offline ? "audio/wav" : "audio/mpeg",
-        provider: provider.id
-      };
-    } finally {
-      await fs.rm(outputPath, { force: true });
+  get order(): string[] {
+    return this.providers.map((entry) => entry.provider.id);
+  }
+
+  async audio(
+    text: string,
+    options: SpeechOptions & { provider?: string } = {}
+  ): Promise<{ data: Buffer; mimeType: string; provider: string; failed?: string[] }> {
+    const { provider: only, ...request } = options;
+    const candidates = only ? this.providers.filter((entry) => entry.provider.id === only) : this.providers;
+    if (only && !candidates.length) throw new Error(`Unknown text-to-speech provider: ${only}`);
+    const failed: string[] = [];
+
+    for (const entry of candidates) {
+      if (!(await entry.provider.available().catch(() => false))) continue;
+      const outputPath = path.join(this.directory, `${randomUUID()}.${entry.format}`);
+      try {
+        await entry.provider.synthesize({ text, outputPath, ...request });
+        return {
+          data: await fs.readFile(outputPath),
+          mimeType: entry.mimeType,
+          provider: entry.provider.id,
+          ...(failed.length ? { failed } : {})
+        };
+      } catch (error) {
+        failed.push(`${entry.provider.id}: ${error instanceof Error ? error.message : String(error)}`);
+      } finally {
+        await fs.rm(outputPath, { force: true });
+      }
     }
+    throw new Error(failed.length ? `Text-to-speech failed. ${failed.join("; ")}` : "No text-to-speech provider is set up");
   }
 }

@@ -1,4 +1,5 @@
 import dgram from "node:dgram";
+import net from "node:net";
 import { z } from "zod";
 import type { JarvisDatabase } from "../storage/database.js";
 import { defineTool, type JarvisPlugin } from "./plugin-registry.js";
@@ -26,10 +27,46 @@ async function send(mac:string,address:string,port:number){
 }
 
 
+const PROBE_PORTS=[22,80,443,445,3389,5900,8080];
+
+/**
+ * Whether a host answers on the network. Any TCP answer counts, even a refused
+ * connection, so this needs no ping permission and works the same on every platform.
+ */
+export async function isReachable(host:string,ports:number[]=PROBE_PORTS,timeoutMs=1500):Promise<{online:boolean;port?:number}>{
+  const probe=(port:number)=>new Promise<number>((resolve,reject)=>{
+    const socket=net.connect({host,port});
+    const done=(answered:boolean)=>{
+      socket.destroy();
+      if(answered) resolve(port);
+      else reject(new Error("no answer"));
+    };
+    socket.setTimeout(timeoutMs,()=>done(false));
+    socket.once("connect",()=>done(true));
+    socket.once("error",(error:NodeJS.ErrnoException)=>done(error.code==="ECONNREFUSED"));
+  });
+  try{
+    return {online:true,port:await Promise.any(ports.map(probe))};
+  }catch{
+    return {online:false};
+  }
+}
+
+async function waitOnline(host:string,seconds:number,ports?:number[]){
+  const end=Date.now()+seconds*1000;
+  const started=Date.now();
+  while(Date.now()<end){
+    const result=await isReachable(host,ports);
+    if(result.online) return {...result,afterSeconds:Math.round((Date.now()-started)/1000)};
+    await new Promise((resolve)=>setTimeout(resolve,2000));
+  }
+  return {online:false};
+}
+
 const macAddress = z.string().regex(/^([0-9a-fA-F]{2}[:-]?){5}[0-9a-fA-F]{2}$/, "Use a MAC address such as 00:11:22:33:44:55");
 
 export function createWolPlugin(database:JarvisDatabase):JarvisPlugin{
-  const list=()=>database.db.prepare("SELECT name,mac,address,port FROM wol_targets ORDER BY name COLLATE NOCASE").all() as Array<{name:string;mac:string;address:string;port:number}>;
+  const list=()=>database.db.prepare("SELECT name,mac,address,port,host FROM wol_targets ORDER BY name COLLATE NOCASE").all() as Array<{name:string;mac:string;address:string;port:number;host:string|null}>;
   const find=(name:string)=>list().find((target)=>target.name.toLowerCase()===name.trim().toLowerCase());
 
   return {
@@ -45,7 +82,9 @@ export function createWolPlugin(database:JarvisDatabase):JarvisPlugin{
           device:z.string().optional().describe("Saved device name"),
           mac:z.string().optional(),
           address:z.string().default("255.255.255.255"),
-          port:z.number().int().min(1).max(65535).default(9)
+          port:z.number().int().min(1).max(65535).default(9),
+          host:z.string().optional().describe("Its IP or hostname, to check it came online"),
+          waitSeconds:z.number().int().min(0).max(600).default(0).describe("Wait up to this long for it to come online")
         }),
         async execute(value){
           const saved=value.device?find(value.device):undefined;
@@ -53,7 +92,26 @@ export function createWolPlugin(database:JarvisDatabase):JarvisPlugin{
           const mac=saved?.mac ?? value.mac;
           if(!mac) throw new Error("Give a saved device name or a MAC address");
           await send(mac,saved?.address ?? value.address,saved?.port ?? value.port);
-          return {ok:true,device:saved?.name ?? null,mac};
+          const host=value.host ?? saved?.host ?? undefined;
+          if(!value.waitSeconds || !host) return {ok:true,device:saved?.name ?? null,mac};
+          return {ok:true,device:saved?.name ?? null,mac,host,...(await waitOnline(host,value.waitSeconds))};
+        }
+      }),
+      defineTool({
+        name:"network.wol.status",
+        description:"Check whether a saved Wake-on-LAN device, or any host, is online.",
+        capability:"network.read",
+        input:z.object({
+          device:z.string().optional().describe("Saved device name"),
+          host:z.string().optional().describe("IP or hostname"),
+          ports:z.array(z.number().int().min(1).max(65535)).optional().describe("TCP ports to try")
+        }),
+        async execute(value){
+          const saved=value.device?find(value.device):undefined;
+          if(value.device && !saved) throw new Error(`No saved device called "${value.device}"`);
+          const host=value.host ?? saved?.host;
+          if(!host) throw new Error(saved?`Save a host for ${saved.name} first`:"Give a host or a saved device name");
+          return {device:saved?.name ?? null,host,...(await isReachable(host,value.ports))};
         }
       }),
       defineTool({
@@ -71,14 +129,15 @@ export function createWolPlugin(database:JarvisDatabase):JarvisPlugin{
           name:z.string().min(1),
           mac:macAddress,
           address:z.string().default("255.255.255.255").describe("Broadcast address of its network"),
-          port:z.number().int().min(1).max(65535).default(9)
+          port:z.number().int().min(1).max(65535).default(9),
+          host:z.string().optional().describe("Its IP or hostname, to check when it is online")
         }),
         async execute(value){
           magicPacket(value.mac);
           database.db.prepare(
-            `INSERT INTO wol_targets (name,mac,address,port,created_at) VALUES (?,?,?,?,?)
-             ON CONFLICT(name) DO UPDATE SET mac=excluded.mac,address=excluded.address,port=excluded.port`
-          ).run(value.name.trim(),value.mac.toUpperCase().replace(/-/g,":"),value.address,value.port,new Date().toISOString());
+            `INSERT INTO wol_targets (name,mac,address,port,host,created_at) VALUES (?,?,?,?,?,?)
+             ON CONFLICT(name) DO UPDATE SET mac=excluded.mac,address=excluded.address,port=excluded.port,host=excluded.host`
+          ).run(value.name.trim(),value.mac.toUpperCase().replace(/-/g,":"),value.address,value.port,value.host ?? null,new Date().toISOString());
           return find(value.name);
         }
       }),

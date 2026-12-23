@@ -12,13 +12,7 @@ Completed items live in `DONE.md`.
 
 ## sherpa-onnx
 
-- [ ] Add wake word detection
-- [ ] Add VAD
-- [ ] Add STT
 - [ ] Add TTS
-- [ ] Add model download manager
-- [ ] Add model selection
-- [ ] Add CPU-only mode
 - [ ] Add ARM64 support
 - [ ] Add Raspberry Pi testing
 - [ ] Add Android support
@@ -33,45 +27,6 @@ Completed items live in `DONE.md`.
 - [ ] Add Windows support
 - [ ] Add Linux support
 - [ ] Add macOS support
-
-## Edge TTS
-
-- [ ] Add voice preview
-- [ ] Add speed control
-- [ ] Add pitch control
-- [ ] Add fallback voice if service fails
-
-## Custom TTS API
-
-- [ ] Add custom TTS endpoint
-- [ ] Add authentication support
-- [ ] Add voice parameter mapping
-- [ ] Add audio format setting
-- [ ] Add streamed audio response
-- [ ] Add connection test
-
----
-
-# Search / Web Integrations
-
-## SearXNG
-
-- [ ] Add fallback search provider
-
-## General Web Search
-
-- [ ] Add pluggable search provider interface
-- [ ] Add source citations
-- [ ] Add search result summarisation
-
-## Playwright
-
-- [ ] Add Firefox support
-- [ ] Add persistent profiles
-- [ ] Add cookie storage
-- [ ] Add login session support
-- [ ] Add safe autofill permissions
-- [ ] Add anti-loop protection
 
 ---
 
@@ -256,33 +211,15 @@ Completed items live in `DONE.md`.
 
 # Home Assistant
 
-- [ ] Connection test
-- [ ] Read devices
-- [ ] Read areas
-- [ ] Set brightness
-- [ ] Set colour
-- [ ] Set temperature
-- [ ] Read sensors
-- [ ] Run scripts
-- [ ] Run scenes
-- [ ] Run automations
-- [ ] Read automation state
 - [ ] Subscribe to state changes
-- [ ] Presence integration
-- [ ] Alarm panel support
-- [ ] Media player support
 - [ ] Dashboard device grouping
 
 ---
 
 # MQTT
 
-- [ ] TLS
 - [ ] Topic browser
 - [ ] Device auto-discovery
-- [ ] Home Assistant MQTT discovery
-- [ ] Publish Jarvis state to MQTT
-- [ ] Publish voice assistant events
 
 ---
 
@@ -575,9 +512,6 @@ Completed items live in `DONE.md`.
 - [ ] Discord notifications
 - [ ] System alerts
 - [ ] Server alerts
-- [ ] Priority filtering
-- [ ] Quiet hours
-- [ ] Read aloud option
 
 ---
 
@@ -597,24 +531,13 @@ Completed items live in `DONE.md`.
 
 # Alarms
 
-- [ ] Local alarm database
-- [ ] Recurring alarms
-- [ ] Weekday alarms
-- [ ] Named alarms
-- [ ] Custom alarm sounds
-- [ ] Snooze
-- [ ] Dismiss
 - [ ] Cross-device sync
-- [ ] Offline operation
 
 ---
 
 # Timers
 
-- [ ] Add time
-- [ ] Remove time
 - [ ] Cross-device sync
-- [ ] Offline operation
 
 ---
 
@@ -623,31 +546,19 @@ Completed items live in `DONE.md`.
 - [ ] Device-state reminder
 - [ ] Presence reminder
 - [ ] Location reminder
-- [ ] Reminder priority
-- [ ] Snooze
-- [ ] Complete
 - [ ] Cross-device sync
 
 ---
 
 # Notes
 
-- [ ] Edit note
-- [ ] Search notes
-- [ ] Tag notes
-- [ ] Pin notes
 - [ ] Voice-created notes
-- [ ] Markdown support
 - [ ] Sync between devices
-- [ ] Export notes
 
 ---
 
 # Lists
 
-- [ ] Remove item
-- [ ] Read list aloud
-- [ ] Share list
 - [ ] Cross-device sync
 
 ---
@@ -656,28 +567,13 @@ Completed items live in `DONE.md`.
 
 - [ ] Device trigger
 - [ ] Presence trigger
-- [ ] Branching
-- [ ] Routine logs
-- [ ] Import / export routines
 
 ---
 
 # IF / THEN Automation Engine
 
-- [ ] AND conditions
-- [ ] OR conditions
-- [ ] NOT conditions
-- [ ] Time windows
-- [ ] Device state
-- [ ] Network state
-- [ ] Presence
-- [ ] Weather
 - [ ] Calendar
 - [ ] Email
-- [ ] MQTT
-- [ ] System state
-- [ ] AI condition
-- [ ] Cooldown
 
 ---
 
@@ -748,7 +644,6 @@ Completed items live in `DONE.md`.
 - [ ] Windows sender
 - [ ] Linux sender
 - [ ] Raspberry Pi sender
-- [ ] Device online detection
 - [ ] Optional automatic app launch after wake
 
 ---
@@ -785,15 +680,6 @@ Completed items live in `DONE.md`.
 ## General Files
 
 - [ ] Markdown
-- [ ] CSV
-- [ ] HTML
-- [ ] ZIP
-- [ ] Folder search
-- [ ] Rename
-- [ ] Move
-- [ ] Copy
-- [ ] Delete with confirmation
-- [ ] File watcher
 
 ---
 

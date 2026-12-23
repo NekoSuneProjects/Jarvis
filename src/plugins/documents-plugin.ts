@@ -19,6 +19,7 @@ import {
   readXlsx
 } from "./document-readers.js";
 import type { JarvisPlugin } from "./plugin-registry.js";
+import { richDocumentTools } from "./rich-documents.js";
 
 async function ensureParent(file:string){
   await fs.mkdir(path.dirname(file),{recursive:true});
@@ -364,3 +365,13 @@ export const documentsPlugin:JarvisPlugin={
     }
   ]
 };
+
+/** The documents plugin with the builders, editors and converters; summarising needs the AI. */
+export function createDocumentsPlugin(summarise?: (prompt: string) => Promise<string>): JarvisPlugin {
+  return {
+    ...documentsPlugin,
+    version: "0.3.0",
+    description: "Create, read, edit and convert PDF, Word, Excel, PowerPoint and Markdown files in the Jarvis workspace.",
+    tools: [...documentsPlugin.tools, ...richDocumentTools(summarise)]
+  };
+}
