@@ -1847,6 +1847,16 @@ Every plugin has a manifest. `GET /api/v1/plugins/:id/manifest` shows one, and `
 
 ## Music and radio
 
+### Music playing in other apps
+
+Jarvis sees what any app on its computer is playing (Spotify, Chrome, Edge, Firefox, VLC, Apple Music, TIDAL...) and can play, pause and skip it. The Home media panel shows it when Jarvis's own player is idle, with the app's name, artwork and progress. Ask "what's playing?" (`media.now_playing`) or "skip this song" (`media.system.control`).
+
+- Windows reads the system media sessions. For Spotify versions that publish none, it reads Spotify's own window (its accessibility tree, then the window title); controls then fall back to the media keys.
+- Linux uses `playerctl` (MPRIS).
+- Artwork is looked up on Deezer, then iTunes, from the title and artist (`MEDIA_NOW_PLAYING_ARTWORK=false` turns that off).
+- `GET /api/v1/media/now-playing`, `POST /api/v1/media/now-playing/play|pause|toggle|next|previous|stop`, and `POST /api/v1/media/now-playing/source` with `{"source": "spotify"}` (or `auto`) to follow one app.
+
+
 Ask for a station, artist, album or playlist and Jarvis plays it. Music plays on the computer running the Core, on voice satellites, or in several rooms at once ("play jazz radio everywhere").
 
 - **Players:** the Core and each satellite need [mpv](https://mpv.io) or ffmpeg's `ffplay`. `MEDIA_PLAYER=auto` tries mpv, then ffplay.
@@ -2004,6 +2014,16 @@ Inside `JARVIS_FILES_ROOT`, besides text files, Jarvis can read and write CSV, r
 Save a device with its `host` (`network.wol.save`), then `network.wol.status` checks whether it is up, and `network.wol` with `waitSeconds` waits for it to come up after waking it. The check tries a few common TCP ports; any answer, even a refusal, counts as online, so it needs no ping permission.
 
 ## Browser
+
+### The built-in browser
+
+The desktop app has a real Chromium browser built in (Microsoft Edge WebView2, already part of Windows 10 and 11). When the app is open on the same computer as the Core, it offers that browser to the Core, and every `browser.*` tool drives it: no separate Chrome window opens, and you see what Jarvis does, signed in as you. The browser stays out of the way on the Home screen and pops up over the app when Jarvis browses or searches ("search for the weather in Leeds", `browser.search`, or a `web.search` the AI runs); hide it with the button at its top right, or open it from **Open Browser** or **Browser & Web**.
+
+- With the app closed, Jarvis browses in a hidden browser instead (`BROWSER_MODE=app`, the default). `BROWSER_MODE=window` brings back the separate Chrome / Edge window.
+- Signing in to sites happens in the built-in browser, so it needs the app open.
+- `BROWSER_SEARCH_URL` picks the search page (Google by default; `%s` is the search).
+- The app keeps its browser data in `%LOCALAPPDATA%\NekoSuneJarvis\Browser`. Its DevTools port listens only on 127.0.0.1, and the Core only accepts it from the same computer (`POST /api/v1/browser/app`, `GET` for the state).
+
 
 Jarvis drives its own browser window with Playwright: Chrome or Edge (`BROWSER_CHANNEL`), or Firefox with `BROWSER_ENGINE=firefox`. Firefox needs Playwright's build of it: run `npx playwright-core install firefox` once.
 

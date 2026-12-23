@@ -91,3 +91,52 @@ test("world parsers: ATC channel spacing, CSV quoting, SPC reports, PIREP time, 
   assert.equal(pirepTime("2026-12-23T10:00:00Z"), "2026-12-23T10:00:00.000Z");
   assert.ok(Math.abs(distanceKm({ lat: 51.47, lon: -0.45 }, { lat: 40.64, lon: -73.78 }) - 5540) < 30);
 });
+
+test("now playing: Spotify window parsing, fallback rules, artwork URLs and source names", async () => {
+  const { parseSpotifyWindowTitle, parseSpotifyWindowResult, shouldTrySpotifyFallback, safeArtworkUrl, normaliseSourceName, NowPlayingDetector } = await import("../src/media/now-playing.js");
+  assert.deepEqual(parseSpotifyWindowTitle("Daft Punk - One More Time"), { artist: "Daft Punk", title: "One More Time" });
+  assert.equal(parseSpotifyWindowTitle("Spotify Premium"), null);
+  assert.equal(parseSpotifyWindowTitle("Spotify Free - x"), null);
+
+  // The accessibility tree still on the old song: the window title wins and the old slider is dropped.
+  const stale = parseSpotifyWindowResult(JSON.stringify({ windowTitle: "Artist B - New Song", title: "Old Song", artist: "Artist A", durationMs: 200000, progressMs: 5000, status: "Playing" }));
+  assert.equal(stale?.title, "New Song");
+  assert.equal(stale?.durationMs, 0);
+  assert.equal(stale?.detectionMethod, "spotify-window-title");
+  const live = parseSpotifyWindowResult(JSON.stringify({ windowTitle: "Artist - Song", title: "Song", artist: "Artist", trackLabel: "Now playing: Song by Artist", durationMs: 180000, progressMs: 60000, status: "Paused", sampledAt: 5 }));
+  assert.equal(live?.detectionMethod, "spotify-accessibility");
+  assert.equal(live?.progressMs, 60000);
+  assert.equal(live?.status, "Paused");
+
+  assert.equal(shouldTrySpotifyFallback({ found: false, sessions: [] }, ""), true);
+  assert.equal(shouldTrySpotifyFallback({ found: true, title: "x", status: "Playing", sourceAppId: "chrome.exe" }, ""), false);
+  assert.equal(shouldTrySpotifyFallback({ found: true, sourceAppId: "Spotify.exe", title: "Song", status: "Paused" }, "spotify"), false);
+  assert.equal(shouldTrySpotifyFallback({ found: false, sessions: [{ appId: "Spotify.exe", status: "Paused" }] }, ""), false);
+  assert.equal(shouldTrySpotifyFallback({ found: false }, "chrome"), false);
+
+  assert.equal(safeArtworkUrl("https://e-cdns-images.dzcdn.net/a.jpg", "dzcdn.net"), "https://e-cdns-images.dzcdn.net/a.jpg");
+  assert.equal(safeArtworkUrl("http://e-cdns-images.dzcdn.net/a.jpg", "dzcdn.net"), "");
+  assert.equal(safeArtworkUrl("https://dzcdn.net.evil.com/a.jpg", "dzcdn.net"), "");
+  assert.equal(safeArtworkUrl("https://127.0.0.1/a.jpg", "dzcdn.net"), "");
+
+  assert.equal(normaliseSourceName("Spotify.exe"), "Spotify");
+  assert.equal(normaliseSourceName("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic"), "Media Player");
+  assert.equal(normaliseSourceName("vlc.exe"), "VLC");
+
+  const mac = await new NowPlayingDetector({ platform: "darwin" }).get();
+  assert.equal(mac.found, false);
+  assert.equal(mac.unavailable, true);
+});
+
+test("app browser address must be local, and search pages are built from the template", async () => {
+  const { appCdpUrl } = await import("../src/browser/automation.js");
+  const { searchPageUrl } = await import("../src/plugins/browser-plugin.js");
+  assert.equal(appCdpUrl("http://127.0.0.1:53131"), "http://127.0.0.1:53131");
+  assert.equal(appCdpUrl("http://localhost:9222/json"), "http://127.0.0.1:9222");
+  assert.throws(() => appCdpUrl("http://192.168.1.5:9222"));
+  assert.throws(() => appCdpUrl("http://evil.com:9222"));
+  assert.throws(() => appCdpUrl("http://127.0.0.1"));
+  assert.throws(() => appCdpUrl("file:///etc/passwd"));
+  assert.equal(searchPageUrl("iron man & jarvis", "https://www.google.com/search?q=%s"), "https://www.google.com/search?q=iron%20man%20%26%20jarvis");
+  assert.equal(searchPageUrl("x", "https://duckduckgo.com/?q="), "https://duckduckgo.com/?q=x");
+});

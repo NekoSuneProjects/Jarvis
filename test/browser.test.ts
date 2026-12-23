@@ -190,7 +190,7 @@ test("Chrome: the reasons things are refused", { timeout: 60_000 }, async (t) =>
   await assert.rejects(browser.type("input[name=password]", "guess"), /browser.autofill/);
   await assert.rejects(browser.autofill(login, { passwordSelector: "#fake" }), /not a password field/);
   await assert.rejects(browser.autofill({ ...login, origin: "https://example.com" }, {}), /only for https:\/\/example.com.*Nothing was filled/);
-  await assert.rejects(browser.waitForLogin({ url: `${origin}/login`, doneUrl: "/home", timeoutSec: 10 }), /visible browser/);
+  await assert.rejects(browser.waitForLogin({ url: `${origin}/login`, doneUrl: "/home", timeoutSec: 10 }), /visible browser|browser you can see/);
   for (let i = 0; i < 5; i++) await browser.click("#fake");
   await assert.rejects(browser.click("#fake"), /repeated 5 times/);
 });

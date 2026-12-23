@@ -1077,3 +1077,12 @@ Implemented in the repository so far:
 - [x] The Core runs the voice satellite on its own computer, so "Hey Jarvis" works out of the box
 - [x] Automatic Python environment, requirements and model setup
 - [x] Satellite status and start / stop / restart in the app
+
+## Browser and media
+
+- [x] Built-in browser in the desktop app (WebView2), driven by Jarvis over CDP
+- [x] Browser pops up only when Jarvis browses or searches; no Chrome window
+- [x] `browser.search` and search results shown for web searches
+- [x] Music playing in any app (Spotify, browsers, VLC...) with artwork and controls
+- [x] Spotify fallback when it publishes no media session
+- [x] Upcoming timers, alarms and reminders on the Home screen
