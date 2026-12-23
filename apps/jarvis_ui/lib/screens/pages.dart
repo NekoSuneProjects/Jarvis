@@ -345,6 +345,13 @@ class _VoicePageState extends State<VoicePage> {
       TextEditingController(text: 'Good evening. All systems are online.');
 
   @override
+  void initState() {
+    super.initState();
+    // Fresh microphones and speech models each visit (new ones appear after a Core update).
+    widget.store.loadSatelliteMics();
+  }
+
+  @override
   void dispose() {
     phrase.dispose();
     super.dispose();
