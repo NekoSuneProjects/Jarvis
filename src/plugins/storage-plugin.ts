@@ -22,7 +22,7 @@ export function createStoragePlugin(cleaner: StorageCleaner, options: { stopped:
       }),
       defineTool({
         name: "storage.scan",
-        description: "Find where the space goes: the biggest folders and files under a folder or drive (such as C:\\). Reads sizes only. Big scans stop after the time limit and say so.",
+        description: "Find where the space goes: the biggest folders and files under a folder or drive (such as C:\\). Reads sizes only, and never inside Windows' own folders (C:\\Windows, Recovery, System Volume Information) or where Windows keeps passwords and keys. Big scans stop after the time limit and say so.",
         capability: "storage.scan",
         input: z.object({ path: z.string().default("C:\\"), seconds: z.number().int().min(5).max(300).default(60), depth: z.number().int().min(1).max(6).default(3) }),
         async execute({ path, seconds, depth }) {
@@ -49,13 +49,14 @@ export function createStoragePlugin(cleaner: StorageCleaner, options: { stopped:
         name: "storage.cleanup.plan",
         description: "List the junk that could be cleaned (temp files, browser and app caches, crash dumps, thumbnails, update downloads; shader-cache, spotify-cache, dev-cache and old-installers only when named) and how much each frees. Removes NOTHING: show the plan to the owner and only apply it if they ask.",
         capability: "storage.scan",
-        input: z.object({ categories: z.array(z.enum(["temp", "windows-temp", "browser-cache", "app-cache", "crash-dumps", "thumbnails", "update-cache", "shader-cache", "spotify-cache", "dev-cache", "old-installers"])).optional(), seconds: z.number().int().min(10).max(300).default(60) }),
+        input: z.object({ categories: z.array(z.enum(["temp", "browser-cache", "app-cache", "crash-dumps", "thumbnails", "shader-cache", "spotify-cache", "dev-cache", "old-installers"])).optional(), seconds: z.number().int().min(10).max(300).default(60) }),
         async execute({ categories, seconds }) {
           const plan = await cleaner.plan({ categories, seconds });
           return {
             planId: plan.id,
             total: gb(plan.totalBytes),
             categories: plan.categories.map((c) => ({ ...c, size: gb(c.bytes) })),
+            windows: "Jarvis does not touch C:\\Windows. For Windows' own temp files, update leftovers and system crash dumps, run Windows Disk Cleanup (cleanmgr) or turn on Storage Sense.",
             note: "Nothing has been removed. Protected files (documents, text, keys, anything holding secrets) are left out and are checked again before removal. Apply with storage.cleanup.apply only when the owner asks."
           };
         }

@@ -58,8 +58,26 @@ export interface SafetyVerdict {
   reason?: string;
 }
 
+/**
+ * Folders Jarvis never reads at all, not even sizes: Windows itself and what keeps
+ * it running (recovery, boot, restore points, upgrade files), and the per-user
+ * stores where Windows keeps passwords, keys and certificates.
+ */
+const SYSTEM_DIRS = [
+  /^[a-z]:\\(windows|\$recycle\.bin|system volume information|\$winreagent|recovery|boot|\$sysreset|config\.msi|\$windows\.~bt|\$windows\.~ws|\$getcurrent|\$inplace\.~tr|perflogs|documents and settings|msocache|efi)(\\|$)/i,
+  /\\appdata\\(roaming|local|locallow)\\microsoft\\(protect|credentials|crypto|systemcertificates|vault|windows\\clipsvc)(\\|$)/i,
+  /^[a-z]:\\programdata\\microsoft\\(crypto|protect|windows defender|windows\\systemdata|diagnosis|network\\downloader)(\\|$)/i,
+  /^[a-z]:\\users\\(default|default user|all users)(\\|$)/i
+];
+
+export function isSystemPath(target: string): boolean {
+  const normal = path.resolve(target);
+  return process.platform === "win32" && SYSTEM_DIRS.some((pattern) => pattern.test(normal));
+}
+
 export function protectedPath(file: string): string | undefined {
   const normal = path.resolve(file);
+  if (isSystemPath(normal)) return "a Windows system folder";
   for (const pattern of PROTECTED_SEGMENTS) if (pattern.test(normal)) return "in a protected folder";
   const name = path.basename(normal).toLowerCase();
   // Explorer's own caches end in .db but are not databases of the user's.
@@ -153,6 +171,7 @@ export async function scanSizes(root: string, options: { seconds?: number; depth
   let unreadable = 0;
   let complete = true;
   const base = path.resolve(root);
+  if (isSystemPath(base)) throw new Error(`${base} is part of Windows: Jarvis does not read it. Scan a drive, Program Files, ProgramData or Users instead.`);
   const credit = (file: string, size: number) => {
     // Add the size to every ancestor up to depthLimit below the root.
     const rel = path.relative(base, path.dirname(file));
@@ -184,7 +203,7 @@ export async function scanSizes(root: string, options: { seconds?: number; depth
         const full = path.join(dir, entry.name);
         if (entry.isSymbolicLink()) continue; // Junctions and links are not followed.
         if (entry.isDirectory()) {
-          if (!/^(System Volume Information|\$Recycle\.Bin|\$WinREAgent)$/i.test(entry.name)) stack.push(full);
+          if (!isSystemPath(full)) stack.push(full);
           continue;
         }
         if (!entry.isFile()) continue;
@@ -251,7 +270,6 @@ function globDirs(parent: string, inner: string[]): Promise<string[]> {
 export async function junkCategories(env: NodeJS.ProcessEnv = process.env): Promise<JunkCategory[]> {
   const local = env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local");
   const roaming = env.APPDATA ?? path.join(os.homedir(), "AppData", "Roaming");
-  const windows = env.SystemRoot ?? "C:\\Windows";
   const programData = env.ProgramData ?? "C:\\ProgramData";
   const home = env.USERPROFILE ?? os.homedir();
   const chromium = async (vendor: string) => {
@@ -260,7 +278,6 @@ export async function junkCategories(env: NodeJS.ProcessEnv = process.env): Prom
   };
   return [
     { id: "temp", label: "Your temp files", why: "Left behind by installers and apps; Windows does not need them.", method: "delete", minAgeDays: 2, folders: [env.TEMP ?? path.join(local, "Temp")] },
-    { id: "windows-temp", label: "Windows temp files", why: "System temp files (needs Jarvis to run as administrator).", method: "delete", minAgeDays: 2, folders: [path.join(windows, "Temp")] },
     {
       id: "browser-cache",
       label: "Browser caches",
@@ -284,11 +301,10 @@ export async function junkCategories(env: NodeJS.ProcessEnv = process.env): Prom
     ], optIn: true },
     { id: "spotify-cache", label: "Spotify cache", why: "Spotify's stream cache, including songs downloaded for offline listening: they download again when played.", method: "delete", minAgeDays: 1, folders: [path.join(local, "Spotify", "Data")], optIn: true },
     { id: "crash-dumps", label: "Crash dumps and error reports", why: "Memory dumps saved when apps crashed, and Windows error reports already sent.", method: "delete", minAgeDays: 7, folders: [
-      path.join(local, "CrashDumps"), path.join(windows, "Minidump"), path.join(windows, "LiveKernelReports"),
+      path.join(local, "CrashDumps"),
       path.join(programData, "Microsoft", "Windows", "WER", "ReportArchive"), path.join(programData, "Microsoft", "Windows", "WER", "ReportQueue"), path.join(local, "Microsoft", "Windows", "WER")
     ], match: /\.(dmp|mdmp|hdmp|wer|cab|etl)$|^Report/i },
     { id: "thumbnails", label: "Thumbnail cache", why: "Explorer's picture previews; it makes them again.", method: "delete", minAgeDays: 0, folders: [path.join(local, "Microsoft", "Windows", "Explorer")], match: /^(thumbcache|iconcache)_.*\.db$/i },
-    { id: "update-cache", label: "Windows Update downloads", why: "Update files already installed (needs administrator).", method: "delete", minAgeDays: 10, folders: [path.join(windows, "SoftwareDistribution", "Download")] },
     { id: "dev-cache", label: "Developer caches", why: "npm, pip, yarn and NuGet download caches; packages download again when needed.", method: "delete", minAgeDays: 7, folders: [
       path.join(local, "npm-cache"), path.join(roaming, "npm-cache"), path.join(local, "pip", "Cache"), path.join(local, "Yarn", "Cache"),
       path.join(local, "NuGet", "v3-cache"), path.join(local, "pnpm-cache"), path.join(home, ".gradle", "caches")
@@ -349,6 +365,7 @@ async function collect(folder: string, category: JunkCategory, deadline: number,
     for (const entry of entries) {
       const full = path.join(dir, entry.name);
       if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory() && isSystemPath(full)) continue;
       if (entry.isDirectory()) {
         // Downloads is scanned only at the top level: subfolders are the user's.
         if (category.id !== "old-installers") stack.push(full);
@@ -543,6 +560,9 @@ export async function emptyRecycleBin(drive?: string): Promise<void> {
 /** What a file or folder is, and whether it is safe to remove, from reading it. */
 export async function inspectPath(target: string) {
   const full = path.resolve(target);
+  if (isSystemPath(full)) {
+    return { path: full, kind: "system", safeToRemove: false, keepBecause: "Part of Windows or where it keeps passwords and keys: Jarvis does not read it. Use Windows Disk Cleanup (cleanmgr) or Storage Sense for Windows' own temporary files." };
+  }
   const stat = await fs.lstat(full);
   if (stat.isFile()) {
     const verdict = await checkFile(full);

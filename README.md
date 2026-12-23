@@ -2134,8 +2134,10 @@ While a supported game is running and has the focus, say its commands and Jarvis
 
 - `storage.drives` and `storage.scan` show how full each drive is and what fills it (biggest folders and files; reads sizes only), plus large system files such as the hibernation file and WSL / Docker disks, with advice.
 - `storage.inspect` reads a file or folder before anything is suggested: what is in it, how old it is, whether it is a known cache, and whether it holds protected or sensitive files.
-- `storage.cleanup.plan` lists junk (temp files, browser and app caches, crash dumps, thumbnails, Windows Update downloads) and how much each frees. It removes nothing. Graphics shader caches, Spotify's cache, developer caches and old installers in Downloads are only included when you ask for them by name.
+- `storage.cleanup.plan` lists junk (temp files, browser and app caches, crash dumps, thumbnails) and how much each frees. It removes nothing. Graphics shader caches, Spotify's cache, developer caches and old installers in Downloads are only included when you ask for them by name.
 - `storage.cleanup.apply` cleans up a plan only when you ask (`storage.clean` is `ask`).
+
+**Windows itself is never read.** Scans, inspections and cleanup skip `C:\Windows`, `System Volume Information`, `$Recycle.Bin`, `Recovery`, `Boot`, `EFI`, the Windows upgrade folders and the Windows credential, key and certificate stores in AppData and ProgramData. Program Files, Program Files (x86), Users and ProgramData are scanned as normal. To clear Windows' own temp files and update downloads, use Windows' Disk Cleanup or Storage Sense; the cleanup plan says so.
 
 What is never removed, wherever it is:
 

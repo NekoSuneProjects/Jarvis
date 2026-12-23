@@ -793,6 +793,7 @@ def main() -> int:
 
     state = "wake"
     deadline = 0.0
+    busy: dict = {}
     level_sum, level_count, level_peak, level_at = 0.0, 0, 0.0, time.time()
 
     device_index = cfg.device if cfg.device is not None else sd.default.device[0]
@@ -854,6 +855,33 @@ def main() -> int:
                 log_event("level", rms=round((level_sum / max(level_count, 1)) ** 0.5, 5), peak=round(level_peak, 4))
                 level_sum, level_count, level_peak, level_at = 0.0, 0, 0.0, time.time()
 
+            if state == "busy":
+                kws_stream.accept_waveform(SAMPLE_RATE, samples)
+                while kws.is_ready(kws_stream):
+                    kws.decode_stream(kws_stream)
+                if kws.get_result(kws_stream):
+                    # A new "Hey Jarvis" while waiting: drop the slow answer and listen again.
+                    kws.reset_stream(kws_stream)
+                    busy["cancelled"] = True
+                    log_event("wake", keyword="(while thinking)")
+                    listen(cfg.command_timeout, sound=True)
+                    continue
+                if busy["done"]:
+                    reply, keep_listening = busy["result"]
+                    log_event("assistant.done", seconds=round(time.time() - busy["started"], 1))
+                    if reply:
+                        say(reply)
+                    if keep_listening > 0:
+                        listen(keep_listening, sound=True)
+                    else:
+                        state = "wake"
+                        kws_stream = kws.create_stream()
+                        post(cfg, "/api/v1/satellite/state", {"state": "idle"})
+                elif not busy["nudged"] and time.time() - busy["started"] > 15:
+                    busy["nudged"] = True
+                    say("Still thinking.")
+                continue
+
             if state == "wake":
                 kws_stream.accept_waveform(SAMPLE_RATE, samples)
                 while kws.is_ready(kws_stream):
@@ -887,15 +915,22 @@ def main() -> int:
                 log_event("transcript", text=text)
                 post(cfg, "/api/v1/satellite/state", {"state": "thinking"}, timeout=5)
 
-                reply, keep_listening = conversation.handle(text)
-                if reply:
-                    say(reply)
-                if keep_listening > 0:
-                    listen(keep_listening, sound=True)
-                else:
-                    state = "wake"
-                    kws_stream = kws.create_stream()
-                    post(cfg, "/api/v1/satellite/state", {"state": "idle"})
+                # The AI can take a while: ask it in the background and keep listening,
+                # so "Hey Jarvis" still works (and cancels the wait) meanwhile.
+                job = {"done": False, "result": ("", 0.0), "started": time.time(), "nudged": False}
+
+                def work(job: dict = job, text: str = text) -> None:
+                    try:
+                        job["result"] = conversation.handle(text)
+                    except Exception as exc:  # noqa: BLE001 - the user hears the failure instead
+                        log_event("conversation.error", error=str(exc))
+                        job["result"] = ("Sorry, something went wrong.", 0.0)
+                    job["done"] = True
+
+                threading.Thread(target=work, daemon=True).start()
+                busy = job
+                state = "busy"
+                kws_stream = kws.create_stream()
                 break
 
 

@@ -2596,10 +2596,23 @@ export async function createServer(initialAi: AiProvider) {
       }>;
       store.appendConversationMessage(conversationId, "user", request.body.text);
 
-      const response = await agent.chat([
-        ...history.map((item) => ({ role: item.role, content: item.content })),
-        { role: "user", content: request.body.text }
-      ], conversationId, undefined, { deviceId: request.body.deviceId ?? null });
+      let response: Awaited<ReturnType<typeof agent.chat>>;
+      try {
+        response = await agent.chat([
+          ...history.map((item) => ({ role: item.role, content: item.content })),
+          { role: "user", content: request.body.text }
+        ], conversationId, undefined, { deviceId: request.body.deviceId ?? null });
+      } catch (error) {
+        // Said out loud, so the person is not left waiting in silence.
+        const message = error instanceof Error ? error.message : String(error);
+        const slow = /timeout|timed out|aborted/i.test(message);
+        const reply = slow
+          ? `My AI, ${aiSwitch.active.info?.label ?? "the AI provider"}, did not answer in time. Try again, or switch to a faster AI provider.`
+          : `My AI is not working right now: ${message.slice(0, 120)}`;
+        request.log.warn({ error: message }, "voice request failed");
+        events.publish("voice.reply", { text: reply, deviceId: request.body.deviceId ?? null });
+        return { ok: false, reply, approvals: [], conversationId };
+      }
 
       store.appendConversationMessage(conversationId, "assistant", response.content);
 

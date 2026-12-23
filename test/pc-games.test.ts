@@ -269,3 +269,16 @@ test("mail accounts keep passwords in the vault and use provider presets", async
   mail.remove("Renamed");
   assert.equal(vault.size, 0);
 });
+
+test("Windows system folders and credential stores are never read", { skip: process.platform !== "win32" }, async () => {
+  const { isSystemPath, inspectPath } = await import("../src/computer/storage.js");
+  for (const p of ["C:\\Windows", "C:\\Windows\\WinSxS\\x", "C:\\System Volume Information", "C:\\Recovery", "C:\\$Recycle.Bin\\S-1", "C:\\Users\\me\\AppData\\Roaming\\Microsoft\\Protect\\k", "C:\\Users\\me\\AppData\\Local\\Microsoft\\Credentials", "C:\\ProgramData\\Microsoft\\Crypto\\RSA"]) {
+    assert.equal(isSystemPath(p), true, p);
+  }
+  for (const p of ["C:\\Program Files\\App", "C:\\Program Files (x86)\\App", "C:\\ProgramData\\Docker", "C:\\Users\\me\\Downloads", "D:\\Windows Games"]) {
+    assert.equal(isSystemPath(p), false, p);
+  }
+  await assert.rejects(scanSizes("C:\\Windows", { seconds: 2 }), /part of Windows/);
+  assert.equal((await inspectPath("C:\\Windows\\System32")).kind, "system");
+  assert.ok(protectedPath("C:\\Windows\\Temp\\x.tmp"));
+});

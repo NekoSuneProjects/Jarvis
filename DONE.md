@@ -1115,11 +1115,14 @@ Implemented in the repository so far:
 - [x] Junk cleanup plans with protected types, places and secret scanning; apply only when asked
 - [x] Hardware sensors (LibreHardwareMonitor / KitsuMonitor bridge), NVIDIA GPU, crash history
 - [x] PC Care page
+- [x] Windows system folders and credential stores are never scanned, read or cleaned
 
 ## Voice fixes
 
 - [x] Microphone picker for "Hey Jarvis", remembered by name, with a live level meter
 - [x] Piper and Edge TTS work out of the box from the voice satellite's environment
+- [x] Speak button on the Voice page plays through the announce route (no more "Speech failed")
+- [x] Wake word keeps listening while Jarvis thinks; saying "Hey Jarvis" again cancels the wait, and slow AI answers get "Still thinking" and a spoken timeout
 
 ## Accounts
 
