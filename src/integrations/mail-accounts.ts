@@ -33,15 +33,15 @@ export interface MailAccount {
   allowSelfSigned?: boolean;
 }
 
-export const MAIL_PRESETS: Record<string, { label: string; imap?: MailServer; smtp: MailServer; note?: string; allowSelfSigned?: boolean }> = {
-  gmail: { label: "Gmail", imap: { host: "imap.gmail.com", port: 993, secure: true }, smtp: { host: "smtp.gmail.com", port: 465, secure: true }, note: "Use an app password (Google Account > Security > App passwords; needs 2-Step Verification)." },
-  yahoo: { label: "Yahoo Mail", imap: { host: "imap.mail.yahoo.com", port: 993, secure: true }, smtp: { host: "smtp.mail.yahoo.com", port: 465, secure: true }, note: "Use an app password (Yahoo Account security > Generate app password)." },
-  icloud: { label: "iCloud Mail", imap: { host: "imap.mail.me.com", port: 993, secure: true }, smtp: { host: "smtp.mail.me.com", port: 587, secure: false }, note: "Use an app-specific password from account.apple.com." },
-  zoho: { label: "Zoho Mail", imap: { host: "imap.zoho.com", port: 993, secure: true }, smtp: { host: "smtp.zoho.com", port: 465, secure: true }, note: "EU accounts use imap.zoho.eu / smtp.zoho.eu." },
-  fastmail: { label: "Fastmail", imap: { host: "imap.fastmail.com", port: 993, secure: true }, smtp: { host: "smtp.fastmail.com", port: 465, secure: true }, note: "Use an app password." },
-  gmx: { label: "GMX", imap: { host: "imap.gmx.com", port: 993, secure: true }, smtp: { host: "mail.gmx.com", port: 587, secure: false } },
-  aol: { label: "AOL Mail", imap: { host: "imap.aol.com", port: 993, secure: true }, smtp: { host: "smtp.aol.com", port: 465, secure: true }, note: "Use an app password." },
-  proton: { label: "Proton Mail (Bridge)", imap: { host: "127.0.0.1", port: 1143, secure: false }, smtp: { host: "127.0.0.1", port: 1025, secure: false }, note: "Needs Proton Mail Bridge running; use the Bridge password it shows.", allowSelfSigned: true },
+export const MAIL_PRESETS: Record<string, { label: string; domains?: string[]; imap?: MailServer; smtp: MailServer; note?: string; allowSelfSigned?: boolean }> = {
+  gmail: { label: "Gmail", domains: ["gmail.com", "googlemail.com"], imap: { host: "imap.gmail.com", port: 993, secure: true }, smtp: { host: "smtp.gmail.com", port: 465, secure: true }, note: "Use an app password (Google Account > Security > App passwords; needs 2-Step Verification)." },
+  yahoo: { label: "Yahoo Mail", domains: ["yahoo.com", "yahoo.co.uk", "yahoo.fr", "yahoo.de", "ymail.com", "rocketmail.com"], imap: { host: "imap.mail.yahoo.com", port: 993, secure: true }, smtp: { host: "smtp.mail.yahoo.com", port: 465, secure: true }, note: "Use an app password (Yahoo Account security > Generate app password)." },
+  icloud: { label: "iCloud Mail", domains: ["icloud.com", "me.com", "mac.com"], imap: { host: "imap.mail.me.com", port: 993, secure: true }, smtp: { host: "smtp.mail.me.com", port: 587, secure: false }, note: "Use an app-specific password from account.apple.com." },
+  zoho: { label: "Zoho Mail", domains: ["zoho.com", "zohomail.com"], imap: { host: "imap.zoho.com", port: 993, secure: true }, smtp: { host: "smtp.zoho.com", port: 465, secure: true }, note: "EU accounts use imap.zoho.eu / smtp.zoho.eu." },
+  fastmail: { label: "Fastmail", domains: ["fastmail.com", "fastmail.fm"], imap: { host: "imap.fastmail.com", port: 993, secure: true }, smtp: { host: "smtp.fastmail.com", port: 465, secure: true }, note: "Use an app password." },
+  gmx: { label: "GMX", domains: ["gmx.com", "gmx.net", "gmx.de", "gmx.co.uk"], imap: { host: "imap.gmx.com", port: 993, secure: true }, smtp: { host: "mail.gmx.com", port: 587, secure: false } },
+  aol: { label: "AOL Mail", domains: ["aol.com", "aim.com"], imap: { host: "imap.aol.com", port: 993, secure: true }, smtp: { host: "smtp.aol.com", port: 465, secure: true }, note: "Use an app password." },
+  proton: { label: "Proton Mail (Bridge)", domains: ["proton.me", "protonmail.com", "pm.me"], imap: { host: "127.0.0.1", port: 1143, secure: false }, smtp: { host: "127.0.0.1", port: 1025, secure: false }, note: "Needs Proton Mail Bridge running; use the Bridge password it shows.", allowSelfSigned: true },
   custom: { label: "Custom server", imap: { host: "", port: 993, secure: true }, smtp: { host: "", port: 587, secure: false } },
   "smtp-only": { label: "SMTP only (sending)", smtp: { host: "", port: 587, secure: false }, note: "For a relay such as Brevo, Mailgun, SendGrid or your own server." }
 };

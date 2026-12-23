@@ -13,7 +13,7 @@ export function createStoragePlugin(cleaner: StorageCleaner, options: { stopped:
     tools: [
       defineTool({
         name: "storage.drives",
-        description: "Every drive with its size, free space and how full it is, plus the Recycle Bin.",
+        description: "Every drive (local disks, USB drives and mapped network drives) with its size, free space and how full it is, plus the Recycle Bin.",
         capability: "storage.scan",
         input: z.object({}),
         async execute() {
@@ -22,7 +22,7 @@ export function createStoragePlugin(cleaner: StorageCleaner, options: { stopped:
       }),
       defineTool({
         name: "storage.scan",
-        description: "Find where the space goes: the biggest folders and files under a folder or drive (such as C:\\). Reads sizes only, and never inside Windows' own folders (C:\\Windows, Recovery, System Volume Information) or where Windows keeps passwords and keys. Big scans stop after the time limit and say so.",
+        description: "Find where the space goes: the biggest folders and files under a folder or drive (C:\\, D:\\, a USB drive or a network share like \\\\server\\share), and leftovers seen on the way (crash dumps, old logs, temp files). Reads sizes only, and never inside Windows' own folders (C:\\Windows, Recovery, System Volume Information) or where Windows keeps passwords and keys. Big scans stop after the time limit and say so.",
         capability: "storage.scan",
         input: z.object({ path: z.string().default("C:\\"), seconds: z.number().int().min(5).max(300).default(60), depth: z.number().int().min(1).max(6).default(3) }),
         async execute({ path, seconds, depth }) {
@@ -32,7 +32,9 @@ export function createStoragePlugin(cleaner: StorageCleaner, options: { stopped:
             summary: `${result.scannedFiles} files, ${gb(result.scannedBytes)}${result.complete ? "" : " (stopped at the time limit: not everything was counted)"}`,
             folders: result.folders.map((f) => ({ ...f, size: gb(f.bytes) })),
             files: result.files.map((f) => ({ ...f, size: gb(f.bytes) })),
-            systemItems: /^[a-z]:\\?$/i.test(path) ? (await bigSystemItems()).map((i) => ({ ...i, size: gb(i.bytes) })) : undefined
+            junk: { ...result.junk, size: gb(result.junk.bytes), kinds: result.junk.kinds.map((k) => ({ ...k, size: gb(k.bytes) })) },
+            junkHint: result.junk.files ? `Found ${gb(result.junk.bytes)} of leftovers (crash dumps, old logs, temp files). storage.cleanup.plan with roots ["${result.root.replace(/\\/g, "\\\\")}"] lists exactly what could go.` : undefined,
+            systemItems: /^[a-z]:\\?$/i.test(path) && path.toUpperCase().startsWith((process.env.SystemDrive ?? "C:").toUpperCase()) ? (await bigSystemItems()).map((i) => ({ ...i, size: gb(i.bytes) })) : undefined
           };
         }
       }),
@@ -47,11 +49,15 @@ export function createStoragePlugin(cleaner: StorageCleaner, options: { stopped:
       }),
       defineTool({
         name: "storage.cleanup.plan",
-        description: "List the junk that could be cleaned (temp files, browser and app caches, crash dumps, thumbnails, update downloads; shader-cache, spotify-cache, dev-cache and old-installers only when named) and how much each frees. Removes NOTHING: show the plan to the owner and only apply it if they ask.",
+        description: "List the junk that could be cleaned, like CCleaner, and how much each frees. Removes NOTHING: show the plan to the owner and only apply it if they ask. Default: temp files, browser and app caches, thumbnails, crash dumps, every installed program's own logs, crash reports and caches (Steam, Star Citizen, Epic, Discord, OBS, VRChat logs, NVIDIA driver installers...) and old logs of all programs. Opt-in by name: shader-cache, spotify-cache, dev-cache, old-installers, app-steam-shaders, app-vrchat-cache, app-adobe-media-cache. 'roots' finds leftovers (crash dumps, old logs, stale temp files) on any drive or folder: D:\\, a USB drive or a network share (\\\\server\\share).",
         capability: "storage.scan",
-        input: z.object({ categories: z.array(z.enum(["temp", "browser-cache", "app-cache", "crash-dumps", "thumbnails", "shader-cache", "spotify-cache", "dev-cache", "old-installers"])).optional(), seconds: z.number().int().min(10).max(300).default(60) }),
-        async execute({ categories, seconds }) {
-          const plan = await cleaner.plan({ categories, seconds });
+        input: z.object({
+          categories: z.array(z.string()).optional().describe("Category ids, or 'general' / 'programs' for a whole group"),
+          roots: z.array(z.string()).optional().describe("Drives or folders to search for leftovers, e.g. ['D:\\', '\\\\nas\\games']"),
+          seconds: z.number().int().min(10).max(600).optional()
+        }),
+        async execute({ categories, roots, seconds }) {
+          const plan = await cleaner.plan({ categories, roots, seconds });
           return {
             planId: plan.id,
             total: gb(plan.totalBytes),

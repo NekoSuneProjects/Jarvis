@@ -2136,6 +2136,8 @@ While a supported game is running and has the focus, say its commands and Jarvis
 - `storage.inspect` reads a file or folder before anything is suggested: what is in it, how old it is, whether it is a known cache, and whether it holds protected or sensitive files.
 - `storage.cleanup.plan` lists junk (temp files, browser and app caches, crash dumps, thumbnails) and how much each frees. It removes nothing. Graphics shader caches, Spotify's cache, developer caches and old installers in Downloads are only included when you ask for them by name.
 - `storage.cleanup.apply` cleans up a plan only when you ask (`storage.clean` is `ask`).
+- **Programs, like CCleaner:** each installed program's own logs, crash reports and caches have a rule (Steam, Star Citizen and the RSI Launcher, Epic, Battle.net, EA, Ubisoft, GOG, VRChat logs, OBS, Discord, Slack, Teams, Zoom, VS Code, Unity, Java, NVIDIA / AMD driver installers). Only rules for programs on this PC show up. `old-logs` finds every program's logs over 30 days old, crash dumps and crash reports in AppData, ProgramData and Program Files; databases' own `.log` files (Chrome LevelDB, IndexedDB) are left alone. Opt-in: `app-steam-shaders`, `app-vrchat-cache`, `app-adobe-media-cache`.
+- **Any drive:** `storage.drives` lists local, USB and mapped network drives. `storage.scan` works on `D:\`, a USB drive or `\\server\share`, and reports leftovers it sees on the way. `storage.cleanup.plan` with `roots: ["D:\\"]` (or **Find leftovers** on the PC Care page) lists that drive's crash dumps, old logs, temp files over 14 days old and chkdsk fragments.
 
 **Windows itself is never read.** Scans, inspections and cleanup skip `C:\Windows`, `System Volume Information`, `$Recycle.Bin`, `Recovery`, `Boot`, `EFI`, the Windows upgrade folders and the Windows credential, key and certificate stores in AppData and ProgramData. Program Files, Program Files (x86), Users and ProgramData are scanned as normal. To clear Windows' own temp files and update downloads, use Windows' Disk Cleanup or Storage Sense; the cleanup plan says so.
 
@@ -2154,6 +2156,8 @@ Each file is checked again just before it goes. Caches are deleted; your own fil
 ## Email over IMAP and SMTP
 
 Add any email account on **Email & Calendar → Email accounts**: Gmail, Yahoo, iCloud, Zoho, Fastmail, GMX, AOL and Proton Mail (through Proton Mail Bridge) have their servers filled in; **Custom server** takes any IMAP and SMTP server, and **SMTP only** a sending relay (Brevo, Mailgun, SendGrid, your own). Most providers want an app password rather than your normal one; the form says where to make it. Jarvis tests both connections when you save. Passwords are kept encrypted in the vault, only an admin can add accounts, and they are never given to the AI.
+
+**Auto-fill, like Thunderbird:** type the address and the servers are filled in. Jarvis checks the built-in presets, then the provider's own autoconfig file (`autoconfig.<domain>`, `/.well-known/autoconfig`), Thunderbird's ISP database, the domain's MX record (Google Workspace, Microsoft 365, Zoho hosting...), DNS SRV records, and finally tries `imap.`, `mail.` and `smtp.` on the usual ports. Only the domain is sent; the address and password stay on this PC (`POST /api/v1/mail/autoconfig`).
 
 Then ask: "any new emails?", "read the one from the bank", "reply saying I'll be there", "move it to Archive" (`mail.list`, `mail.read`, `mail.send`, `mail.update`, `mail.folders`). Sending asks first (`communication.send` is `ask`).
 

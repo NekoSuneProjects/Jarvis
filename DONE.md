@@ -1116,6 +1116,8 @@ Implemented in the repository so far:
 - [x] Hardware sensors (LibreHardwareMonitor / KitsuMonitor bridge), NVIDIA GPU, crash history
 - [x] PC Care page
 - [x] Windows system folders and credential stores are never scanned, read or cleaned
+- [x] CCleaner-style per-program rules (game launchers, Star Citizen, VRChat, OBS, chat apps, VS Code, driver installers) and old logs / crash reports of all programs
+- [x] Leftover finder for any drive: D:, USB, mapped network drives and \\\\server\\share; scans report leftovers seen
 
 ## Voice fixes
 
@@ -1125,6 +1127,8 @@ Implemented in the repository so far:
 - [x] Wake word keeps listening while Jarvis thinks; saying "Hey Jarvis" again cancels the wait, and slow AI answers get "Still thinking" and a spoken timeout
 
 ## Accounts
+
+- [x] Thunderbird-style mail auto-fill (presets, provider autoconfig, ISPDB, MX, SRV, server guessing)
 
 - [x] Email over IMAP / SMTP: presets for Gmail, Yahoo, iCloud, Zoho, Fastmail, GMX, AOL, Proton Bridge, custom servers and SMTP relays
 - [x] Windows calendar: read every synced calendar and Outlook, add and remove events in a Jarvis calendar

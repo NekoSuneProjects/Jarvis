@@ -57,6 +57,9 @@ class _MailAccountsPanelState extends State<MailAccountsPanel> {
   final smtpPort = TextEditingController(text: '587');
   bool imapSecure = true;
   bool smtpSecure = false;
+  bool finding = false;
+  String? found;
+  String lastLookup = '';
 
   @override
   void initState() {
@@ -124,6 +127,58 @@ class _MailAccountsPanelState extends State<MailAccountsPanel> {
       store.showPopup(HudPopup(title: 'Mail account', body: _error(e), color: Hud.red, icon: Icons.error_outline));
     } finally {
       if (mounted) setState(() => saving = false);
+    }
+  }
+
+  /// Looks up the IMAP / SMTP settings for the address, like Thunderbird does.
+  Future<void> _autofill() async {
+    final address = email.text.trim();
+    if (!address.contains('@') || finding) return;
+    lastLookup = address;
+    setState(() {
+      finding = true;
+      found = 'Looking up the mail settings for ${address.split('@').last}...';
+    });
+    try {
+      final r = await store.client.postJson('/api/v1/mail/autoconfig', {'email': address});
+      final imap = r['imap'] as Map?;
+      final smtp = r['smtp'] as Map?;
+      final from = {
+        'preset': 'built-in settings',
+        'provider': 'your provider\'s own setup file',
+        'ispdb': 'the Thunderbird database',
+        'mx': 'where your mail is hosted',
+        'srv': 'your domain\'s DNS records',
+        'guess': 'trying the usual server names',
+      }[r['source']] ?? r['source'];
+      if (r['source'] == 'preset' && presets.containsKey(r['provider'])) {
+        provider = r['provider'].toString();
+      } else {
+        provider = imap == null ? 'smtp-only' : 'custom';
+        if (imap != null) {
+          imapHost.text = '${imap['host']}';
+          imapPort.text = '${imap['port']}';
+          imapSecure = imap['secure'] == true;
+        }
+        if (smtp != null) {
+          smtpHost.text = '${smtp['host']}';
+          smtpPort.text = '${smtp['port']}';
+          smtpSecure = smtp['secure'] == true;
+        }
+      }
+      final user = '${r['username'] ?? ''}';
+      username.text = user.toLowerCase() == address.toLowerCase() ? '' : user;
+      if (label.text.trim().isEmpty && r['displayName'] != null) label.text = '${r['displayName']}';
+      found = [
+        'Found ${r['displayName'] ?? r['domain']} from $from:',
+        if (imap != null) 'Reading: ${imap['host']}:${imap['port']} ${imap['secure'] == true ? 'TLS' : imap['starttls'] == true ? 'STARTTLS' : ''}',
+        if (smtp != null) 'Sending: ${smtp['host']}:${smtp['port']} ${smtp['secure'] == true ? 'TLS' : smtp['starttls'] == true ? 'STARTTLS' : ''}',
+        ...((r['notes'] as List?) ?? []).map((n) => '$n'),
+      ].join('\n');
+    } catch (e) {
+      found = _error(e);
+    } finally {
+      if (mounted) setState(() => finding = false);
     }
   }
 
@@ -198,7 +253,25 @@ class _MailAccountsPanelState extends State<MailAccountsPanel> {
             onChanged: (v) => setState(() => provider = v ?? provider),
           ),
           if (preset?['note'] != null) Padding(padding: const EdgeInsets.only(bottom: 6), child: Text('${preset!['note']}', style: _small)),
-          TextField(controller: email, style: _body, decoration: _field('Email address')),
+          Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            Expanded(
+              child: Focus(
+                // Leaving the address field fills in the servers by itself.
+                onFocusChange: (has) {
+                  if (!has && email.text.trim() != lastLookup) _autofill();
+                },
+                child: TextField(
+                  controller: email,
+                  style: _body,
+                  decoration: _field('Email address', hint: 'servers are filled in for you'),
+                  onSubmitted: (_) => _autofill(),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            HudButton(label: finding ? 'Finding...' : 'Auto-fill', icon: Icons.auto_fix_high, dense: true, onPressed: finding ? null : _autofill),
+          ]),
+          if (found != null) Padding(padding: const EdgeInsets.only(top: 4, bottom: 4), child: Text(found!, style: _small)),
           TextField(controller: password, style: _body, obscureText: true, decoration: _field('Password or app password', hint: 'kept encrypted in the Jarvis vault')),
           TextField(controller: label, style: _body, decoration: _field('Name (optional)', hint: 'Work, Personal...')),
           TextField(controller: fromName, style: _body, decoration: _field('Your name on sent mail (optional)')),

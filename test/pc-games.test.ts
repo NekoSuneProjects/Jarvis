@@ -282,3 +282,24 @@ test("Windows system folders and credential stores are never read", { skip: proc
   assert.equal((await inspectPath("C:\\Windows\\System32")).kind, "system");
   assert.ok(protectedPath("C:\\Windows\\Temp\\x.tmp"));
 });
+
+test("junk finder knows leftovers on any drive and keeps database logs", async () => {
+  const { classifyJunk, protectedPath } = await import("../src/computer/storage.js");
+  const now = Date.now();
+  const old = now - 120 * 86_400_000;
+  const fresh = now - 2 * 86_400_000;
+  assert.equal(classifyJunk("D:\\Games\\Foo\\crash.dmp", old, now), "crash dump");
+  assert.equal(classifyJunk("D:\\Games\\Foo\\crash.dmp", fresh, now), undefined);
+  assert.equal(classifyJunk("E:\\Tools\\App\\logs\\run.log", now - 40 * 86_400_000, now), "old log");
+  assert.equal(classifyJunk("E:\\Tools\\App\\run.log", now - 40 * 86_400_000, now), undefined, "outside log folders logs need 90 days");
+  assert.equal(classifyJunk("C:\\Users\\me\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Local Storage\\leveldb\\000003.log", old, now), undefined);
+  assert.equal(classifyJunk("C:\\Users\\me\\AppData\\Roaming\\App\\IndexedDB\\x\\LOG.old.log", old, now), undefined);
+  assert.equal(classifyJunk("\\\\nas\\share\\FOUND.000\\FILE0001.CHK", fresh, now), "disk check fragment");
+  assert.equal(classifyJunk("D:\\Work\\notes.txt", old, now), undefined);
+  assert.equal(classifyJunk("D:\\x\\upload.tmp", old, now), "temp file");
+  // Program Files is off limits unless a rule names a program's own logs; .txt only where a rule allows it.
+  assert.ok(protectedPath("C:\\Program Files (x86)\\Steam\\logs\\content_log.txt"));
+  assert.equal(protectedPath("C:\\Program Files (x86)\\Steam\\logs\\content_log.txt", { allowProgramFiles: true, allowExt: ["txt"] }), undefined);
+  assert.ok(protectedPath("C:\\Program Files (x86)\\Steam\\logs\\content_log.txt", { allowProgramFiles: true }));
+  assert.ok(protectedPath("C:\\Program Files\\WindowsApps\\x\\a.log", { allowProgramFiles: true }));
+});

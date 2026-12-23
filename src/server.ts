@@ -132,6 +132,7 @@ import { createGamesPlugin } from "./plugins/games-plugin.js";
 import { createStoragePlugin } from "./plugins/storage-plugin.js";
 import { createDevPlugin } from "./plugins/dev-plugin.js";
 import { MailAccounts, MAIL_PRESETS } from "./integrations/mail-accounts.js";
+import { autoconfig } from "./integrations/mail-autoconfig.js";
 import { VrChatService } from "./integrations/vrchat.js";
 import { createAccountsPlugin, startVrchatReminders } from "./plugins/accounts-plugin.js";
 import { CORE_VERSION } from "./plugins/manifest.js";
@@ -1033,6 +1034,14 @@ export async function createServer(initialAi: AiProvider) {
   const failed = (reply: any, error: unknown, code = 400) =>
     reply.code(code).send({ ok: false, error: error instanceof Error ? error.message : String(error) });
   app.get("/api/v1/mail/presets", async () => ({ presets: MAIL_PRESETS }));
+  // Thunderbird-style lookup of the IMAP / SMTP settings for an address (only the domain leaves this PC).
+  app.post<{ Body: { email?: string } }>("/api/v1/mail/autoconfig", async (request, reply) => {
+    try {
+      return { ok: true, ...(await autoconfig(String(request.body?.email ?? ""), MAIL_PRESETS)) };
+    } catch (error) {
+      return reply.code(400).send({ ok: false, error: error instanceof Error ? error.message : String(error) });
+    }
+  });
   app.get("/api/v1/mail/accounts", async () => ({ accounts: mailAccounts.publicList() }));
   app.post<{ Body: Record<string, any> }>("/api/v1/mail/accounts", async (request, reply) => {
     try {

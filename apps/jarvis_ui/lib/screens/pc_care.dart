@@ -27,7 +27,20 @@ class _PcCarePageState extends State<PcCarePage> {
   Map<String, dynamic>? crashes;
   final busy = <String>{};
   final chosen = <String>{};
+  final extras = <String>{};
   String scanPath = 'C:\\';
+  String? planRoot;
+
+  /// Opt-in cleanups: safe, but they cost something (slower game loads, songs downloading again...).
+  static const optIn = {
+    'shader-cache': 'Graphics shader caches',
+    'app-steam-shaders': 'Steam shader caches',
+    'app-vrchat-cache': 'VRChat avatar and world cache',
+    'spotify-cache': 'Spotify cache',
+    'dev-cache': 'npm / pip / NuGet caches',
+    'app-adobe-media-cache': 'Adobe media cache',
+    'old-installers': 'Old installers in Downloads',
+  };
 
   @override
   void initState() {
@@ -59,8 +72,17 @@ class _PcCarePageState extends State<PcCarePage> {
         if (result is Map) scan = result.cast<String, dynamic>();
       });
 
-  Future<void> _plan() => _run('plan', () async {
-        final result = await store.runTool('storage.cleanup.plan', {});
+  /// The whole PC (Windows-wide places and every program), or leftovers on one drive or share.
+  Future<void> _plan({String? root}) => _run('plan', () async {
+        planRoot = root;
+        final result = await store.runTool(
+            'storage.cleanup.plan',
+            root != null
+                ? {'roots': [root]}
+                : {
+                    if (extras.isNotEmpty) 'categories': ['general', 'programs', ...extras],
+                  },
+            root != null ? 'Looked for leftovers on $root' : 'Looked for junk');
         if (result is Map) {
           plan = result.cast<String, dynamic>();
           cleaned = null;
@@ -140,9 +162,20 @@ class _PcCarePageState extends State<PcCarePage> {
                   ),
                 ),
                 const SizedBox(width: 12),
-                Text('${d['freeGB']} GB free of ${d['totalGB']} GB',
+                Text(
+                    '${d['freeGB']} GB free of ${d['totalGB']} GB'
+                    '${d['kind'] != null && d['kind'] != 'local' ? ' · ${d['kind']}' : ''}'
+                    '${d['label'] != null ? ' · ${d['label']}' : ''}'
+                    '${d['share'] != null ? ' (${d['share']})' : ''}',
                     style: Hud.label),
                 const SizedBox(width: 12),
+                HudButton(
+                    label: 'Find leftovers',
+                    dense: true,
+                    onPressed: busy.contains('plan')
+                        ? null
+                        : () => _plan(root: d['drive'].toString())),
+                const SizedBox(width: 6),
                 HudButton(
                     label: 'Scan',
                     dense: true,
@@ -185,6 +218,25 @@ class _PcCarePageState extends State<PcCarePage> {
                 for (final f in ((scan!['files'] as List?) ?? []).take(8))
                   _row(Icons.insert_drive_file_outlined, f['path'].toString(),
                       f['size'].toString()),
+                if (((scan!['junk'] as Map?)?['files'] as num? ?? 0) > 0) ...[
+                  const Divider(color: Hud.faint),
+                  Text('Leftovers seen on the way: ${scan!['junk']['size']}',
+                      style: const TextStyle(color: Hud.amber, fontSize: 13)),
+                  for (final k in (scan!['junk']['kinds'] as List? ?? []))
+                    _row(Icons.auto_delete_outlined,
+                        '${k['kind']}: ${k['files']} files, e.g. ${(k['examples'] as List?)?.first ?? ''}',
+                        k['size'].toString()),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: HudButton(
+                        label: 'Plan cleanup of these leftovers',
+                        icon: Icons.playlist_add_check,
+                        dense: true,
+                        onPressed: busy.contains('plan')
+                            ? null
+                            : () => _plan(root: scan!['root'].toString())),
+                  ),
+                ],
                 for (final s in ((scan!['systemItems'] as List?) ?? []))
                   _row(Icons.info_outline, '${s['item']}: ${s['advice']}',
                       s['size'].toString()),
@@ -197,18 +249,42 @@ class _PcCarePageState extends State<PcCarePage> {
         trailing: _spinner(busy.contains('apply') ? 'apply' : 'plan'),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text(
-              'Temp files, caches and crash dumps only. Documents, text files, keys, '
-              'wallets and anything that looks like it holds passwords are never removed, '
-              'and every file is checked again just before it goes.',
+              'Like CCleaner: temp files, browser and app caches, every program\'s old logs, crash dumps '
+              'and crash reports (Steam, Star Citizen, Epic, Discord, OBS, VRChat, NVIDIA driver installers...). '
+              'Use Find leftovers on any drive (D:, USB, network) for its crash dumps, old logs and temp files. '
+              'Windows\' own folders are never touched; documents, text files, keys, wallets and anything '
+              'that looks like it holds passwords are never removed, and every file is checked again just before it goes.',
               style: TextStyle(color: Hud.dim, fontSize: 12)),
           const SizedBox(height: 8),
-          if (plan == null)
-            HudButton(
-                label: 'Find junk',
-                icon: Icons.search,
-                onPressed: busy.contains('plan') ? null : _plan)
-          else ...[
-            for (final c in (plan!['categories'] as List? ?? []))
+          if (plan == null) ...[
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final e in optIn.entries)
+                FilterChip(
+                  label: Text(e.value, style: const TextStyle(fontSize: 11)),
+                  selected: extras.contains(e.key),
+                  onSelected: (on) => setState(() => on ? extras.add(e.key) : extras.remove(e.key)),
+                ),
+            ]),
+            const SizedBox(height: 8),
+            Row(children: [
+              HudButton(
+                  label: busy.contains('plan') ? 'Looking (up to 2 minutes)...' : 'Find junk on this PC',
+                  icon: Icons.search,
+                  onPressed: busy.contains('plan') ? null : () => _plan()),
+            ]),
+          ] else ...[
+            if (planRoot != null)
+              Text('Leftovers on $planRoot', style: Hud.title.copyWith(fontSize: 13)),
+            for (final c in (plan!['categories'] as List? ?? [])) ...[
+              if (planRoot == null &&
+                  (c == (plan!['categories'] as List).first ||
+                      (plan!['categories'] as List)[(plan!['categories'] as List).indexOf(c) - 1]['group'] != c['group']))
+                Padding(
+                  padding: const EdgeInsets.only(top: 8, bottom: 2),
+                  child: Text(
+                      {'general': 'Windows-wide places', 'programs': 'Programs', 'found': 'Found on drives'}[c['group']] ?? '${c['group']}',
+                      style: Hud.title.copyWith(fontSize: 12, color: Hud.cyan)),
+                ),
               CheckboxListTile(
                 dense: true,
                 value: chosen.contains(c['id']),
@@ -220,9 +296,15 @@ class _PcCarePageState extends State<PcCarePage> {
                 title: Text('${c['label']} · ${c['size']}',
                     style: const TextStyle(color: Hud.text, fontSize: 13)),
                 subtitle: Text(
-                    '${c['files']} files${(c['kept'] as num? ?? 0) > 0 ? ', ${c['kept']} kept safe' : ''}. ${c['why']}',
+                    '${c['files']} files${(c['kept'] as num? ?? 0) > 0 ? ', ${c['kept']} kept safe' : ''}'
+                    '${c['partial'] == true ? ' (stopped at the time limit; run again for more)' : ''}. ${c['why']}',
                     style: const TextStyle(color: Hud.dim, fontSize: 11)),
               ),
+            ],
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Text('Total: ${plan!['total']}. Nothing has been removed yet.', style: Hud.label),
+            ),
             Row(children: [
               HudButton(
                   label: 'Clean selected',

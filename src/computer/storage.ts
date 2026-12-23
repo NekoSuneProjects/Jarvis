@@ -37,9 +37,12 @@ const PROTECTED_SEGMENTS = [
   /[\\/](keepass[^\\/]*|1password|bitwarden|lastpass|dashlane|keeper|enpass)([\\/]|$)/i,
   /[\\/](electrum|exodus|ethereum|bitcoin|monero|metamask|atomic|ledger live|trezor|wasabi ?wallet)([\\/]|$)/i,
   /[\\/](saved games|my games)([\\/]|$)/i,
-  /[\\/](windows[\\/]system32|windows[\\/]syswow64|windows[\\/]winsxs|program files[^\\/]*)([\\/]|$)/i,
+  /[\\/](windows[\\/]system32|windows[\\/]syswow64|windows[\\/]winsxs)([\\/]|$)/i,
   /[\\/]\.git([\\/]|$)/i
 ];
+
+/** Program folders: only logs, crash dumps and caches that a cleaning rule names are ever removed there. */
+const PROGRAM_FILES = /[\\/]program files[^\\/]*([\\/]|$)/i;
 
 /** Patterns that mark a file as holding secrets. */
 const SECRET_PATTERNS: Array<[string, RegExp]> = [
@@ -67,7 +70,8 @@ const SYSTEM_DIRS = [
   /^[a-z]:\\(windows|\$recycle\.bin|system volume information|\$winreagent|recovery|boot|\$sysreset|config\.msi|\$windows\.~bt|\$windows\.~ws|\$getcurrent|\$inplace\.~tr|perflogs|documents and settings|msocache|efi)(\\|$)/i,
   /\\appdata\\(roaming|local|locallow)\\microsoft\\(protect|credentials|crypto|systemcertificates|vault|windows\\clipsvc)(\\|$)/i,
   /^[a-z]:\\programdata\\microsoft\\(crypto|protect|windows defender|windows\\systemdata|diagnosis|network\\downloader)(\\|$)/i,
-  /^[a-z]:\\users\\(default|default user|all users)(\\|$)/i
+  /^[a-z]:\\users\\(default|default user|all users)(\\|$)/i,
+  /^[a-z]:\\program files[^\\]*\\(windowsapps|modifiablewindowsapps|windows defender[^\\]*|windows nt|common files\\microsoft shared)(\\|$)/i
 ];
 
 export function isSystemPath(target: string): boolean {
@@ -75,15 +79,23 @@ export function isSystemPath(target: string): boolean {
   return process.platform === "win32" && SYSTEM_DIRS.some((pattern) => pattern.test(normal));
 }
 
-export function protectedPath(file: string): string | undefined {
+export interface ProtectOptions {
+  /** A cleaning rule for a program's own logs or caches inside Program Files. */
+  allowProgramFiles?: boolean;
+  /** Extensions a rule may remove even though they are normally kept (Steam and OBS write logs as .txt). Content is still checked. */
+  allowExt?: string[];
+}
+
+export function protectedPath(file: string, options: ProtectOptions = {}): string | undefined {
   const normal = path.resolve(file);
   if (isSystemPath(normal)) return "a Windows system folder";
   for (const pattern of PROTECTED_SEGMENTS) if (pattern.test(normal)) return "in a protected folder";
+  if (!options.allowProgramFiles && PROGRAM_FILES.test(normal)) return "in a protected folder";
   const name = path.basename(normal).toLowerCase();
   // Explorer's own caches end in .db but are not databases of the user's.
   if (/^(thumbcache|iconcache)_[\w]+\.db$/.test(name) && /[\\/]microsoft[\\/]windows[\\/]explorer$/i.test(path.dirname(normal))) return undefined;
   const ext = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1) : "";
-  if (PROTECTED_EXTENSIONS.has(ext)) return `.${ext} files are always kept`;
+  if (PROTECTED_EXTENSIONS.has(ext) && !options.allowExt?.includes(ext)) return `.${ext} files are always kept`;
   if (/(password|passwd|secret|credential|wallet|seed|recovery|private|backup|keys?\b|2fa|otp|tax|invoice|passport|bank)/i.test(name)) return "the name suggests it is important";
   return undefined;
 }
@@ -101,7 +113,14 @@ export async function secretsIn(file: string, maxBytes = 256 * 1024): Promise<st
     for (const byte of sample.subarray(0, 4096)) if (byte === 9 || byte === 10 || byte === 13 || (byte >= 32 && byte < 127)) printable++;
     if (bytesRead && printable / Math.min(bytesRead, 4096) < 0.75) return undefined;
     const text = sample.toString("utf8");
-    for (const [label, pattern] of SECRET_PATTERNS) if (pattern.test(text)) return label;
+    for (const [label, pattern] of SECRET_PATTERNS) {
+      if (label === "card number") {
+        // Long IDs in logs look like card numbers; a real one passes the Luhn check.
+        if ([...text.matchAll(new RegExp(pattern.source, "g"))].some((m) => luhn(m[0]))) return label;
+        continue;
+      }
+      if (pattern.test(text)) return label;
+    }
     return undefined;
   } catch {
     return undefined;
@@ -110,9 +129,24 @@ export async function secretsIn(file: string, maxBytes = 256 * 1024): Promise<st
   }
 }
 
+export function luhn(value: string) {
+  const digits = value.replace(/\D/g, "");
+  if (digits.length < 13 || /^(\d)\1+$/.test(digits)) return false;
+  let sum = 0;
+  for (let i = 0; i < digits.length; i++) {
+    let d = Number(digits[digits.length - 1 - i]);
+    if (i % 2) {
+      d *= 2;
+      if (d > 9) d -= 9;
+    }
+    sum += d;
+  }
+  return sum % 10 === 0;
+}
+
 /** The full check for one file, run when planning and again just before removing it. */
-export async function checkFile(file: string): Promise<SafetyVerdict> {
-  const why = protectedPath(file);
+export async function checkFile(file: string, options: ProtectOptions = {}): Promise<SafetyVerdict> {
+  const why = protectedPath(file, options);
   if (why) return { safe: false, reason: why };
   let stat: import("node:fs").Stats;
   try {
@@ -128,11 +162,88 @@ export async function checkFile(file: string): Promise<SafetyVerdict> {
   return { safe: true };
 }
 
+// ------------------------------------------------------------ junk found anywhere
+
+/** Folders holding databases whose ".log" files are part of the data (Chrome LevelDB, IndexedDB...). */
+const DATABASE_DIRS = /[\\/](leveldb|indexeddb|local storage|session storage|databases?|transactions?|journals?|wal|blob_storage|sqlite)([\\/]|$)/i;
+const LOG_DIRS = /[\\/](logs?|logfiles?|logbackups|log backups|diagnostics?|traces?)([\\/]|$)/i;
+const CRASH_DIRS = /[\\/](crash ?dumps?|crash ?reports?|crashes|crashpad[\\/](reports|completed|pending|attachments)|dumps|minidumps?)([\\/]|$)/i;
+
+/** Cheap test on the path alone, so the finders only look closer at files that could be leftovers. */
+export function mightBeJunk(file: string) {
+  return /\.(dmp|mdmp|hdmp|log|etl|tmp|temp|chk)$|\.log\./i.test(file) || CRASH_DIRS.test(path.dirname(file) + path.sep);
+}
+
+export type JunkKind = "crash dump" | "crash report" | "old log" | "temp file" | "disk check fragment";
+
+/**
+ * Says whether a file on any drive (C:, D:, a USB or network drive) is the kind
+ * of leftover a cleaner removes: crash dumps, crash reports, old logs, stale temp
+ * files and chkdsk fragments. Only by name, place and age: protectedPath and the
+ * content check still decide whether it may go.
+ */
+export function classifyJunk(file: string, mtimeMs: number, now = Date.now()): JunkKind | undefined {
+  const dir = path.dirname(file);
+  const name = path.basename(file);
+  const days = (now - mtimeMs) / 86_400_000;
+  if (DATABASE_DIRS.test(dir + path.sep)) return undefined;
+  if (/^file\d{4}\.chk$/i.test(name) && /[\\/]found\.\d{3}$/i.test(dir)) return "disk check fragment";
+  if (/\.(dmp|mdmp|hdmp)$/i.test(name)) return days >= 7 ? "crash dump" : undefined;
+  if (CRASH_DIRS.test(dir + path.sep)) return days >= 14 && !/\.(exe|dll)$/i.test(name) ? "crash report" : undefined;
+  const isLog = /\.(log|etl)$|\.log\.(\d+|old|bak|prev)$|\.log\.\d{4}-?\d\d-?\d\d/i.test(name) && !/^\d+\.log$/i.test(name);
+  if (isLog) {
+    if (LOG_DIRS.test(dir + path.sep)) return days >= 30 ? "old log" : undefined;
+    return days >= 90 ? "old log" : undefined;
+  }
+  if (/\.(tmp|temp)$/i.test(name) || /^~.*\.tmp$/i.test(name)) return days >= 14 ? "temp file" : undefined;
+  return undefined;
+}
+
 // ------------------------------------------------------------ drives and big folders
 
-export async function drives(): Promise<Array<{ drive: string; totalGB: number; freeGB: number; usedPercent: number }>> {
+export interface DriveInfo {
+  drive: string;
+  totalGB: number;
+  freeGB: number;
+  usedPercent: number;
+  /** local, removable (USB), network, optical or ram. */
+  kind?: string;
+  label?: string;
+  /** For a network drive: the share it is mapped to. */
+  share?: string;
+}
+
+const DRIVE_KINDS: Record<number, string> = { 2: "removable", 3: "local", 4: "network", 5: "optical", 6: "ram" };
+
+/** Every drive: local disks, USB drives and mapped network drives. */
+export async function drives(): Promise<DriveInfo[]> {
+  if (process.platform === "win32") {
+    try {
+      const out = await powershell("Get-CimInstance Win32_LogicalDisk | Select-Object DeviceID,DriveType,ProviderName,VolumeName,Size,FreeSpace | ConvertTo-Json -Compress", {}, 20_000);
+      const parsed = JSON.parse(out.trim() || "[]");
+      const list: any[] = Array.isArray(parsed) ? parsed : [parsed];
+      const result: DriveInfo[] = [];
+      for (const d of list) {
+        const total = Number(d.Size) || 0;
+        if (!total) continue;
+        const free = Number(d.FreeSpace) || 0;
+        result.push({
+          drive: `${d.DeviceID}\\`,
+          totalGB: +(total / 1e9).toFixed(1),
+          freeGB: +(free / 1e9).toFixed(1),
+          usedPercent: Math.round((1 - free / total) * 100),
+          kind: DRIVE_KINDS[Number(d.DriveType)] ?? "other",
+          label: d.VolumeName || undefined,
+          share: d.ProviderName || undefined
+        });
+      }
+      if (result.length) return result;
+    } catch {
+      // Fall back to asking each letter.
+    }
+  }
   const roots = process.platform === "win32" ? "CDEFGHIJKLMNOPQRSTUVWXYZ".split("").map((d) => `${d}:\\`) : ["/"];
-  const out: Array<{ drive: string; totalGB: number; freeGB: number; usedPercent: number }> = [];
+  const out: DriveInfo[] = [];
   for (const root of roots) {
     try {
       const s = await fs.statfs(root);
@@ -156,6 +267,8 @@ export interface ScanResult {
   folders: Array<{ path: string; bytes: number; files: number }>;
   files: Array<{ path: string; bytes: number; modified: string }>;
   unreadable: number;
+  /** Leftovers seen on the way (crash dumps, old logs, stale temp files), safe kinds only. */
+  junk: { bytes: number; files: number; kinds: Array<{ kind: JunkKind; files: number; bytes: number; examples: string[] }> };
 }
 
 /** Walks a folder (without following links) and reports the biggest folders and files. */
@@ -170,6 +283,8 @@ export async function scanSizes(root: string, options: { seconds?: number; depth
   let scannedBytes = 0;
   let unreadable = 0;
   let complete = true;
+  const junk = new Map<JunkKind, { files: number; bytes: number; examples: string[] }>();
+  const now = Date.now();
   const base = path.resolve(root);
   if (isSystemPath(base)) throw new Error(`${base} is part of Windows: Jarvis does not read it. Scan a drive, Program Files, ProgramData or Users instead.`);
   const credit = (file: string, size: number) => {
@@ -220,6 +335,14 @@ export async function scanSizes(root: string, options: { seconds?: number; depth
         scannedFiles++;
         scannedBytes += size;
         credit(full, size);
+        const kind = classifyJunk(full, mtime, now);
+        if (kind && !protectedPath(full, { allowProgramFiles: true })) {
+          const entry = junk.get(kind) ?? { files: 0, bytes: 0, examples: [] };
+          entry.files++;
+          entry.bytes += size;
+          if (entry.examples.length < 3) entry.examples.push(full);
+          junk.set(kind, entry);
+        }
         if (biggest.length < top || size > biggest[biggest.length - 1].bytes) {
           biggest.push({ path: full, bytes: size, modified: mtime });
           biggest.sort((a, b) => b.bytes - a.bytes);
@@ -239,7 +362,12 @@ export async function scanSizes(root: string, options: { seconds?: number; depth
     seconds: Math.round((Date.now() - started) / 100) / 10,
     folders: sortedFolders,
     files: biggest.map((f) => ({ path: f.path, bytes: f.bytes, modified: new Date(f.modified).toISOString() })),
-    unreadable
+    unreadable,
+    junk: {
+      bytes: [...junk.values()].reduce((sum, j) => sum + j.bytes, 0),
+      files: [...junk.values()].reduce((sum, j) => sum + j.files, 0),
+      kinds: [...junk.entries()].map(([kind, v]) => ({ kind, ...v })).sort((a, b) => b.bytes - a.bytes)
+    }
   };
 }
 
@@ -258,6 +386,117 @@ export interface JunkCategory {
   match?: RegExp;
   /** Not picked unless asked for by name. */
   optIn?: boolean;
+  /** Decides per file instead of match and minAgeDays (the any-drive finder). */
+  test?: (file: string, mtimeMs: number) => boolean;
+  /** Skips files by path before reading their details (speed, for whole-drive walks). */
+  prefilter?: (file: string) => boolean;
+  /** Only the files directly in the folders, not in subfolders (Downloads). */
+  topLevelOnly?: boolean;
+  /** Where it shows in the plan: Windows-wide places, one program, or found on a drive. */
+  group?: "general" | "programs" | "found";
+  protect?: ProtectOptions;
+}
+
+/** Everything a cleaner can find on one folder or drive (D:, a USB stick, \\\\server\\share). */
+export function foundJunkCategory(root: string): JunkCategory {
+  const base = path.resolve(root);
+  return {
+    id: `found:${base}`,
+    label: `Leftovers on ${base}`,
+    why: "Crash dumps, crash reports, logs over 30 days old (90 outside log folders), temp files over 14 days old and chkdsk fragments, found by walking the drive.",
+    method: "delete",
+    minAgeDays: 0,
+    folders: [base],
+    test: (file, mtime) => classifyJunk(file, mtime) !== undefined,
+    prefilter: mightBeJunk,
+    group: "found",
+    protect: { allowProgramFiles: true }
+  };
+}
+
+async function exists(target: string) {
+  return fs.access(target).then(() => true, () => false);
+}
+
+function regValue(key: string, name: string): Promise<string | undefined> {
+  if (process.platform !== "win32") return Promise.resolve(undefined);
+  return new Promise((resolve) =>
+    execFile("reg.exe", ["query", key, "/v", name], { windowsHide: true, timeout: 5000 }, (error, stdout) => {
+      const match = !error && /REG_\w+\s+(.+)$/m.exec(String(stdout));
+      resolve(match ? match[1].trim() : undefined);
+    })
+  );
+}
+
+/** Steam's folder and every Steam library (other drives included). */
+export async function steamFolders(): Promise<{ root?: string; libraries: string[] }> {
+  const fromReg = (await regValue("HKCU\\Software\\Valve\\Steam", "SteamPath"))?.replace(/\//g, "\\");
+  const candidates = [fromReg, "C:\\Program Files (x86)\\Steam", "C:\\Program Files\\Steam"].filter(Boolean) as string[];
+  let root: string | undefined;
+  for (const c of candidates) if (await exists(path.join(c, "steamapps"))) { root = c; break; }
+  if (!root) return { libraries: [] };
+  const vdf = await fs.readFile(path.join(root, "steamapps", "libraryfolders.vdf"), "utf8").catch(() => "");
+  const libraries = new Set([root]);
+  for (const match of vdf.matchAll(/"path"\s+"([^"]+)"/g)) libraries.add(match[1].replace(/\\\\/g, "\\"));
+  return { root, libraries: [...libraries] };
+}
+
+/**
+ * Per-program rules in the spirit of CCleaner's application list: each one names a
+ * program's own logs, crash reports and caches. Only rules whose folders exist on
+ * this PC are offered.
+ */
+export async function programJunk(env: NodeJS.ProcessEnv = process.env): Promise<JunkCategory[]> {
+  const home = env.USERPROFILE ?? os.homedir();
+  const local = env.LOCALAPPDATA ?? path.join(home, "AppData", "Local");
+  const roaming = env.APPDATA ?? path.join(home, "AppData", "Roaming");
+  const localLow = path.join(home, "AppData", "LocalLow");
+  const programData = env.ProgramData ?? "C:\\ProgramData";
+  const pf = env.ProgramFiles ?? "C:\\Program Files";
+  const pf86 = env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)";
+  const systemDrive = `${env.SystemDrive ?? "C:"}\\`;
+  const chromiumCache = (dir: string) => ["Cache", "Code Cache", "GPUCache", "DawnCache", "DawnGraphiteCache", "DawnWebGPUCache"].map((c) => path.join(dir, c));
+  const steam = await steamFolders();
+  const letters = (await drives().catch(() => [])).filter((d) => d.kind !== "network" && d.kind !== "optical").map((d) => d.drive);
+  const scRoots = [path.join(pf, "Roberts Space Industries", "StarCitizen"), ...letters.flatMap((d) => [path.join(d, "Roberts Space Industries", "StarCitizen"), path.join(d, "Program Files", "Roberts Space Industries", "StarCitizen"), path.join(d, "Games", "Roberts Space Industries", "StarCitizen")])];
+  const scChannels = (await Promise.all([...new Set(scRoots)].map((r) => globDirs(r, [])))).flat();
+  const logs = "Its own log files over two weeks old; it writes new ones every time it runs.";
+  const crashes = "Crash reports and memory dumps it saved when it crashed, over a week old.";
+  const cache = "Its download and web cache; it rebuilds it.";
+  const rules: Array<Omit<JunkCategory, "method" | "group"> & { method?: JunkCategory["method"] }> = [
+    { id: "app-steam", label: "Steam: logs, crash dumps and web cache", why: `${logs} ${cache}`, minAgeDays: 14, protect: { allowProgramFiles: true, allowExt: ["txt"] }, match: /\.(txt|log|dmp|mdmp)$|^[0-9a-f]{16,}$|^f_[0-9a-f]+$|^data_\d$|^index$/i,
+      folders: steam.root ? [path.join(steam.root, "logs"), path.join(steam.root, "dumps"), path.join(steam.root, "appcache", "httpcache"), ...chromiumCache(path.join(local, "Steam", "htmlcache"))] : [] },
+    { id: "app-star-citizen", label: "Star Citizen and RSI Launcher: old logs and crash reports", why: "Backups of old Game.log files, crash reports and the launcher's logs and web cache. Game.log of the last session and your settings are kept.", minAgeDays: 7, protect: { allowProgramFiles: true },
+      folders: [...scChannels.flatMap((c) => [path.join(c, "logbackups"), path.join(c, "Crashes")]), path.join(roaming, "rsilauncher", "logs"), ...chromiumCache(path.join(roaming, "rsilauncher"))] },
+    { id: "app-epic", label: "Epic Games Launcher: logs, crashes and web cache", why: `${logs} ${cache}`, minAgeDays: 14,
+      folders: [path.join(local, "EpicGamesLauncher", "Saved", "Logs"), path.join(local, "EpicGamesLauncher", "Saved", "Crashes"), ...(await globDirs(path.join(local, "EpicGamesLauncher", "Saved"), [])).filter((d) => /webcache/i.test(d))] },
+    { id: "app-battlenet", label: "Battle.net: logs and cache", why: `${logs} ${cache}`, minAgeDays: 14, folders: [path.join(local, "Battle.net", "Cache"), path.join(local, "Battle.net", "Logs"), path.join(programData, "Battle.net", "Agent", "Logs")] },
+    { id: "app-ea", label: "EA app: logs", why: logs, minAgeDays: 14, folders: [path.join(local, "Electronic Arts", "EA Desktop", "Logs"), path.join(programData, "EA Desktop", "Logs")] },
+    { id: "app-ubisoft", label: "Ubisoft Connect: logs and crashes", why: `${logs} ${crashes}`, minAgeDays: 14, protect: { allowProgramFiles: true }, folders: [path.join(pf86, "Ubisoft", "Ubisoft Game Launcher", "logs"), path.join(pf86, "Ubisoft", "Ubisoft Game Launcher", "crashes")] },
+    { id: "app-gog", label: "GOG Galaxy: logs and web cache", why: `${logs} ${cache}`, minAgeDays: 14, folders: [path.join(programData, "GOG.com", "Galaxy", "logs"), path.join(programData, "GOG.com", "Galaxy", "webcache")] },
+    { id: "app-vrchat", label: "VRChat: old output logs", why: "VRChat writes a new output_log every session. Logs over two weeks old go (VRCX keeps its own history in its database).", minAgeDays: 14, protect: { allowExt: ["txt"] }, match: /^output_log_.*\.txt$/i, topLevelOnly: true, folders: [path.join(localLow, "VRChat", "VRChat")] },
+    { id: "app-obs", label: "OBS Studio: old logs and crash reports", why: `${logs} ${crashes}`, minAgeDays: 14, protect: { allowExt: ["txt"] }, match: /\.(txt|log)$/i, folders: [path.join(roaming, "obs-studio", "logs"), path.join(roaming, "obs-studio", "crashes")] },
+    { id: "app-discord", label: "Discord: logs and GPU cache", why: `${logs} ${cache}`, minAgeDays: 7, folders: [path.join(roaming, "discord", "GPUCache"), path.join(roaming, "discord", "DawnCache"), path.join(roaming, "discord", "logs"), path.join(local, "Discord", "logs")] },
+    { id: "app-slack", label: "Slack: logs and cache", why: `${logs} ${cache}`, minAgeDays: 7, folders: [...chromiumCache(path.join(roaming, "Slack")), path.join(roaming, "Slack", "logs")] },
+    { id: "app-teams", label: "Microsoft Teams: logs and cache", why: `${logs} ${cache}`, minAgeDays: 7, folders: [path.join(local, "Packages", "MSTeams_8wekyb3d8bbwe", "LocalCache", "Microsoft", "MSTeams", "Logs"), ...chromiumCache(path.join(local, "Packages", "MSTeams_8wekyb3d8bbwe", "LocalCache", "Microsoft", "MSTeams", "EBWebView", "Default"))] },
+    { id: "app-zoom", label: "Zoom: logs", why: logs, minAgeDays: 14, folders: [path.join(roaming, "Zoom", "logs")] },
+    { id: "app-vscode", label: "VS Code: logs and old extension downloads", why: "Old session logs and extension packages it already installed.", minAgeDays: 14, folders: [path.join(roaming, "Code", "logs"), path.join(roaming, "Code", "CachedExtensionVSIXs"), path.join(roaming, "Code", "GPUCache")] },
+    { id: "app-unity", label: "Unity: old editor and hub logs", why: logs, minAgeDays: 14, match: /\.log$/i, folders: [path.join(local, "Unity", "Editor"), path.join(roaming, "UnityHub", "logs")] },
+    { id: "app-java", label: "Java: applet and Web Start cache", why: cache, minAgeDays: 7, folders: [path.join(localLow, "Sun", "Java", "Deployment", "cache")] },
+    { id: "app-nvidia", label: "NVIDIA and AMD: old driver installers", why: "Driver packages already installed: the NVIDIA app's downloads and the files the installers unpack to C:\\NVIDIA and C:\\AMD. New drivers download again when needed.", minAgeDays: 14,
+      protect: { allowExt: ["xml", "json", "txt", "ini", "cfg", "inf", "cat", "log1"] },
+      folders: [path.join(programData, "NVIDIA Corporation", "Downloader"), path.join(systemDrive, "NVIDIA"), path.join(systemDrive, "AMD")] },
+    { id: "app-adobe-media-cache", label: "Adobe: media cache", why: "Premiere and After Effects preview files; they are made again when a project opens (slower first open).", minAgeDays: 7, optIn: true, folders: [path.join(roaming, "Adobe", "Common", "Media Cache Files"), path.join(roaming, "Adobe", "Common", "Media Cache")] },
+    { id: "app-vrchat-cache", label: "VRChat: avatar and world cache", why: "Downloaded avatars and worlds; they download again when you meet them (slower loading for a while).", minAgeDays: 3, optIn: true, folders: [path.join(localLow, "VRChat", "VRChat", "Cache-WindowsPlayer")] },
+    { id: "app-steam-shaders", label: "Steam: game shader caches (all libraries)", why: "Pre-built game shaders on every Steam drive; games rebuild them (stutter at first).", minAgeDays: 14, optIn: true, protect: { allowProgramFiles: true }, folders: steam.libraries.map((l) => path.join(l, "steamapps", "shadercache")) }
+  ];
+  const present: JunkCategory[] = [];
+  for (const rule of rules) {
+    const folders: string[] = [];
+    for (const folder of rule.folders) if (await exists(folder)) folders.push(folder);
+    if (folders.length) present.push({ ...rule, method: rule.method ?? "delete", group: "programs", folders });
+  }
+  return present;
 }
 
 function globDirs(parent: string, inner: string[]): Promise<string[]> {
@@ -268,6 +507,28 @@ function globDirs(parent: string, inner: string[]): Promise<string[]> {
 }
 
 export async function junkCategories(env: NodeJS.ProcessEnv = process.env): Promise<JunkCategory[]> {
+  const general = await generalJunk(env);
+  return [...general, ...(await programJunk(env).catch(() => [])), oldLogsCategory(env)];
+}
+
+/** Old logs, crash dumps and crash reports of every program, in AppData, ProgramData and Program Files. */
+function oldLogsCategory(env: NodeJS.ProcessEnv): JunkCategory {
+  const home = env.USERPROFILE ?? os.homedir();
+  return {
+    id: "old-logs",
+    label: "Old logs and crash reports (all programs)",
+    why: "Every program's log files over 30 days old, crash dumps and crash reports, in AppData, ProgramData and Program Files. Databases' own log files are left alone.",
+    method: "delete",
+    minAgeDays: 0,
+    folders: [env.LOCALAPPDATA ?? path.join(home, "AppData", "Local"), env.APPDATA ?? path.join(home, "AppData", "Roaming"), path.join(home, "AppData", "LocalLow"), env.ProgramData ?? "C:\\ProgramData", env.ProgramFiles ?? "C:\\Program Files", env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)"],
+    test: (file, mtime) => classifyJunk(file, mtime) !== undefined,
+    prefilter: mightBeJunk,
+    group: "general",
+    protect: { allowProgramFiles: true }
+  };
+}
+
+async function generalJunk(env: NodeJS.ProcessEnv): Promise<JunkCategory[]> {
   const local = env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local");
   const roaming = env.APPDATA ?? path.join(os.homedir(), "AppData", "Roaming");
   const programData = env.ProgramData ?? "C:\\ProgramData";
@@ -309,8 +570,8 @@ export async function junkCategories(env: NodeJS.ProcessEnv = process.env): Prom
       path.join(local, "npm-cache"), path.join(roaming, "npm-cache"), path.join(local, "pip", "Cache"), path.join(local, "Yarn", "Cache"),
       path.join(local, "NuGet", "v3-cache"), path.join(local, "pnpm-cache"), path.join(home, ".gradle", "caches")
     ], optIn: true },
-    { id: "old-installers", label: "Old installers in Downloads", why: "Setup files over 30 days old. Your own files, so they go to the Recycle Bin and can be restored.", method: "recycle", minAgeDays: 30, folders: [path.join(home, "Downloads")], match: /\.(exe|msi|msix|msixbundle|appx)$/i, optIn: true }
-  ];
+    { id: "old-installers", label: "Old installers in Downloads", why: "Setup files over 30 days old. Your own files, so they go to the Recycle Bin and can be restored.", method: "recycle", minAgeDays: 30, folders: [path.join(home, "Downloads")], match: /\.(exe|msi|msix|msixbundle|appx)$/i, optIn: true, topLevelOnly: true }
+  ].map((c): JunkCategory => ({ group: "general", ...c } as JunkCategory));
 }
 
 /** Big things that are not junk but often surprise people; reported, never removed. */
@@ -346,57 +607,86 @@ export interface PlannedFile {
 export interface CleanupPlan {
   id: string;
   created: number;
-  categories: Array<{ id: string; label: string; why: string; method: "delete" | "recycle"; partial: boolean; bytes: number; files: number; kept: number; keptReasons: Record<string, number> }>;
+  categories: Array<{ id: string; label: string; why: string; group: string; method: "delete" | "recycle"; partial: boolean; bytes: number; files: number; kept: number; keptReasons: Record<string, number> }>;
   files: Map<string, PlannedFile[]>;
+  definitions: Map<string, JunkCategory>;
   totalBytes: number;
 }
 
 async function collect(folder: string, category: JunkCategory, deadline: number, into: PlannedFile[], kept: Record<string, number>) {
   const minMtime = Date.now() - category.minAgeDays * 86_400_000;
   const stack = [folder];
-  while (stack.length && Date.now() < deadline && into.length < 200_000) {
-    const dir = stack.pop()!;
+  let active = 0;
+  const visit = async (dir: string) => {
     let entries: import("node:fs").Dirent[];
     try {
       entries = await fs.readdir(dir, { withFileTypes: true });
     } catch {
-      continue;
+      return;
     }
     for (const entry of entries) {
       const full = path.join(dir, entry.name);
       if (entry.isSymbolicLink()) continue;
-      if (entry.isDirectory() && isSystemPath(full)) continue;
       if (entry.isDirectory()) {
         // Downloads is scanned only at the top level: subfolders are the user's.
-        if (category.id !== "old-installers") stack.push(full);
+        if (!category.topLevelOnly && !isSystemPath(full)) stack.push(full);
         continue;
       }
       if (!entry.isFile() || (category.match && !category.match.test(entry.name))) continue;
+      if (category.prefilter && !category.prefilter(full)) continue;
       const stat = await fs.stat(full).catch(() => null);
       if (!stat) continue;
+      if (category.test && !category.test(full, stat.mtimeMs)) continue;
       if (stat.mtimeMs > minMtime) {
         kept["too new"] = (kept["too new"] ?? 0) + 1;
         continue;
       }
-      const why = protectedPath(full);
+      const why = protectedPath(full, category.protect);
       if (why) {
         kept[why] = (kept[why] ?? 0) + 1;
         continue;
       }
       into.push({ path: full, bytes: stat.size, mtime: stat.mtimeMs });
     }
-  }
+  };
+  // Several folders are read at once: much faster on big drives and network shares.
+  const worker = async () => {
+    while (Date.now() < deadline && into.length < 200_000) {
+      const dir = stack.pop();
+      if (dir === undefined) {
+        if (!active) return;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        continue;
+      }
+      active++;
+      try {
+        await visit(dir);
+      } finally {
+        active--;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: 12 }, worker));
 }
 
 export class StorageCleaner {
   private plans = new Map<string, CleanupPlan>();
 
   /** Looks through the junk places and lists what could go. Removes nothing. */
-  async plan(options: { categories?: string[]; seconds?: number } = {}): Promise<CleanupPlan> {
+  async plan(options: { categories?: string[]; roots?: string[]; seconds?: number } = {}): Promise<CleanupPlan> {
     const all = await junkCategories();
-    const chosen = options.categories?.length ? all.filter((c) => options.categories!.includes(c.id)) : all.filter((c) => !c.optIn);
-    const end = Date.now() + (options.seconds ?? 60) * 1000;
-    const plan: CleanupPlan = { id: randomUUID().slice(0, 8), created: Date.now(), categories: [], files: new Map(), totalBytes: 0 };
+    const found: JunkCategory[] = [];
+    for (const root of options.roots ?? []) {
+      if (isSystemPath(root)) throw new Error(`${path.resolve(root)} is part of Windows: Jarvis does not clean it. Use Windows Disk Cleanup for Windows' own files.`);
+      found.push(foundJunkCategory(root));
+    }
+    // A drive given on its own means just that drive; named categories pick those; otherwise all the default ones.
+    const named = options.categories?.length ? all.filter((c) => options.categories!.includes(c.id) || (!c.optIn && options.categories!.includes(c.group ?? ""))) : found.length ? [] : all.filter((c) => !c.optIn);
+    const chosen = [...named, ...found];
+    if (!chosen.length) throw new Error(`No such cleanup category. Categories here: ${all.map((c) => c.id).join(", ")}`);
+    const end = Date.now() + (options.seconds ?? (found.length ? 180 : 120)) * 1000;
+    const plan: CleanupPlan = { id: randomUUID().slice(0, 8), created: Date.now(), categories: [], files: new Map(), definitions: new Map(chosen.map((c) => [c.id, c])), totalBytes: 0 };
+    const planned = new Set<string>();
     for (const [index, category] of chosen.entries()) {
       const files: PlannedFile[] = [];
       const kept: Record<string, number> = {};
@@ -407,7 +697,11 @@ export class StorageCleaner {
       // Text-like small files are read now, so the plan shows what will be kept.
       const checked: PlannedFile[] = [];
       for (const file of files) {
-        if (file.bytes <= 2 * 1024 * 1024 && /\.(log|tmp|bak|old|out)$/i.test(file.path)) {
+        // A file two rules both name (a program's logs, and all old logs) counts once.
+        const key = file.path.toLowerCase();
+        if (planned.has(key)) continue;
+        planned.add(key);
+        if (file.bytes <= 2 * 1024 * 1024 && /\.(log|tmp|bak|old|out|txt|xml|json|ini|cfg)$/i.test(file.path)) {
           const secret = await secretsIn(file.path);
           if (secret) {
             kept[`holds a ${secret}`] = (kept[`holds a ${secret}`] ?? 0) + 1;
@@ -419,7 +713,8 @@ export class StorageCleaner {
       const bytes = checked.reduce((sum, f) => sum + f.bytes, 0);
       plan.files.set(category.id, checked);
       plan.totalBytes += bytes;
-      plan.categories.push({ id: category.id, label: category.label, why: category.why, method: category.method, partial, bytes, files: checked.length, kept: Object.values(kept).reduce((a, b) => a + b, 0), keptReasons: kept });
+      if (!checked.length && !Object.keys(kept).length && category.group === "programs") continue;
+      plan.categories.push({ id: category.id, label: category.label, why: category.why, group: category.group ?? "general", method: category.method, partial, bytes, files: checked.length, kept: Object.values(kept).reduce((a, b) => a + b, 0), keptReasons: kept });
     }
     this.plans.set(plan.id, plan);
     // Plans go stale: only the last few are kept, for 30 minutes.
@@ -438,7 +733,7 @@ export class StorageCleaner {
   async apply(id: string, categories?: string[], options: { stopped?: () => boolean } = {}) {
     const plan = this.plans.get(id);
     if (!plan) throw new Error("That cleanup plan has expired. Make a new one with storage.cleanup.plan.");
-    const definitions = new Map((await junkCategories()).map((c) => [c.id, c]));
+    const definitions = plan.definitions;
     const results: Array<{ id: string; label: string; removed: number; freedBytes: number; skipped: Record<string, number> }> = [];
     for (const entry of plan.categories) {
       if (categories?.length && !categories.includes(entry.id)) continue;
@@ -462,7 +757,7 @@ export class StorageCleaner {
           skip("changed since the plan");
           continue;
         }
-        const verdict = await checkFile(file.path);
+        const verdict = await checkFile(file.path, definitions.get(entry.id)?.protect);
         if (!verdict.safe) {
           skip(verdict.reason ?? "protected");
           continue;
@@ -489,7 +784,9 @@ export class StorageCleaner {
         }
       }
       // Empty folders left in temp places are tidied too (never in Downloads).
-      if (method === "delete") for (const folder of definitions.get(entry.id)?.folders ?? []) await removeEmptyDirs(folder, true);
+      // Not for the finders that walk whole drives or all of AppData: empty folders there may be yours or a program's.
+      const definition = definitions.get(entry.id);
+      if (method === "delete" && definition && !definition.test) for (const folder of definition.folders) await removeEmptyDirs(folder, true);
       results.push({ id: entry.id, label: entry.label, removed, freedBytes: freed, skipped });
     }
     this.plans.delete(id);
@@ -605,7 +902,7 @@ export async function inspectPath(target: string) {
     }
   }
   const categories = await junkCategories();
-  const knownJunk = categories.find((c) => c.folders.some((f) => full.toLowerCase().startsWith(path.resolve(f).toLowerCase())));
+  const knownJunk = categories.filter((c) => !c.test).find((c) => c.folders.some((f) => full.toLowerCase().startsWith(path.resolve(f).toLowerCase())));
   return {
     path: full,
     kind: "folder",
@@ -613,6 +910,7 @@ export async function inspectPath(target: string) {
     files: scan.scannedFiles,
     newestChange: newest ? new Date(newest).toISOString() : null,
     knownJunk: knownJunk ? { category: knownJunk.id, label: knownJunk.label, why: knownJunk.why } : null,
+    leftovers: scan.junk.files ? scan.junk : null,
     protectedFolder: protectedPath(path.join(full, "x.bin")) ?? null,
     protectedFiles,
     filesWithSecrets: sensitive,
