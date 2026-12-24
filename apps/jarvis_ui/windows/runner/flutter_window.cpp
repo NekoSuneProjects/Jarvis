@@ -51,6 +51,16 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  // Closing the window ends the UI at once with exit code 0. Jarvis keeps nothing
+  // unsaved in the window (the Core holds all data), and letting the audio and
+  // WebView2 plugins tear down crashes on the way out (0xC000041D, 0xC0000005),
+  // which the launcher would report as a failure. In the tray, the Core keeps running.
+  if (message == WM_CLOSE) {
+    ShowWindow(hwnd, SW_HIDE);
+    TerminateProcess(GetCurrentProcess(), 0);
+    return 0;
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

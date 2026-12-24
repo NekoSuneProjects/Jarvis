@@ -61,62 +61,96 @@ let ui;
 let tray;
 let trayAction;
 let exitCode = 1;
+let quitting = false;
+let resolveQuit;
+const quit = new Promise((resolve) => (resolveQuit = resolve));
+// The Jarvis UI: nekosune_jarvis_ui.exe on Windows, nekosune_jarvis_ui on Linux.
+const program = join(cwd, process.platform === "win32" ? "nekosune_jarvis_ui.exe" : "nekosune_jarvis_ui");
+let background = false; // true while a tray icon keeps the Core running without a window
+
+/** Opens the Jarvis window, unless it is already open. */
+function openUi() {
+  if (ui && ui.exitCode === null && ui.signalCode === null) return;
+  const child = (ui = spawn(program, [], { cwd, stdio: "inherit" }));
+  child.once("exit", (code, signal) => {
+    if (code) appendFileSync(log, `${new Date().toISOString()} The Jarvis window closed with code ${code} (0x${(code >>> 0).toString(16).toUpperCase()})${signal ? `, signal ${signal}` : ""}\n`);
+    // With a tray icon, closing the window leaves Jarvis running in the background.
+    if (!test && !quitting && !background) resolveQuit("closed");
+  });
+}
+
 try {
   process.chdir(test ? mkdtempSync(resolve(tmpdir(), "jarvis-test-")) : home);
   if (!existsSync(".env"))
     copyFileSync(example, ".env", constants.COPYFILE_EXCL);
   const { config } = await import("./dist/config.js");
-  const { createAiProvider } = await import("./dist/ai/factory.js");
-  const { createServer } = await import("./dist/server.js");
-  server = await createServer(createAiProvider());
-  await server.listen({ host: config.host, port: config.port });
 
-  // The Jarvis UI: nekosune_jarvis_ui.exe on Windows, nekosune_jarvis_ui on Linux.
-  const program = process.platform === "win32" ? "nekosune_jarvis_ui.exe" : "nekosune_jarvis_ui";
-  ui = spawn(resolve(cwd, program), [], {
-    cwd,
-    stdio: "inherit",
-  });
-  const closed = once(ui, "exit");
-  if (test) {
-    await Promise.race([
-      delay(5000),
-      closed.then(([code, signal]) => {
-        const hex = typeof code === "number" ? ` 0x${(code >>> 0).toString(16).toUpperCase()}` : "";
-        throw Error(`UI exited early (exit code ${code}${hex}${signal ? `, signal ${signal}` : ""})`);
-      }),
-    ]);
-    const response = await fetch(`http://127.0.0.1:${config.port}/health`, {
-      signal: AbortSignal.timeout(20000),
-    });
-    if (!response.ok) throw Error(`Core health check failed (${response.status})`);
+  // Already running (opened twice): show its window instead of starting a second Core.
+  const running = test
+    ? null
+    : await fetch(`http://127.0.0.1:${config.port}/health`, { signal: AbortSignal.timeout(1500) })
+        .then((response) => response.json())
+        .catch(() => null);
+  if (running?.service === "nekosune-jarvis") {
+    const shown = await fetch(`http://127.0.0.1:${config.port}/api/v1/desktop/open`, { method: "POST", signal: AbortSignal.timeout(3000) })
+      .then((response) => response.ok)
+      .catch(() => false);
+    if (!shown) spawn(program, [], { cwd, detached: true, stdio: "ignore" }).unref();
     exitCode = 0;
   } else {
-    if (process.platform === "win32" && config.tray && !config.headless) {
-      const { startTray } = await import("./dist/windows/tray.js");
-      const { openUrl } = await import("./dist/utils/launch.js");
-      const close = (action) => {
-        trayAction = action;
-        ui.kill();
-      };
-      tray = startTray({
-        title: `${config.assistantName} - Jarvis on port ${config.port}`,
-        iconPath: config.trayIcon,
-        onOpen: config.trayOpen
-          ? () => openUrl(config.trayOpen).catch(console.warn)
-          : undefined,
-        onRestart: () => close("restart"),
-        onQuit: () => close("quit"),
+    // The window opens straight away; its boot intro waits while the Core loads.
+    openUi();
+    const closed = once(ui, "exit");
+    const { createAiProvider } = await import("./dist/ai/factory.js");
+    const { createServer } = await import("./dist/server.js");
+    server = await createServer(createAiProvider());
+    // Opening Jarvis again while it runs asks this launcher to show the window (this PC only).
+    server.post("/api/v1/desktop/open", async (request, reply) => {
+      const address = request.socket.remoteAddress ?? "";
+      if (!["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(address)) return reply.code(403).send({ ok: false });
+      openUi();
+      return { ok: true };
+    });
+    await server.listen({ host: config.host, port: config.port });
+
+    if (test) {
+      await Promise.race([
+        delay(5000),
+        closed.then(([code, signal]) => {
+          const hex = typeof code === "number" ? ` 0x${(code >>> 0).toString(16).toUpperCase()}` : "";
+          throw Error(`UI exited early (exit code ${code}${hex}${signal ? `, signal ${signal}` : ""})`);
+        }),
+      ]);
+      const response = await fetch(`http://127.0.0.1:${config.port}/health`, {
+        signal: AbortSignal.timeout(20000),
       });
+      if (!response.ok) throw Error(`Core health check failed (${response.status})`);
+    } else {
+      // The desktop app always lives in the tray on Windows (JARVIS_TRAY is for a Core run on its own).
+      if (process.platform === "win32" && process.env.JARVIS_DESKTOP_TRAY !== "false") {
+        const { startTray } = await import("./dist/windows/tray.js");
+        tray = startTray({
+          title: `${config.assistantName} - Jarvis on port ${config.port}`,
+          iconPath: config.trayIcon,
+          onOpen: openUi,
+          onRestart: () => resolveQuit("restart"),
+          onQuit: () => resolveQuit("quit"),
+        });
+        background = true;
+      }
+      // A window closed before the tray was up still counts as closing Jarvis.
+      if (!background && ui.exitCode !== null) resolveQuit("closed");
+      trayAction = await quit;
     }
-    const [code] = await closed;
-    exitCode = trayAction ? 0 : (code ?? 1);
+    exitCode = 0;
   }
 } catch (error) {
   appendFileSync(log, new Date().toISOString() + " " + error.stack + "\n");
 } finally {
+  // Quitting stops everything: the window, the tray icon and the Core.
+  quitting = true;
   tray?.stop();
-  if (test && ui?.pid && ui.exitCode === null) ui.kill();
+  if (ui?.pid && ui.exitCode === null) ui.kill();
   // The UI's open connections can hold close() for minutes: do not wait on them.
   await Promise.race([server?.close(), delay(5000)]);
 }

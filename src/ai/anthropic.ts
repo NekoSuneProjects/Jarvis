@@ -1,4 +1,5 @@
-import Anthropic from "@anthropic-ai/sdk";
+// The SDK loads on first use, so the Core starts faster.
+import type Anthropic from "@anthropic-ai/sdk";
 import { modelEntry, settingsFor, type AiSettings } from "./settings.js";
 import type {
   AiModelInfo,
@@ -57,8 +58,9 @@ export class AnthropicProvider implements AiProvider {
 
   // Created on first use: without AI_API_KEY the SDK reads ANTHROPIC_API_KEY or an
   // `ant auth login` profile, and a missing credential should fail a request, not startup.
-  private sdk(): Anthropic {
-    this.client ??= new Anthropic({
+  private async sdk(): Promise<Anthropic> {
+    const { default: AnthropicClient } = await import("@anthropic-ai/sdk");
+    this.client ??= new AnthropicClient({
       ...(this.settings.apiKey ? { apiKey: this.settings.apiKey } : {}),
       baseURL: this.settings.baseUrl,
       timeout: this.settings.timeoutMs,
@@ -134,7 +136,7 @@ export class AnthropicProvider implements AiProvider {
     ];
     const { system, messages } = this.wire(withSystemPrompt(request.messages, options.systemPrompt));
 
-    const stream = this.sdk().beta.messages.stream({
+    const stream = (await this.sdk()).beta.messages.stream({
       model,
       max_tokens: options.maxTokens ?? DEFAULT_MAX_TOKENS,
       ...(system ? { system } : {}),
@@ -213,7 +215,7 @@ export class AnthropicProvider implements AiProvider {
 
   async vision(prompt: string, images: VisionImage[], model?: string): Promise<ChatResponse> {
     const chosen = model ?? this.settings.model;
-    const message = await this.sdk().messages.create({
+    const message = await (await this.sdk()).messages.create({
       model: chosen,
       max_tokens: settingsFor(this.settings, chosen).maxTokens ?? DEFAULT_MAX_TOKENS,
       messages: [
@@ -243,7 +245,7 @@ export class AnthropicProvider implements AiProvider {
 
   async models(): Promise<AiModelInfo[]> {
     const models: AiModelInfo[] = [];
-    for await (const model of this.sdk().models.list()) {
+    for await (const model of (await this.sdk()).models.list()) {
       models.push({ id: model.id, created: Math.floor(Date.parse(model.created_at) / 1000) });
     }
     return models;
@@ -251,7 +253,7 @@ export class AnthropicProvider implements AiProvider {
 
   async health(): Promise<{ ok: boolean; detail?: string }> {
     try {
-      await this.sdk().models.list({ limit: 1 });
+      await (await this.sdk()).models.list({ limit: 1 });
       return { ok: true };
     } catch (error) {
       return { ok: false, detail: error instanceof Error ? error.message : "Unknown error" };

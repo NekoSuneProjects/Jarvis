@@ -84,7 +84,7 @@ class _SoundSettingsState extends State<_SoundSettings> {
                       style: TextStyle(color: Hud.text, fontSize: 13)),
                   onChanged: (v) => _save({'enabled': v}),
                 ),
-                Text('Music file (your own MP3, WAV, OGG, M4A or FLAC)',
+                Text('Music: a file on this PC, or a link (Nextcloud share link, Dropbox or a direct MP3 link)',
                     style: Hud.label),
                 Row(children: [
                   Expanded(
@@ -94,7 +94,7 @@ class _SoundSettingsState extends State<_SoundSettings> {
                       decoration: InputDecoration(
                           isDense: true,
                           hintText:
-                              r'C:\Users\you\Music\intro.mp3, or leave empty for data\sounds\startup.mp3'),
+                              r'C:\Users\you\Music\intro.mp3, or https://cloud.example.com/s/AbCd123'),
                       onSubmitted: (v) =>
                           _save({'sound': v.trim().isEmpty ? null : v.trim()}),
                     ),

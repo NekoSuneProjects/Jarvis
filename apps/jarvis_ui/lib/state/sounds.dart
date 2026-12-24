@@ -145,10 +145,15 @@ class JarvisSounds {
     final query = [if (kind != null) 'kind=$kind', if (force) 'preview=1'];
     // A morning briefing fetches headlines and weather first, so the music
     // starts while the Core puts it together.
+    var repeats = false;
     final textFuture = client
         .getJson('/api/v1/startup/greeting'
             '${query.isEmpty ? '' : '?${query.join('&')}'}')
-        .then((r) => '${r['text'] ?? ''}'.trim())
+        .then((r) {
+          // The welcome line repeats, so its spoken audio can be kept.
+          repeats = r['kind'] == 'welcome';
+          return '${r['text'] ?? ''}'.trim();
+        })
         .then((t) => t.isEmpty ? fallback : t)
         .catchError((_) => fallback);
     if (config?['enabled'] == false && !force) {
@@ -162,7 +167,7 @@ class JarvisSounds {
     final speechAudio = textFuture.then((text) {
       onText?.call(text);
       return speak
-          ? client.speechAudio(text).catchError((_) => null)
+          ? client.speechAudio(text, cache: repeats).catchError((_) => null)
           : Future<(Uint8List, String)?>.value(null);
     });
 

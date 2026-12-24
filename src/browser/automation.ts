@@ -1,6 +1,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { chromium, firefox, type Browser, type BrowserContext, type Page } from "playwright-core";
+import type { Browser, BrowserContext, Page } from "playwright-core";
+// Heavy libraries load on first use, so the Core starts faster.
+const playwright = () => import("playwright-core");
 import { config } from "../config.js";
 
 export type BrowserEngine = "chromium" | "firefox";
@@ -180,6 +182,7 @@ export class BrowserAutomation {
     if (this.appUrl === url && this.context) return { ok: true, attached: true, already: true };
     if (this.attaching) await this.attaching.catch(() => {});
     const attach = (async () => {
+      const { chromium } = await playwright();
       const browser = await chromium.connectOverCDP(url, { timeout: 10_000 });
       const context = browser.contexts()[0];
       if (!context) {
@@ -247,6 +250,7 @@ export class BrowserAutomation {
   private async ensureContext(): Promise<BrowserContext> {
     if (this.attaching) await this.attaching.catch(() => {});
     if (this.context) return this.context;
+    const { chromium, firefox } = await playwright();
     const type = this.options.engine === "firefox" ? firefox : chromium;
     try {
       if (this.options.profile) {

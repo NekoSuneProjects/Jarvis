@@ -1161,3 +1161,8 @@ Implemented in the repository so far:
 - [x] Fixed: the start-up greeting stopping halfway (the music now waits for the whole greeting before fading)
 - [x] Installed copies keep settings and data in %APPDATA%\NekoSune Jarvis (Linux: ~/.local/share/nekosune-jarvis); the portable ZIP keeps them in its own folder
 - [x] Installer and uninstaller in the Jarvis look; uninstall keeps your data unless you choose to remove it
+- [x] Faster start: heavy libraries load on first use (Core ready in about 2 s instead of 11); the window opens at once
+- [x] Spoken welcome kept after the first start, so the voice comes in with the music; greetings mention new versions
+- [x] Tray mode: closing the window keeps the Core running; Quit closes both; a second launch shows the window
+- [x] Fixed: the UI crashed on close (0xC000041D) and the launcher showed "Check port 3000"
+- [x] Installer removes the old version first and keeps AppData; Piper and a voice download on first start; intro music from a Nextcloud or other link

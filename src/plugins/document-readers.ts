@@ -1,11 +1,11 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import ExcelJS from "exceljs";
+import type ExcelJS from "exceljs";
 import JSZip from "jszip";
-import mammoth from "mammoth";
-import { PDFParse } from "pdf-parse";
+// Heavy libraries load on first use, so the Core starts faster.
 
 export async function readPdf(file: string): Promise<{ text: string; pages: number }> {
+  const { PDFParse } = await import("pdf-parse");
   const parser = new PDFParse({ data: new Uint8Array(await fs.readFile(file)) });
   try {
     const result = await parser.getText();
@@ -19,6 +19,7 @@ export async function readPdf(file: string): Promise<{ text: string; pages: numb
 }
 
 export async function readDocx(file: string): Promise<string> {
+  const mammoth = (await import("mammoth")).default;
   return (await mammoth.extractRawText({ path: file })).value;
 }
 
@@ -67,7 +68,8 @@ export async function readDocumentText(file: string): Promise<string> {
 }
 
 async function openWorkbook(file: string) {
-  const workbook = new ExcelJS.Workbook();
+  const { Workbook } = (await import("exceljs")).default;
+  const workbook = new Workbook();
   await workbook.xlsx.readFile(file);
   return workbook;
 }

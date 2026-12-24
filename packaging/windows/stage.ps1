@@ -12,6 +12,9 @@ Copy-Item 'dist' "$Package/core/" -Recurse -Force
 Copy-Item package.json,.env.example,packaging/desktop.mjs "$Package/core/" -Force
 # Folders the Core loads beside dist/ at run time.
 Copy-Item 'games' "$Package/core/" -Recurse -Force
+# Require the project intro in both local and CI builds.
+New-Item -ItemType Directory -Force "$Package/core/default-sounds" | Out-Null
+Copy-Item 'packaging/local-sounds/startup.mp3' "$Package/core/default-sounds/" -Force
 New-Item -ItemType Directory -Force "$Package/core/web" | Out-Null
 Copy-Item 'web/world' "$Package/core/web/" -Recurse -Force
 # The voice satellite (Python): sources and sounds only, never a venv, models or caches.

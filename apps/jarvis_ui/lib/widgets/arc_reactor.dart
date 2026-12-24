@@ -59,12 +59,17 @@ class ArcReactor extends StatefulWidget {
   const ArcReactor({
     super.key,
     required this.state,
-    this.version = 'v2.0.0',
+    String? version,
     this.onTap,
-  });
+  }) : _version = version;
+
+  /// The running Jarvis version (from the Core's /health), shown under the name.
+  static String current = '';
 
   final JarvisState state;
-  final String version;
+  final String? _version;
+  String get version =>
+      _version ?? (current.isEmpty ? '' : 'v$current');
   final VoidCallback? onTap;
 
   @override

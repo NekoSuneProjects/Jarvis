@@ -16,6 +16,8 @@ const execFileAsync = promisify(execFile);
 
 export const PIPER_VOICES_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main";
 export const PIPER_RELEASE = "https://github.com/rhasspy/piper/releases/download/2023.11.14-2";
+/** The voice Jarvis starts with: a British male voice. */
+export const DEFAULT_PIPER_VOICE = "en_GB-alan-medium";
 
 /** The Piper program for this computer; Raspberry Pi OS 64-bit uses linux_aarch64. */
 export function piperArchive(platform = process.platform, arch = process.arch): string {
@@ -170,6 +172,24 @@ export class PiperManager {
     return { ok: true };
   }
 
+  /**
+   * Jarvis speaks with Piper out of the box: the first start fetches the Piper program and a
+   * voice (British "Alan", about 85 MB together) when neither is here yet. Returns what it fetched.
+   */
+  async ensureReady(voice = DEFAULT_PIPER_VOICE): Promise<string[]> {
+    const fetched: string[] = [];
+    if ((await this.bin()) === "piper" && !(await onPath("piper"))) {
+      await this.installProgram();
+      fetched.push("Piper program");
+    }
+    const model = this.model();
+    if (!model || !(await exists(model))) {
+      await this.download(voice);
+      fetched.push(`voice ${voice}`);
+    }
+    return fetched;
+  }
+
   /** Downloads the Piper program for this computer into data/piper/bin. */
   async installProgram() {
     const archive = piperArchive();
@@ -198,6 +218,33 @@ export class PiperManager {
     }
     return { ok: true, program: await this.bin() };
   }
+}
+
+/**
+ * Newer Piper voice files list some sounds as several letters ("aɪ"), which the 2023 Piper
+ * program rejects ("is not a single codepoint"). Writes model.onnx.legacy.json without those
+ * entries (they are not needed for speech) and returns its path, or null when the file is fine.
+ */
+export async function legacyConfig(model: string): Promise<string | null> {
+  const source = `${model}.json`;
+  const target = `${model}.legacy.json`;
+  try {
+    const [from, to] = await Promise.all([fs.stat(source), fs.stat(target).catch(() => null)]);
+    if (to && to.mtimeMs >= from.mtimeMs) return target;
+    const json = JSON.parse(await fs.readFile(source, "utf8"));
+    const map = json.phoneme_id_map as Record<string, number[]> | undefined;
+    if (!map || Object.keys(map).every((key) => Array.from(key).length === 1)) return null;
+    json.phoneme_id_map = Object.fromEntries(Object.entries(map).filter(([key]) => Array.from(key).length === 1));
+    await fs.writeFile(target, JSON.stringify(json));
+    return target;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a program runs from the PATH. */
+async function onPath(program: string) {
+  return execFileAsync(program, ["--help"], { timeout: 10_000, windowsHide: true }).then(() => true, () => false);
 }
 
 async function exists(file: string) {
@@ -241,8 +288,14 @@ export class PiperTtsProvider implements TtsProvider {
     const bin = (await this.manager?.bin()) ?? config.piper.bin;
     // Piper's length scale is the inverse of speed: 0.8 is faster.
     const lengthScale = (1 / speedFromRate(request.rate)).toFixed(2);
+    const args = ["--model", this.model(), "--output_file", request.outputPath, "--length_scale", lengthScale];
+    // The Piper program Jarvis downloads (2023) cannot read newer voice files; give it a copy it can.
+    if (this.manager && path.resolve(bin).startsWith(path.resolve(this.manager.dir) + path.sep)) {
+      const compatible = await legacyConfig(this.model());
+      if (compatible) args.push("--config", compatible);
+    }
     await new Promise<void>((resolve, reject) => {
-      const child = spawn(bin, ["--model", this.model(), "--output_file", request.outputPath, "--length_scale", lengthScale], { shell: false, windowsHide: true });
+      const child = spawn(bin, args, { shell: false, windowsHide: true });
       let stderr = "";
       child.stderr.on("data", (chunk) => (stderr += chunk.toString()));
       child.on("error", (error: NodeJS.ErrnoException) =>

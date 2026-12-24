@@ -1,6 +1,5 @@
-import { ImapFlow } from "imapflow";
-import { simpleParser } from "mailparser";
-import nodemailer from "nodemailer";
+import type { ImapFlow } from "imapflow";
+// Heavy libraries load on first use, so the Core starts faster.
 
 /**
  * Email over IMAP (reading) and SMTP (sending), for any provider: a custom
@@ -122,7 +121,8 @@ export class MailAccounts {
 
   private async imap<T>(account: MailAccount, work: (client: ImapFlow) => Promise<T>): Promise<T> {
     if (!account.imap) throw new Error(`${account.label} is set up for sending only (no IMAP server)`);
-    const client = new ImapFlow({
+    const Imap = (await import("imapflow")).ImapFlow;
+    const client = new Imap({
       host: account.imap.host,
       port: account.imap.port,
       secure: account.imap.secure,
@@ -139,8 +139,9 @@ export class MailAccounts {
     }
   }
 
-  private transport(account: MailAccount) {
+  private async transport(account: MailAccount) {
     if (!account.smtp) throw new Error(`${account.label} has no SMTP server for sending`);
+    const nodemailer = (await import("nodemailer")).default;
     return nodemailer.createTransport({
       host: account.smtp.host,
       port: account.smtp.port,
@@ -167,7 +168,7 @@ export class MailAccounts {
     }
     if (account.smtp) {
       try {
-        await this.transport(account).verify();
+        await (await this.transport(account)).verify();
         result.smtp = "ok";
       } catch (error) {
         result.smtp = `failed: ${mailHelp(error instanceof Error ? error.message : String(error), account)}`;
@@ -234,6 +235,7 @@ export class MailAccounts {
       try {
         const message = await c.fetchOne(String(uid), { source: true }, { uid: true });
         if (!message || !message.source) throw new Error(`No message ${uid} in ${folder}`);
+        const { simpleParser } = await import("mailparser");
         const mail = await simpleParser(message.source);
         if (options.markRead) await c.messageFlagsAdd(String(uid), ["\\Seen"], { uid: true });
         return {
@@ -273,7 +275,7 @@ export class MailAccounts {
   /** Sends an email; a reply keeps the thread (inReplyTo is the original's messageId). */
   async send(message: { account?: string; to: string; cc?: string; bcc?: string; subject: string; text: string; html?: string; inReplyTo?: string }) {
     const account = this.get(message.account);
-    const info = await this.transport(account).sendMail({
+    const info = await (await this.transport(account)).sendMail({
       from: account.fromName ? `"${account.fromName.replace(/"/g, "")}" <${account.email}>` : account.email,
       to: message.to,
       cc: message.cc,

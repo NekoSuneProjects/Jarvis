@@ -1,5 +1,4 @@
-import convert from "convert-units";
-import { evaluate } from "mathjs";
+// Heavy libraries load on first use, so the Core starts faster.
 import { z } from "zod";
 import { GeocodingIntegration } from "../integrations/geocoding.js";
 import { WeatherIntegration } from "../integrations/weather.js";
@@ -47,6 +46,7 @@ export const utilitiesPlugin:JarvisPlugin={
       },
       async execute(input){
         const value=z.object({expression:z.string().min(1).max(500)}).parse(input);
+        const { evaluate } = await import("mathjs");
         const result=evaluate(value.expression);
         if(typeof result==="function") throw new Error("Function results are not allowed");
         return {expression:value.expression,result:String(result)};
@@ -72,7 +72,7 @@ export const utilitiesPlugin:JarvisPlugin={
           from:z.string().min(1),
           to:z.string().min(1)
         }).parse(input);
-        const convertAny:any=convert;
+        const convertAny:any=(await import("convert-units")).default;
         const result=convertAny(value.value).from(value.from).to(value.to);
         return {...value,result};
       }

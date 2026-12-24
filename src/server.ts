@@ -78,7 +78,8 @@ import { createWindowsPlugin } from "./plugins/windows-plugin.js";
 import { createMusicPlugin } from "./plugins/music-plugin.js";
 import { createNewsPlugin } from "./plugins/news-plugin.js";
 import { WeatherIntegration } from "./integrations/weather.js";
-import { DEFAULT_WELCOME, isMorning, localDay, morningText, withAddress } from "./assistant/startup-greeting.js";
+import { downloadStartupMusic, installBundledIntro, isLink } from "./assistant/startup-music.js";
+import { DEFAULT_WELCOME, isMorning, localDay, morningText, updateLine, withAddress } from "./assistant/startup-greeting.js";
 import { NewsService } from "./integrations/news.js";
 import { RadioFavourites, RadioIntegration } from "./integrations/radio.js";
 import { SearxngIntegration } from "./integrations/searxng.js";
@@ -577,6 +578,22 @@ export async function createServer(initialAi: AiProvider) {
   }
 
   const piper = new PiperTtsProvider(piperManager);
+  // Piper comes ready: shortly after the first start it downloads its program and a voice in the
+  // background, unless voice.piper.auto is off. Not while the test suite runs.
+  if (settings.get<boolean>("voice.piper.auto", true) !== false && !process.env.NODE_TEST_CONTEXT) {
+    const piperSetup = setTimeout(() => {
+      piperManager
+        .ensureReady()
+        .then((fetched) => {
+          if (!fetched.length) return;
+          app.log.info({ fetched }, "Piper is ready");
+          events.publish("voice.piper.ready", { fetched });
+        })
+        .catch((error) => app.log.warn(error, "Piper could not be set up; Edge voices are used instead"));
+    }, 15_000);
+    piperSetup.unref?.();
+    app.addHook("onClose", async () => clearTimeout(piperSetup));
+  }
   // The voice satellite's Python environment has edge-tts, so Edge voices work without installing it separately.
   const edgeTts = new EdgeTtsProvider([
     path.resolve(config.dataDir, "voice-satellite", "venv", process.platform === "win32" ? "Scripts" : "bin", process.platform === "win32" ? "edge-tts.exe" : "edge-tts")
@@ -1073,12 +1090,25 @@ export async function createServer(initialAi: AiProvider) {
   // the owner's own file: the chosen path, or data/sounds/startup.(mp3|wav|ogg|m4a|flac).
   const STARTUP_SOUND_TYPES: Record<string, string> = { ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".m4a": "audio/mp4", ".flac": "audio/flac" };
   const startupFolder = path.resolve(config.dataDir, "sounds");
+  const bundledSounds = fileURLToPath(new URL("../default-sounds", import.meta.url));
+  if (process.platform === "win32" && !settings.get<string | null>("startup.sound", null)) {
+    await installBundledIntro(bundledSounds, startupFolder).catch(error =>
+      app.log.warn(error, "Could not save the intro locally. Using the bundled sound."));
+  }
   const startupSoundFile = (): string | null => {
     const chosen = settings.get<string | null>("startup.sound", null);
+    // A link (Nextcloud share and so on) plays the copy downloaded from it.
+    if (chosen && isLink(chosen)) {
+      const copy = settings.get<string | null>("startup.soundCopy", null);
+      return copy && fsSync.existsSync(copy) ? copy : null;
+    }
     if (chosen) return fsSync.existsSync(chosen) ? chosen : null;
-    for (const ext of Object.keys(STARTUP_SOUND_TYPES)) {
-      const file = path.join(startupFolder, `startup${ext}`);
-      if (fsSync.existsSync(file)) return file;
+    // Your own file in data/sounds, else the intro a local build was packed with (core/default-sounds).
+    for (const folder of [startupFolder, bundledSounds]) {
+      for (const ext of Object.keys(STARTUP_SOUND_TYPES)) {
+        const file = path.join(folder, `startup${ext}`);
+        if (fsSync.existsSync(file)) return file;
+      }
     }
     return null;
   };
@@ -1125,6 +1155,15 @@ export async function createServer(initialAi: AiProvider) {
     return reply.type(STARTUP_SOUND_TYPES[path.extname(file).toLowerCase()]).send(createReadStream(file));
   });
   app.get("/api/v1/startup", async () => startupStatus());
+  // Music from a link whose downloaded copy has gone: fetch it again in the background.
+  {
+    const link = settings.get<string | null>("startup.sound", null);
+    if (link && isLink(link) && !startupSoundFile() && !process.env.NODE_TEST_CONTEXT) {
+      downloadStartupMusic(link, startupFolder, "NekoSune-Jarvis/0.1 (self-hosted assistant)")
+        .then((copy) => settings.set("startup.soundCopy", copy))
+        .catch((error) => app.log.warn(error, "Could not download the start-up music"));
+    }
+  }
   const within = <T>(work: Promise<T>, ms: number) =>
     Promise.race([work, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timed out")), ms))]);
   // The spoken greeting. kind=morning or welcome forces one (for testing); preview=1 does not use up today's morning briefing.
@@ -1138,7 +1177,14 @@ export async function createServer(initialAi: AiProvider) {
         status.morning.enabled &&
         isMorning(now, status.morning.from, status.morning.to) &&
         settings.get<string | null>("startup.lastMorning", null) !== today);
-    if (!morning) return { kind: "welcome", text: withAddress(status.welcome || DEFAULT_WELCOME, status.address) };
+    // A new Jarvis on GitHub gets a mention at the end (the answer is cached, so this is quick).
+    const updateNews = within(updates.check(), 3000)
+      .then((u) => updateLine(u))
+      .catch(() => "");
+    if (!morning) {
+      const text = withAddress(status.welcome || DEFAULT_WELCOME, status.address);
+      return { kind: "welcome", text: [text, await updateNews].filter(Boolean).join(" ") };
+    }
     if (!request.query.preview) settings.set("startup.lastMorning", today);
 
     const count = Math.min(5, Math.max(1, Number(status.morning.count) || 3));
@@ -1165,7 +1211,7 @@ export async function createServer(initialAi: AiProvider) {
         : null,
       now
     });
-    return { kind: "morning", text, headlines: stories.length, weather: Boolean(weatherNow) };
+    return { kind: "morning", text: [text, await updateNews].filter(Boolean).join(" "), headlines: stories.length, weather: Boolean(weatherNow) };
   });
   app.get("/api/v1/startup/sound", async (_request, reply) => {
     const file = startupSoundFile();
@@ -1178,7 +1224,14 @@ export async function createServer(initialAi: AiProvider) {
     const body = request.body ?? {};
     if (body.sound !== undefined) {
       const sound = body.sound ? String(body.sound).trim().replace(/^"(.*)"$/, "$1") : null;
-      if (sound) {
+      if (sound && isLink(sound)) {
+        try {
+          const copy = await downloadStartupMusic(sound, startupFolder, "NekoSune-Jarvis/0.1 (self-hosted assistant)");
+          settings.set("startup.soundCopy", copy);
+        } catch (error) {
+          return reply.code(400).send({ ok: false, error: error instanceof Error ? error.message : String(error) });
+        }
+      } else if (sound) {
         if (!STARTUP_SOUND_TYPES[path.extname(sound).toLowerCase()]) return reply.code(400).send({ ok: false, error: "Use an MP3, WAV, OGG, M4A or FLAC file" });
         if (!fsSync.existsSync(sound)) return reply.code(400).send({ ok: false, error: `No file at ${sound}` });
       }
@@ -1479,6 +1532,7 @@ export async function createServer(initialAi: AiProvider) {
     return {
       ok: true,
       service: "nekosune-jarvis",
+      version: CORE_VERSION,
       assistant: config.assistantName,
       network: offlineCache.network,
       ai: {
@@ -2176,11 +2230,36 @@ export async function createServer(initialAi: AiProvider) {
     }
   });
 
-  app.post<{ Body: { text?: string } }>("/api/v1/voice/speak", async (request, reply) => {
+  // Spoken lines that repeat (the start-up welcome) are kept, so Jarvis speaks at once next time.
+  // The key covers the text and everything that picks the voice, so a new voice makes new audio.
+  const speechCacheDir = path.resolve(config.dataDir, "tts-cache");
+  const speechCacheKey = (text: string) => {
+    const model = piperManager.model();
+    return sha("sha256")
+      .update(JSON.stringify({ text, tts: config.tts, piper: model, piperReady: Boolean(model && fsSync.existsSync(model)) }))
+      .digest("hex")
+      .slice(0, 32);
+  };
+  app.post<{ Body: { text?: string; cache?: boolean } }>("/api/v1/voice/speak", async (request, reply) => {
     const text = speakable(String(request.body?.text ?? ""));
     if (!text) return reply.code(400).send({ ok: false, error: "text is required" });
+    const key = request.body?.cache ? speechCacheKey(text) : null;
+    if (key) {
+      for (const [ext, type] of [["wav", "audio/wav"], ["mp3", "audio/mpeg"], ["ogg", "audio/ogg"]] as const) {
+        const file = path.join(speechCacheDir, `${key}.${ext}`);
+        if (fsSync.existsSync(file)) return reply.type(type).send(await fs.readFile(file));
+      }
+    }
     try {
       const audio = await speech.audio(text);
+      if (key) {
+        const ext = audio.mimeType.includes("mpeg") ? "mp3" : audio.mimeType.includes("ogg") ? "ogg" : "wav";
+        await fs.mkdir(speechCacheDir, { recursive: true });
+        await fs.writeFile(path.join(speechCacheDir, `${key}.${ext}`), audio.data);
+        // Keep the newest 20.
+        const kept = (await fs.readdir(speechCacheDir)).map((name) => ({ name, at: fsSync.statSync(path.join(speechCacheDir, name)).mtimeMs }));
+        for (const old of kept.sort((a, b) => b.at - a.at).slice(20)) await fs.rm(path.join(speechCacheDir, old.name), { force: true });
+      }
       return reply.type(audio.mimeType).send(audio.data);
     } catch (error) {
       request.log.warn(error, "Speech failed");

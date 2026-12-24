@@ -25,6 +25,9 @@ cp -a dist "$PACKAGE/core/"
 cp package.json .env.example packaging/desktop.mjs "$PACKAGE/core/"
 # Folders the Core loads beside dist/ at run time.
 cp -a games "$PACKAGE/core/"
+# Ship the same project intro as Windows.
+mkdir -p "$PACKAGE/core/default-sounds"
+cp packaging/local-sounds/startup.mp3 "$PACKAGE/core/default-sounds/"
 cp -a web/world "$PACKAGE/core/web/"
 # The voice satellite: sources and sounds only, never a venv, models or caches.
 (cd services/voice_satellite && find . -mindepth 1 -maxdepth 1 ! -name models ! -name .venv ! -name venv ! -name __pycache__ -exec cp -a {} "$PACKAGE/core/services/voice_satellite/" \;)

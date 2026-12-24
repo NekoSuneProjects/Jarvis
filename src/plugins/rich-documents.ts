@@ -1,21 +1,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
-import {
-  BorderStyle,
-  Document,
-  HeadingLevel,
-  ImageRun,
-  Packer,
-  PageBreak,
-  Paragraph,
-  Table,
-  TableCell,
-  TableRow,
-  TextRun,
-  WidthType
-} from "docx";
-import ExcelJS from "exceljs";
+// pdf-lib, docx and exceljs load on first use, so the Core starts faster.
+import type { PDFFont, PDFPage } from "pdf-lib";
+import type { Paragraph, Table } from "docx";
 import JSZip from "jszip";
 import { z } from "zod";
 import { workspacePath } from "../utils/workspace-path.js";
@@ -223,6 +210,7 @@ function wrap(text: string, font: PDFFont, size: number, width: number): string[
 }
 
 export async function renderPdf(file: string, blocks: Block[], title?: string) {
+  const { PDFDocument, StandardFonts, rgb } = await import("pdf-lib");
   const pdf = await PDFDocument.create();
   if (title) pdf.setTitle(pdfSafe(title));
   pdf.setCreator("NekoSune Jarvis");
@@ -327,6 +315,7 @@ export async function renderPdf(file: string, blocks: Block[], title?: string) {
 // ---------------------------------------------------------------- DOCX
 
 export async function renderDocx(file: string, blocks: Block[], title?: string) {
+  const { BorderStyle, Document, HeadingLevel, ImageRun, Packer, PageBreak, Paragraph, Table, TableCell, TableRow, TextRun, WidthType } = await import("docx");
   const children: Array<Paragraph | Table> = [];
   if (title) children.push(new Paragraph({ text: title, heading: HeadingLevel.TITLE }));
   const headings = [HeadingLevel.HEADING_1, HeadingLevel.HEADING_1, HeadingLevel.HEADING_2, HeadingLevel.HEADING_3];
@@ -608,7 +597,8 @@ export async function buildPptx(file: string, title: string, slides: Array<z.out
 // ---------------------------------------------------------------- Excel tables
 
 export async function addXlsxTable(file: string, options: { sheet: string; name?: string; header: string[]; rows: unknown[][]; style: string; at: string; totals: boolean }) {
-  const workbook = new ExcelJS.Workbook();
+  const { Workbook } = (await import("exceljs")).default;
+  const workbook = new Workbook();
   const exists = await fs.stat(file).then(() => true, () => false);
   if (exists) await workbook.xlsx.readFile(file);
   const sheet = workbook.getWorksheet(options.sheet) ?? workbook.addWorksheet(options.sheet);

@@ -74,3 +74,10 @@ export const isMorning = (date: Date, from = 5, to = 12) => date.getHours() >= f
 
 export const localDay = (date: Date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+
+/** "A new version of Jarvis, 2.0.3, is ready. ..." when GitHub has one; empty otherwise. */
+export function updateLine(status: { available?: boolean; latest?: string | null } | null | undefined): string {
+  if (!status?.available || !status.latest) return "";
+  const spoken = status.latest.replace(/^v/i, "").split(".").join(" point ");
+  return `By the way, a new version of Jarvis, ${spoken}, is ready. Press the update button at the top when you have a moment.`;
+}

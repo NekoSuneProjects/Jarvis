@@ -39,6 +39,7 @@ FinishedLabel=NekoSune Jarvis is installed. Start it from the Start menu or the 
 
 [Files]
 Source: "package\*"; Excludes: "*.pdb,*.iobj,*.ipdb,*.lib,*.exp,*.obj,*.log,.env,portable.txt"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "package\core\default-sounds\startup.mp3"; DestDir: "{userappdata}\NekoSune Jarvis\data\sounds"; Flags: onlyifdoesntexist uninsneveruninstall skipifsourcedoesntexist; Check: NeedsIntro
 ; Artwork for the custom uninstall window.
 Source: "{#ArtDir}\uninstall-*.bmp"; DestDir: "{app}\installer"; Flags: ignoreversion
 
@@ -77,6 +78,18 @@ var
 function DataDir(): String;
 begin
   Result := ExpandConstant('{userappdata}\NekoSune Jarvis');
+end;
+
+function NeedsIntro(): Boolean;
+var
+  Base: String;
+begin
+  { Leave legacy data migration to the launcher before it seeds the intro. }
+  Base := DataDir() + '\data\sounds\startup';
+  Result := (DirExists(DataDir() + '\data') or not DirExists(ExpandConstant('{app}\core\data')))
+    and not FileExists(Base + '.mp3') and not FileExists(Base + '.wav')
+    and not FileExists(Base + '.ogg') and not FileExists(Base + '.m4a')
+    and not FileExists(Base + '.flac');
 end;
 
 function HasParam(const Name: String): Boolean;
@@ -261,13 +274,47 @@ begin
     Result := ConfirmUninstall();
 end;
 
-procedure StopJarvis();
+procedure StopJarvisIn(const Folder: String);
 var
   Code: Integer;
 begin
-  { Only programs started from this install folder. }
+  { Only programs started from that install folder. }
   Exec('powershell.exe', '-NoProfile -NonInteractive -Command "Get-Process | Where-Object { $_.Path -like ''' +
-    ExpandConstant('{app}') + '\*'' } | Stop-Process -Force"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    RemoveBackslashUnlessRoot(Folder) + '\*'' } | Stop-Process -Force"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+procedure StopJarvis();
+begin
+  StopJarvisIn(ExpandConstant('{app}'));
+end;
+
+{ Updating: stop Jarvis, then remove the old version with its own uninstaller, silently.
+  A silent uninstall keeps everything in %APPDATA%\NekoSune Jarvis, so settings, memory
+  and models carry over; only a manual uninstall with the box ticked removes them. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Previous, Folder: String;
+  Code: Integer;
+begin
+  Result := '';
+  if RegQueryStringValue(HKCU, UninstallKey, 'InstallLocation', Folder) then
+    StopJarvisIn(Folder);
+  StopJarvis();
+  if RegQueryStringValue(HKCU, UninstallKey, 'UninstallString', Previous) then
+  begin
+    { The entry reads "...\unins000.exe" /SILENT /JARVISUI: keep just the program. }
+    if Copy(Previous, 1, 1) = '"' then
+    begin
+      Delete(Previous, 1, 1);
+      Previous := Copy(Previous, 1, Pos('"', Previous) - 1);
+    end;
+    if FileExists(Previous) then
+    begin
+      WizardForm.StatusLabel.Caption := 'Removing the previous version (your settings stay)...';
+      Exec(Previous, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code);
+      Sleep(1500);
+    end;
+  end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

@@ -1,13 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { PDFDocument, StandardFonts } from "pdf-lib";
-import {
-  Document,
-  HeadingLevel,
-  Packer,
-  Paragraph
-} from "docx";
-import ExcelJS from "exceljs";
+// Heavy libraries load on first use, so the Core starts faster.
 import { z } from "zod";
 import { workspacePath } from "../utils/workspace-path.js";
 import {
@@ -208,6 +201,7 @@ export const documentsPlugin:JarvisPlugin={
         const file=workspacePath(value.path);
         await ensureParent(file);
 
+        const { PDFDocument, StandardFonts } = await import("pdf-lib");
         const pdf=await PDFDocument.create();
         const font=await pdf.embedFont(StandardFonts.Helvetica);
         const bold=await pdf.embedFont(StandardFonts.HelveticaBold);
@@ -262,6 +256,7 @@ export const documentsPlugin:JarvisPlugin={
 
         const file=workspacePath(value.path);
         await ensureParent(file);
+        const { Document, HeadingLevel, Packer, Paragraph } = await import("docx");
         const doc=new Document({
           sections:[{
             children:[
@@ -297,7 +292,8 @@ export const documentsPlugin:JarvisPlugin={
 
         const file=workspacePath(value.path);
         await ensureParent(file);
-        const workbook=new ExcelJS.Workbook();
+        const { Workbook } = (await import("exceljs")).default;
+        const workbook=new Workbook();
         const sheet=workbook.addWorksheet(value.sheet);
         for(const row of value.rows) sheet.addRow(row);
         await workbook.xlsx.writeFile(file);

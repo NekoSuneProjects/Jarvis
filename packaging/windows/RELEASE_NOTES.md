@@ -1,10 +1,10 @@
-NekoSune Jarvis 2.0.1 for Windows and Linux: the Jarvis UI and its backend (the Core) in one download. Nothing else to set up to start it.
+NekoSune Jarvis 2.0.2 for Windows and Linux: the Jarvis UI and its backend (the Core) in one download. Nothing else to set up to start it.
 
 ## Download
 
-- **NekoSune-Jarvis-2.0.1-Setup.exe**: installs for your user (no admin needed), with Start menu and desktop shortcuts.
-- **NekoSune-Jarvis-2.0.1-Windows-Portable.zip**: unzip anywhere and run `NekoSune Jarvis.exe`.
-- **NekoSune-Jarvis-2.0.1-Linux-x64.tar.gz**: for 64-bit Linux (Ubuntu 22.04, Debian 12, Fedora 38 or newer). Unpack it, run `./nekosune-jarvis`, and run `./install.sh` once to add it to your applications menu.
+- **NekoSune-Jarvis-2.0.2-Setup.exe**: installs for your user (no admin needed), with Start menu and desktop shortcuts.
+- **NekoSune-Jarvis-2.0.2-Windows-Portable.zip**: unzip anywhere and run `NekoSune Jarvis.exe`.
+- **NekoSune-Jarvis-2.0.2-Linux-x64.tar.gz**: for 64-bit Linux (Ubuntu 22.04, Debian 12, Fedora 38 or newer). Unpack it, run `./nekosune-jarvis`, and run `./install.sh` once to add it to your applications menu.
 - **SHA256SUMS.txt**: checksums for all of them.
 
 Starting **NekoSune Jarvis** starts the Core on `http://127.0.0.1:3000` and opens the UI. Your settings (`.env`), memory, models and logs are kept in `%APPDATA%\NekoSune Jarvis` when installed, or `~/.local/share/nekosune-jarvis` on Linux, so they survive updates and reinstalls. The Start menu has *NekoSune Jarvis Settings* and *NekoSune Jarvis Data Folder* shortcuts. The portable ZIP keeps everything in its own folder.
@@ -14,6 +14,17 @@ Starting **NekoSune Jarvis** starts the Core on `http://127.0.0.1:3000` and open
 - Windows 10 or 11, 64-bit, or 64-bit Linux with a desktop (GTK 3). The built-in browser and the Windows calendar work on Windows only.
 - An AI to talk to: [Ollama](https://ollama.com) on this PC by default, or any provider added on the **AI Providers** page (OpenAI-compatible, OpenAI, Anthropic, Gemini, Groq, OpenRouter, OmniRoute and more).
 - For "Hey Jarvis": Python 3.10 to 3.12 from python.org. The first start downloads the speech models.
+
+## What's new in 2.0.2
+
+- **Much faster start**: the Core is ready in about 2 seconds instead of 11, and the window opens straight away with the boot intro while the Core loads.
+- **Instant greeting**: the spoken "Welcome home" is kept after the first start, so Jarvis speaks as soon as the music starts. Both greetings mention it when a new version is out.
+- **Runs in the tray**: closing the window leaves Jarvis running in the notification area. Use **Open Jarvis** to bring it back, or **Quit Jarvis** to close the window and the Core together. Opening Jarvis while it is running just shows the window.
+- **No more error box when closing**: closing the window no longer reports "Check port 3000".
+- **Smoother updates**: the installer stops Jarvis and removes the old version before installing the new one. Your settings and data in AppData are kept.
+- **Piper built in**: on first start, Jarvis downloads the Piper voice program and a British voice by itself. No setup needed.
+- **Intro music from a link**: paste a Nextcloud share link, a Dropbox link or a direct MP3 link in **Settings → Sounds**. Jarvis downloads the song once and keeps a copy.
+- The reactor shows the real version number.
 
 ## What's new in 2.0.1
 

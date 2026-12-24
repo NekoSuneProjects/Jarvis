@@ -262,9 +262,12 @@ class JarvisClient {
   }
 
   /// [text] spoken in Jarvis's voice, as audio for this app to play (no satellite needed).
-  Future<(Uint8List, String)?> speechAudio(String text) async {
+  /// [cache] keeps the audio on the Core for lines that repeat, such as the welcome.
+  Future<(Uint8List, String)?> speechAudio(String text,
+      {bool cache = false}) async {
     final response = await http.post(_uri('/api/v1/voice/speak'),
-        headers: _jsonHeaders, body: jsonEncode({'text': text}));
+        headers: _jsonHeaders,
+        body: jsonEncode({'text': text, if (cache) 'cache': true}));
     if (response.statusCode != 200) return null;
     return (response.bodyBytes, response.headers['content-type'] ?? '');
   }

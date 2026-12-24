@@ -235,6 +235,8 @@ class JarvisStore extends ChangeNotifier {
     final info = await _try(client.aiProviders);
     providers = info?['providers'] as List<dynamic>? ?? providers;
     health = await _try(client.health) ?? health;
+    final version = health?['version'];
+    if (version is String) ArcReactor.current = version;
     _changed();
   }
 
