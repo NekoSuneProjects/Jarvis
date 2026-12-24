@@ -1,5 +1,6 @@
 node_modules/
 dist/
+/build-windows/
 .env
 .env.local
 data/
@@ -13,3 +14,8 @@ coverage/
 services/voice_satellite/models/
 services/voice_satellite/.venv/
 __pycache__/
+
+# Ship only the project intro and its documentation.
+packaging/local-sounds/*
+!packaging/local-sounds/startup.mp3
+!packaging/local-sounds/README.txt

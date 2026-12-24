@@ -39,7 +39,7 @@ FinishedLabel=NekoSune Jarvis is installed. Start it from the Start menu or the 
 
 [Files]
 Source: "package\*"; Excludes: "*.pdb,*.iobj,*.ipdb,*.lib,*.exp,*.obj,*.log,.env,portable.txt"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "package\core\default-sounds\startup.mp3"; DestDir: "{userappdata}\NekoSune Jarvis\data\sounds"; Flags: onlyifdoesntexist uninsneveruninstall skipifsourcedoesntexist; Check: NeedsIntro
+Source: "package\core\default-sounds\startup.mp3"; DestDir: "{userappdata}\NekoSune Jarvis\data\sounds"; Flags: onlyifdoesntexist uninsneveruninstall; Check: NeedsIntro
 ; Artwork for the custom uninstall window.
 Source: "{#ArtDir}\uninstall-*.bmp"; DestDir: "{app}\installer"; Flags: ignoreversion
 
