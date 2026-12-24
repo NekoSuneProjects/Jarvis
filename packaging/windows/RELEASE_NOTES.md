@@ -1,19 +1,30 @@
-NekoSune Jarvis 2.0.0 for Windows and Linux: the Jarvis UI and its backend (the Core) in one download. Nothing else to set up to start it.
+NekoSune Jarvis 2.0.1 for Windows and Linux: the Jarvis UI and its backend (the Core) in one download. Nothing else to set up to start it.
 
 ## Download
 
-- **NekoSune-Jarvis-2.0.0-Setup.exe**: installs for your user (no admin needed), with Start menu and desktop shortcuts.
-- **NekoSune-Jarvis-2.0.0-Windows-Portable.zip**: unzip anywhere and run `NekoSune Jarvis.exe`.
-- **NekoSune-Jarvis-2.0.0-Linux-x64.tar.gz**: for 64-bit Linux (Ubuntu 22.04, Debian 12, Fedora 38 or newer). Unpack it, run `./nekosune-jarvis`, and run `./install.sh` once to add it to your applications menu.
+- **NekoSune-Jarvis-2.0.1-Setup.exe**: installs for your user (no admin needed), with Start menu and desktop shortcuts.
+- **NekoSune-Jarvis-2.0.1-Windows-Portable.zip**: unzip anywhere and run `NekoSune Jarvis.exe`.
+- **NekoSune-Jarvis-2.0.1-Linux-x64.tar.gz**: for 64-bit Linux (Ubuntu 22.04, Debian 12, Fedora 38 or newer). Unpack it, run `./nekosune-jarvis`, and run `./install.sh` once to add it to your applications menu.
 - **SHA256SUMS.txt**: checksums for all of them.
 
-Starting **NekoSune Jarvis** starts the Core on `http://127.0.0.1:3000` and opens the UI. Settings are in `core/.env` (on Windows also in the Start menu: *NekoSune Jarvis Settings*), and logs are in `logs/`.
+Starting **NekoSune Jarvis** starts the Core on `http://127.0.0.1:3000` and opens the UI. Your settings (`.env`), memory, models and logs are kept in `%APPDATA%\NekoSune Jarvis` when installed, or `~/.local/share/nekosune-jarvis` on Linux, so they survive updates and reinstalls. The Start menu has *NekoSune Jarvis Settings* and *NekoSune Jarvis Data Folder* shortcuts. The portable ZIP keeps everything in its own folder.
 
 ## What you need
 
 - Windows 10 or 11, 64-bit, or 64-bit Linux with a desktop (GTK 3). The built-in browser and the Windows calendar work on Windows only.
 - An AI to talk to: [Ollama](https://ollama.com) on this PC by default, or any provider added on the **AI Providers** page (OpenAI-compatible, OpenAI, Anthropic, Gemini, Groq, OpenRouter, OmniRoute and more).
 - For "Hey Jarvis": Python 3.10 to 3.12 from python.org. The first start downloads the speech models.
+
+## What's new in 2.0.1
+
+- **Start-up greeting**: Jarvis welcomes you home by name over your own intro music. The music fades in at background level, Jarvis speaks over it, and the music fades out when the greeting ends. Choose your music file in **Settings → Sounds**; no music is bundled.
+- **Morning briefing**: the first start each morning says good morning, then reads the top technology headlines (or another topic you choose), the weather for your home town and the time.
+- **First-run setup**: after the boot intro, Jarvis asks your name, your region (UK, USA and more) and, optionally, your home town. Change them later in **Settings → Name & region**.
+- **Boot intro and sound effects**: a reactor boot screen while the Core starts, and original interface sounds (boot, chimes, pop-ups, listening, clicks) with their own volume control.
+- **Update check**: Jarvis tells you when a new version is on GitHub, with a download button.
+- **Your data in AppData**: installed copies keep settings and data in your AppData folder, and an older install's settings are moved there on first start.
+- **New installer and uninstaller**: both use the Jarvis look and icon. Uninstalling keeps your data unless you tick the box to remove it.
+- **Jarvis icon** on the app, installer, tray, Linux window and applications menu.
 
 ## What's in 2.0.0
 

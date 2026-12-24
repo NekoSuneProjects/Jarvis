@@ -254,6 +254,21 @@ class JarvisClient {
   Future<void> speak(String text) =>
       postJson('/api/v1/announce', {'text': text});
 
+  /// Raw bytes and their content type from the Core (sounds), or null when missing.
+  Future<(Uint8List, String)?> getBytes(String path) async {
+    final response = await http.get(_uri(path), headers: _headers);
+    if (response.statusCode != 200) return null;
+    return (response.bodyBytes, response.headers['content-type'] ?? '');
+  }
+
+  /// [text] spoken in Jarvis's voice, as audio for this app to play (no satellite needed).
+  Future<(Uint8List, String)?> speechAudio(String text) async {
+    final response = await http.post(_uri('/api/v1/voice/speak'),
+        headers: _jsonHeaders, body: jsonEncode({'text': text}));
+    if (response.statusCode != 200) return null;
+    return (response.bodyBytes, response.headers['content-type'] ?? '');
+  }
+
   Future<Uint8List?> browserPreview() async {
     final response =
         await http.get(_uri('/api/v1/browser/preview.png'), headers: _headers);

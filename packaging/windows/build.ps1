@@ -29,8 +29,10 @@ try {
 
     $version = (Select-String -Path apps/jarvis_ui/pubspec.yaml -Pattern '^version:\s*([^+\s]+)').Matches[0].Groups[1].Value
     Copy-Item "$PSScriptRoot\jarvis.iss" $output
-    & $iscc /Q "/DAppVersion=$version" "$output\jarvis.iss"
+    & $iscc /Q "/DAppVersion=$version" "/DIconFile=$PSScriptRoot\installer-icon.ico" "/DArtDir=$PSScriptRoot\art" "$output\jarvis.iss"
     if ($LASTEXITCODE) { throw 'Installer compilation failed.' }
     Write-Host "Installer: $output\installer\NekoSune-Jarvis-Setup.exe"
+    # The package folder itself runs portable: settings and data stay beside it.
+    Set-Content "$package\portable.txt" 'Settings and data stay in this folder. Delete this file to use %APPDATA%\NekoSune Jarvis instead.'
     Write-Host "Portable:  $package\NekoSune Jarvis.exe"
 } finally { Pop-Location }

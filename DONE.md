@@ -1150,3 +1150,14 @@ Implemented in the repository so far:
 - [x] "Play X", "queue X" and "play it now" go straight to Spotify, so the reply is what really played; says when Spotify is not connected
 - [x] Windows release 2.0.0: GitHub Actions builds the Core and the Jarvis UI into a Setup EXE and a portable ZIP, smoke-tests them, and publishes a GitHub Release on a v* tag
 - [x] Linux build: the release workflow also builds a Linux x64 tar.gz (Core, Node, Jarvis UI, launcher and menu installer), smoke-tested on a virtual display
+- [x] Jarvis icon on the app, the launcher, the installer, the tray and the Linux window and menu
+- [x] Windows and Linux builds also run on pushes to main and feature branches; only a v* tag publishes
+- [x] Boot intro with progress until the Core answers, which can be skipped
+- [x] Update check: GitHub releases are checked at start and every 6 hours, with an update button, a dialog and a download link
+- [x] Start-up greeting spoken over your own intro music, which fades in at background level and fades out after the greeting (Settings → Sounds)
+- [x] Original interface sound effects (boot, chimes, pop-ups, listening, clicks), with volume, an off switch and your own replacements
+- [x] First-run setup after the boot intro: your name, region (news, units) and home town (weather)
+- [x] "Welcome home, NAME" start-up line (editable), and a once-a-day morning briefing with headlines, weather and the time, spoken over the intro music
+- [x] Fixed: the start-up greeting stopping halfway (the music now waits for the whole greeting before fading)
+- [x] Installed copies keep settings and data in %APPDATA%\NekoSune Jarvis (Linux: ~/.local/share/nekosune-jarvis); the portable ZIP keeps them in its own folder
+- [x] Installer and uninstaller in the Jarvis look; uninstall keeps your data unless you choose to remove it

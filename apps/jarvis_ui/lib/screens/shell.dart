@@ -14,6 +14,8 @@ import 'ai_providers.dart';
 import 'pc_care.dart';
 import 'world.dart';
 import 'news.dart';
+import '../widgets/update_dialog.dart';
+import '../widgets/setup_dialog.dart';
 
 class NavItem {
   const NavItem(this.label, this.icon);
@@ -57,7 +59,8 @@ class JarvisShell extends StatefulWidget {
 class _JarvisShellState extends State<JarvisShell> {
   int page = 0;
   bool console = false;
-  bool booted = false;
+  // The start-up intro (screens/boot.dart) has already run when the shell opens.
+  bool booted = true;
 
   JarvisStore get store => widget.store;
 
@@ -66,24 +69,22 @@ class _JarvisShellState extends State<JarvisShell> {
     super.initState();
     store.start();
     HardwareKeyboard.instance.addHandler(_onKey);
-    // A short boot sequence, then a greeting window.
-    Timer(const Duration(milliseconds: 1600), () {
+    // A greeting window once the app is on screen.
+    Timer(const Duration(milliseconds: 500), () async {
       if (!mounted) return;
-      setState(() => booted = true);
-      final hour = DateTime.now().hour;
-      final greeting = hour < 12
-          ? 'Good morning'
-          : hour < 18
-              ? 'Good afternoon'
-              : 'Good evening';
-      store.showPopup(HudPopup(
-        title: 'JARVIS online',
-        body:
-            '$greeting. All systems are ready. Press Ctrl+Space or tap the core to talk to me.',
-        icon: Icons.auto_awesome,
-        typewriter: true,
-        duration: const Duration(seconds: 9),
-      ));
+      // The first time: your name, region and home town.
+      await showFirstRunSetup(context, store);
+      if (!mounted) return;
+      // Start-up music fades in, the greeting is spoken over it, then it fades out.
+      store.sounds.startup(
+          onText: (text) => store.showPopup(HudPopup(
+                title: 'JARVIS online',
+                body: '$text\n\nPress Ctrl+Space or tap the core to talk to me.',
+                icon: Icons.auto_awesome,
+                typewriter: true,
+                duration: Duration(
+                    seconds: (9 + text.split(' ').length ~/ 3).clamp(9, 60)),
+              )));
     });
   }
 
@@ -109,7 +110,10 @@ class _JarvisShellState extends State<JarvisShell> {
     super.dispose();
   }
 
-  void go(int index) => setState(() => page = index);
+  void go(int index) {
+    if (index != page) store.sounds.play('click', gain: 0.7);
+    setState(() => page = index);
+  }
 
   /// Opens a page by its sidebar label.
   void goLabel(String label) =>
@@ -132,7 +136,6 @@ class _JarvisShellState extends State<JarvisShell> {
                   child: _layout(context),
                 ),
               ),
-              if (!booted) const Positioned.fill(child: _BootScreen()),
               // The browser pops up over any page when Jarvis browses or searches.
               if (booted &&
                   store.browser.visible &&
@@ -373,6 +376,13 @@ class _JarvisShellState extends State<JarvisShell> {
           const SizedBox(width: 12),
           if (!compact) const _Clock(),
           const SizedBox(width: 8),
+          if (store.update?['available'] == true)
+            _iconButton(
+              Icons.system_update_alt,
+              'Update ${store.update?['latest']} available',
+              () => showUpdateDialog(context, store),
+              badge: 1,
+            ),
           _iconButton(
             Icons.notifications_none,
             'Notifications',
@@ -601,62 +611,6 @@ class _ClockState extends State<_Clock> {
                 style: const TextStyle(color: Hud.text, fontSize: 11)),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _BootScreen extends StatefulWidget {
-  const _BootScreen();
-
-  @override
-  State<_BootScreen> createState() => _BootScreenState();
-}
-
-class _BootScreenState extends State<_BootScreen> {
-  static const lines = [
-    'Initialising neural interface...',
-    'Loading assistant core...',
-    'Establishing secure link...',
-    'Calibrating holographic display...',
-    'All systems nominal.',
-  ];
-  int shown = 0;
-  late Timer timer;
-
-  @override
-  void initState() {
-    super.initState();
-    timer = Timer.periodic(const Duration(milliseconds: 280), (t) {
-      if (shown < lines.length) setState(() => shown++);
-    });
-  }
-
-  @override
-  void dispose() {
-    timer.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const SizedBox(
-              width: 280,
-              height: 280,
-              child: ArcReactor(state: JarvisState.thinking)),
-          const SizedBox(height: 10),
-          for (var i = 0; i < shown; i++)
-            Text(lines[i],
-                style: TextStyle(
-                  color: i == lines.length - 1 ? Hud.green : Hud.dim,
-                  fontFamily: 'monospace',
-                  fontSize: 12,
-                )),
-        ],
       ),
     );
   }

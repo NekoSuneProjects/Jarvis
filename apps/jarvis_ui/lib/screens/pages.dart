@@ -6,6 +6,9 @@ import '../state/jarvis_store.dart';
 import '../widgets/app_browser_view.dart';
 import '../theme/hud.dart';
 import 'accounts.dart';
+import '../widgets/update_dialog.dart';
+import '../widgets/sound_settings_dialog.dart';
+import '../widgets/setup_dialog.dart';
 import 'spotify.dart';
 import '../widgets/arc_reactor.dart';
 import '../widgets/gauges.dart';
@@ -1707,6 +1710,40 @@ class _SettingsPageState extends State<SettingsPage> {
             title: 'AI provider',
             subtitle: '${ai?['provider'] ?? '-'} · ${ai?['model'] ?? ''}',
             leading: StatusDot(ai?['ok'] == true ? Hud.green : Hud.red)),
+        HudRow(
+            title: 'Version',
+            subtitle: store.update == null
+                ? 'not checked yet'
+                : store.update!['available'] == true
+                    ? '${store.update!['current']} · ${store.update!['latest']} is out'
+                    : '${store.update!['current']} · up to date',
+            leading: StatusDot(
+                store.update?['available'] == true ? Hud.amber : Hud.green)),
+        const SizedBox(height: 6),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Wrap(spacing: 8, children: [
+            HudButton(
+                label: 'Updates',
+                icon: Icons.system_update_alt,
+                dense: true,
+                onPressed: () async {
+                  if (store.update == null) await store.checkUpdates();
+                  if (context.mounted) await showUpdateDialog(context, store);
+                }),
+            HudButton(
+                label: 'Sounds',
+                icon: Icons.music_note_outlined,
+                dense: true,
+                onPressed: () => showSoundSettings(context, store)),
+            HudButton(
+                label: 'Name & region',
+                icon: Icons.person_pin_circle_outlined,
+                dense: true,
+                onPressed: () =>
+                    showFirstRunSetup(context, store, force: true)),
+          ]),
+        ),
       ]),
     );
     final about = HudPanel(

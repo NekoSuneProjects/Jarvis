@@ -404,3 +404,35 @@ test("play requests go straight to Spotify", async () => {
   assert.equal(musicIntent("play a youtube video"), null);
   assert.equal(musicIntent("turn the lights off"), null);
 });
+
+test("update check compares versions and picks this system's download", async () => {
+  const { compareVersions, pickAsset, UpdateChecker } = await import("../src/updates/update-check.js");
+  assert.equal(compareVersions("2.0.1", "2.0.0"), 1);
+  assert.equal(compareVersions("v2.0.0", "2.0.0"), 0);
+  assert.equal(compareVersions("2.0.0-rc.1", "2.0.0"), -1);
+  assert.equal(compareVersions("2.10.0", "2.9.9"), 1);
+  const assets = [
+    { name: "NekoSune-Jarvis-2.0.1-Setup.exe", url: "https://example.test/setup", size: 1 },
+    { name: "NekoSune-Jarvis-2.0.1-Windows-Portable.zip", url: "https://example.test/zip", size: 1 },
+    { name: "NekoSune-Jarvis-2.0.1-Linux-x64.tar.gz", url: "https://example.test/linux", size: 1 }
+  ];
+  assert.equal(pickAsset(assets, "win32", "x64")?.url, "https://example.test/setup");
+  assert.equal(pickAsset(assets, "linux", "x64")?.url, "https://example.test/linux");
+  assert.equal(pickAsset(assets, "darwin", "arm64"), null);
+
+  let calls = 0;
+  const fetcher = (async () => {
+    calls++;
+    return new Response(JSON.stringify({ tag_name: "v2.0.1", name: "NekoSune Jarvis v2.0.1", html_url: "https://example.test/release", assets: assets.map((a) => ({ name: a.name, browser_download_url: a.url, size: 1 })) }));
+  }) as typeof fetch;
+  const checker = new UpdateChecker({ repo: "x/y", current: "2.0.0", enabled: () => true, platform: "linux", arch: "x64", fetcher });
+  const status = await checker.check();
+  assert.equal(status.available, true);
+  assert.equal(status.latest, "2.0.1");
+  assert.equal(status.asset?.url, "https://example.test/linux");
+  await checker.check();
+  assert.equal(calls, 1, "the answer is cached");
+  const off = new UpdateChecker({ repo: "x/y", current: "2.0.0", enabled: () => false, fetcher });
+  assert.equal((await off.check()).enabled, false);
+  assert.equal(calls, 1, "nothing is fetched when turned off");
+});

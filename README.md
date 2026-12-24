@@ -24,6 +24,49 @@ Get the latest build from [GitHub Releases](https://github.com/NekoSuneProjects/
 
 The [Windows and Linux Build](.github/workflows/windows.yml) workflow builds them; pushing a tag such as `v2.0.0` publishes a release. To build one yourself: on Windows run `packaging/windows/build.ps1` (needs Node, Flutter, Visual Studio C++ and Inno Setup 6). On Linux, run `npm ci && npm run build && npm run build:spicetify && npm prune --omit=dev`, then `flutter build linux --release` in `apps/jarvis_ui`, then `packaging/linux/stage.sh <folder>`, and copy `node_modules` into `<folder>/core`.
 
+Jarvis checks GitHub for a newer release when it starts and every few hours. When there is one, an update button shows in the top bar. To turn the check off, go to **Settings → Updates**. A Linux build also needs GStreamer (`libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev`) for sound.
+
+## Where your settings are kept
+
+- **Installed (Setup EXE):** your settings (`.env`), memory, accounts, models and logs are kept in `%APPDATA%\NekoSune Jarvis`, not in the app folder, so they survive updates and reinstalls. The first start of a new version moves an older install's `core\.env` and `core\data` there. The Start menu has shortcuts to the folder and to the settings file.
+- **Portable (ZIP):** `portable.txt` beside the launcher keeps everything in the app's own folder. Delete it to use `%APPDATA%` instead.
+- **Linux:** `~/.local/share/nekosune-jarvis`, or the app folder when `portable.txt` is there.
+- `JARVIS_HOME` chooses any other folder.
+
+The installer and uninstaller use the Jarvis look. Uninstalling keeps your data unless you tick **Also remove downloaded voice and speech models** or **Also remove ALL my Jarvis data**. Both start unticked.
+
+## First-run setup
+
+After the boot intro, the first start asks:
+- what Jarvis should call you;
+- your region (UK, USA and others), which sets your news and Celsius or Fahrenheit;
+- optionally, your home town, for the morning weather.
+
+To change these later, go to **Settings → Name & region**.
+
+## Start-up intro and sounds
+
+When the app opens, it shows a boot intro until the Core answers. Skip it with Esc, Space or Enter. Then Jarvis greets you by name over your own intro music: "Welcome home, NAME. Our services are going to be running optimally soon. Please go and get yourself a cuppa tea while we begin setting up." You can edit this line.
+
+The first start each morning (5:00 to 12:00) plays a morning briefing instead: "Good morning, NAME", the top three technology headlines (or another topic), the weather for your home town, and the time.
+
+The music works like this:
+
+- the music fades in at background level;
+- the greeting is spoken over it;
+- the music fades out once the greeting ends.
+
+To change it, go to **Settings → Sounds**:
+- the music file (any MP3, WAV, OGG, M4A or FLAC on your PC, or `data/sounds/startup.mp3`);
+- how loud the music is under the voice;
+- where in the song to start;
+- what Jarvis calls you;
+- whether the greeting is spoken.
+
+There's a **Test start-up** button. No music is bundled.
+
+Jarvis also has interface sound effects: boot, chimes, pop-ups, listening and clicks. They're original sounds made by `scripts/sounds/make_fx.py`, and they play on top of the music. Set their volume, or turn them off, in the same dialog. To use your own sound, put a file named `boot`, `blip`, `online`, `notify`, `listen`, `error` or `click` (`.mp3`, `.wav` or `.ogg`) in `data/sounds`.
+
 ## ✨ Main Features
 
 ### 🤖 AI Assistant

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'api/jarvis_client.dart';
+import 'screens/boot.dart';
 import 'screens/shell.dart';
 import 'state/jarvis_store.dart';
 import 'theme/hud.dart';
@@ -34,7 +35,7 @@ class _JarvisAppState extends State<JarvisApp> {
       debugShowCheckedModeBanner: false,
       title: 'JARVIS',
       theme: Hud.theme(),
-      home: JarvisShell(store: store),
+      home: BootGate(store: store, child: JarvisShell(store: store)),
     );
   }
 }

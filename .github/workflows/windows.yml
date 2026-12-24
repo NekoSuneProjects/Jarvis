@@ -5,8 +5,21 @@ name: Windows and Linux Build
 # tar.gz. A pushed tag such as v2.0.0 publishes them as a GitHub Release.
 
 on:
+  # A v* tag builds and publishes a release. Pushes to main and feat/ branches build
+  # both systems (no release), so a broken build shows up before tagging. Path filters
+  # do not apply to tag pushes.
   push:
     tags: ["v*"]
+    branches: ["main", "feat/**"]
+    paths:
+      - "src/**"
+      - "apps/jarvis_ui/**"
+      - "packaging/**"
+      - "services/voice_satellite/**"
+      - "extensions/spicetify-jarvis/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/windows.yml"
   pull_request:
     paths:
       - "src/**"
@@ -123,6 +136,8 @@ jobs:
       - name: Create portable ZIP
         run: |
           Remove-Item package/logs/* -Force -ErrorAction SilentlyContinue
+          # The ZIP runs portable: settings and data stay in its folder, not %APPDATA%.
+          Set-Content package/portable.txt 'Settings and data stay in this folder. Delete this file to use %APPDATA%\NekoSune Jarvis instead.'
           $zip = "NekoSune-Jarvis-${{ steps.version.outputs.version }}-Windows-Portable.zip"
           [IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path package).Path, (Join-Path $PWD $zip))
 
@@ -183,7 +198,7 @@ jobs:
       - name: Install Linux build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev xvfb xauth python3-pil
+          sudo apt-get install -y --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev xvfb xauth python3-pil libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-good
 
       - name: Install Core dependencies
         run: npm ci --no-audit --no-fund

@@ -6,10 +6,11 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
-ENTRY="$APPS/nekosune-jarvis.desktop"
+# Named after the app id (apps/jarvis_ui/linux/CMakeLists.txt), so Wayland taskbars show its icon.
+ENTRY="$APPS/com.nekosuneprojects.jarvis.desktop"
 
 if [[ "${1:-}" == "--uninstall" ]]; then
-  rm -f "$ENTRY"
+  rm -f "$ENTRY" "$APPS/nekosune-jarvis.desktop"
   echo "Removed the menu entry. Delete $HERE to remove Jarvis and its data."
   exit 0
 fi
@@ -27,7 +28,7 @@ Path=$HERE
 $ICON_LINE
 Terminal=false
 Categories=Utility;
-StartupWMClass=nekosune_jarvis_ui
+StartupWMClass=com.nekosuneprojects.jarvis
 EOF
 chmod +x "$ENTRY"
 command -v update-desktop-database >/dev/null && update-desktop-database "$APPS" >/dev/null 2>&1 || true

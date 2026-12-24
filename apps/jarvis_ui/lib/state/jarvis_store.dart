@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../api/jarvis_client.dart';
 import 'app_browser.dart';
+import 'sounds.dart';
 import '../theme/hud.dart';
 import '../widgets/arc_reactor.dart';
 
@@ -60,6 +61,9 @@ class HudPopup {
 
 class JarvisStore extends ChangeNotifier {
   JarvisStore(this.client);
+
+  /// Interface sound effects and the start-up music and greeting.
+  late final JarvisSounds sounds = JarvisSounds(client);
 
   final JarvisClient client;
 
@@ -126,6 +130,47 @@ class JarvisStore extends ChangeNotifier {
   bool _disposed = false;
 
   bool get online => health?['ok'] == true;
+
+  /// GitHub Releases check from the Core: {current, latest, available, url, asset, ...}.
+  Map<String, dynamic>? update;
+  Timer? _updateTimer;
+  String? _announcedUpdate;
+
+  Future<void> checkUpdates({bool force = false}) async {
+    final result = await _try(
+        () => client.getJson('/api/v1/updates${force ? '?refresh=1' : ''}'));
+    if (result == null) return;
+    update = result;
+    final latest = result['latest']?.toString();
+    if (result['available'] == true &&
+        latest != null &&
+        latest != _announcedUpdate) {
+      _announcedUpdate = latest;
+      showPopup(HudPopup(
+          title: 'Update available',
+          body:
+              'NekoSune Jarvis $latest is out (you have ${result['current']}). Use the update button at the top to get it.',
+          icon: Icons.system_update_alt,
+          color: Hud.amber,
+          duration: const Duration(seconds: 12)));
+    }
+    _changed();
+  }
+
+  Future<void> setUpdateChecks(bool enabled) async {
+    try {
+      update = await client
+          .postJson('/api/v1/updates/settings', {'enabled': enabled});
+      _changed();
+    } catch (e) {
+      showPopup(HudPopup(
+          title: 'Updates',
+          body: '$e',
+          icon: Icons.error_outline,
+          color: Hud.red));
+    }
+  }
+
   bool get emergency => security?['emergencyStop'] == true;
   int get unread =>
       notifications.where((n) => n['read'] != true && n['read'] != 1).length;
@@ -140,6 +185,10 @@ class JarvisStore extends ChangeNotifier {
     _nowPlayingTimer =
         Timer.periodic(const Duration(seconds: 5), (_) => pollNowPlaying());
     browser.start();
+    // The Core caches the GitHub answer, so this only reads it.
+    Future<void>.delayed(const Duration(seconds: 40), checkUpdates);
+    _updateTimer =
+        Timer.periodic(const Duration(minutes: 30), (_) => checkUpdates());
   }
 
   Future<void> pollNowPlaying() async {
@@ -169,6 +218,8 @@ class JarvisStore extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _updateTimer?.cancel();
+    sounds.dispose();
     _events?.cancel();
     _eventsRetry?.cancel();
     _slow?.cancel();
@@ -388,6 +439,7 @@ class JarvisStore extends ChangeNotifier {
   // ------------------------------------------------------------ pop-ups
 
   void showPopup(HudPopup popup) {
+    sounds.play(popup.color == Hud.red ? 'error' : 'notify', gain: 0.8);
     popups.add(popup);
     if (popups.length > 4) popups.removeAt(0);
     _changed();
@@ -442,6 +494,8 @@ class JarvisStore extends ChangeNotifier {
             .toString();
 
     switch (type) {
+      case 'update.available':
+        checkUpdates();
       case 'browser.show':
         browser.show(
             target: data['url']?.toString(),
@@ -497,6 +551,7 @@ class JarvisStore extends ChangeNotifier {
               duration: null));
         }
       case 'voice.listening':
+        if (state != JarvisState.listening) sounds.play('listen');
         state = JarvisState.listening;
         statusLine = 'Listening...';
       case 'voice.thinking':

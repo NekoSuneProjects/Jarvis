@@ -77,6 +77,8 @@ import { windowPlugin } from "./plugins/window-plugin.js";
 import { createWindowsPlugin } from "./plugins/windows-plugin.js";
 import { createMusicPlugin } from "./plugins/music-plugin.js";
 import { createNewsPlugin } from "./plugins/news-plugin.js";
+import { WeatherIntegration } from "./integrations/weather.js";
+import { DEFAULT_WELCOME, isMorning, localDay, morningText, withAddress } from "./assistant/startup-greeting.js";
 import { NewsService } from "./integrations/news.js";
 import { RadioFavourites, RadioIntegration } from "./integrations/radio.js";
 import { SearxngIntegration } from "./integrations/searxng.js";
@@ -141,6 +143,7 @@ import { asksQuestion, spokenText } from "./voice/spoken.js";
 import { VrChatService } from "./integrations/vrchat.js";
 import { createAccountsPlugin, startVrchatReminders } from "./plugins/accounts-plugin.js";
 import { CORE_VERSION } from "./plugins/manifest.js";
+import { UpdateChecker } from "./updates/update-check.js";
 import { registerWorldRoutes } from "./world/routes.js";
 import { NominatimProvider, OsrmProvider } from "./integrations/maps.js";
 import { SystemMonitor, readLive, parseAlertRules, seriesSvg, METRICS, METRIC_UNITS, type Metric } from "./assistant/system-monitor.js";
@@ -184,6 +187,9 @@ function adminOnly(method: string, url: string): boolean {
   // Installs software (the sensor library, the Spotify extension); shows the Spotify pairing code.
   if (path === "/api/v1/hardware/sensors/install") return true;
   if (/^\/api\/v1\/spicetify\/(install|pairing|diagnose)/.test(path)) return true;
+  if (path === "/api/v1/updates/settings") return true;
+  if (path === "/api/v1/startup" && method === "POST") return true;
+  if (path === "/api/v1/setup" && method === "POST") return true;
   if (/^\/api\/v1\/devices\/[^/]+\/permissions/.test(path) && method !== "GET") return true;
   return false;
 }
@@ -381,6 +387,7 @@ export async function createServer(initialAi: AiProvider) {
   // Tests pass their own fake provider; only a real start-up restores a saved choice.
   if (initialAi.info) aiProfiles.restore();
   const weatherPlaces = new WeatherPlaces(database, settings);
+  const weatherIntegration = new WeatherIntegration();
   const worldIntel = new WorldIntel({ dataDir: config.dataDir, adsbLocalUrl: config.world.adsbLocalUrl, aisApiKey: config.world.aisApiKey });
   const atcReceiver = new AtcReceiver();
   const nowPlaying = new NowPlayingDetector({ artwork: config.media.nowPlayingArtwork });
@@ -1062,7 +1069,203 @@ export async function createServer(initialAi: AiProvider) {
     }
   });
   // ---------------------------------------------------------------- news page
+  // The start-up sound and spoken greeting the app plays once it has booted. The sound is
+  // the owner's own file: the chosen path, or data/sounds/startup.(mp3|wav|ogg|m4a|flac).
+  const STARTUP_SOUND_TYPES: Record<string, string> = { ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".m4a": "audio/mp4", ".flac": "audio/flac" };
+  const startupFolder = path.resolve(config.dataDir, "sounds");
+  const startupSoundFile = (): string | null => {
+    const chosen = settings.get<string | null>("startup.sound", null);
+    if (chosen) return fsSync.existsSync(chosen) ? chosen : null;
+    for (const ext of Object.keys(STARTUP_SOUND_TYPES)) {
+      const file = path.join(startupFolder, `startup${ext}`);
+      if (fsSync.existsSync(file)) return file;
+    }
+    return null;
+  };
+  const FX_NAMES = ["boot", "blip", "online", "notify", "listen", "error", "click"];
+  const fxFile = (name: string): string | null => {
+    for (const ext of Object.keys(STARTUP_SOUND_TYPES)) {
+      const file = path.join(startupFolder, `${name}${ext}`);
+      if (fsSync.existsSync(file)) return file;
+    }
+    return null;
+  };
+  const startupStatus = () => {
+    const file = startupSoundFile();
+    return {
+      sound: file ? { name: path.basename(file), path: file } : null,
+      chosen: settings.get<string | null>("startup.sound", null),
+      folder: startupFolder,
+      enabled: settings.get<boolean>("startup.enabled", true) !== false,
+      speak: settings.get<boolean>("startup.speak", true) !== false,
+      // The music's level under the spoken greeting, and where in the file it starts.
+      volume: settings.get<number>("startup.volume", 0.35),
+      start: settings.get<number>("startup.start", 0),
+      address: settings.get<string>("startup.address", "sir"),
+      welcome: settings.get<string>("startup.welcome", DEFAULT_WELCOME),
+      // Once a day, the first start in the morning reads the time, headlines and weather instead.
+      morning: {
+        enabled: settings.get<boolean>("startup.morning", true) !== false,
+        topic: settings.get<string>("startup.morningTopic", "technology"),
+        from: settings.get<number>("startup.morningFrom", 5),
+        to: settings.get<number>("startup.morningTo", 12),
+        count: settings.get<number>("startup.morningCount", 3)
+      },
+      fx: {
+        enabled: settings.get<boolean>("fx.enabled", true) !== false,
+        volume: settings.get<number>("fx.volume", 0.5),
+        // Interface sounds replaced by the owner's own files in data/sounds (boot.mp3 and so on).
+        custom: FX_NAMES.filter((name) => fxFile(name))
+      }
+    };
+  };
+  app.get<{ Params: { name: string } }>("/api/v1/sounds/:name", async (request, reply) => {
+    const file = FX_NAMES.includes(request.params.name) ? fxFile(request.params.name) : null;
+    if (!file) return reply.code(404).send({ ok: false, error: "No such sound" });
+    return reply.type(STARTUP_SOUND_TYPES[path.extname(file).toLowerCase()]).send(createReadStream(file));
+  });
+  app.get("/api/v1/startup", async () => startupStatus());
+  const within = <T>(work: Promise<T>, ms: number) =>
+    Promise.race([work, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timed out")), ms))]);
+  // The spoken greeting. kind=morning or welcome forces one (for testing); preview=1 does not use up today's morning briefing.
+  app.get<{ Querystring: { kind?: string; preview?: string } }>("/api/v1/startup/greeting", async (request) => {
+    const status = startupStatus();
+    const now = new Date();
+    const today = localDay(now);
+    const morning =
+      request.query.kind === "morning" ||
+      (request.query.kind !== "welcome" &&
+        status.morning.enabled &&
+        isMorning(now, status.morning.from, status.morning.to) &&
+        settings.get<string | null>("startup.lastMorning", null) !== today);
+    if (!morning) return { kind: "welcome", text: withAddress(status.welcome || DEFAULT_WELCOME, status.address) };
+    if (!request.query.preview) settings.set("startup.lastMorning", today);
+
+    const count = Math.min(5, Math.max(1, Number(status.morning.count) || 3));
+    const home = weatherPlaces.home();
+    const [stories, weatherNow] = await Promise.all([
+      within(news.headlines(status.morning.topic, count), 8000).then((r) => r.stories.slice(0, count)).catch(() => []),
+      home
+        ? within(
+            Promise.all([
+              weatherIntegration.current(home.latitude, home.longitude, weatherPlaces.units()),
+              weatherIntegration.forecast(home.latitude, home.longitude, { hours: 0, days: 1, units: weatherPlaces.units() })
+            ]),
+            8000
+          ).catch(() => null)
+        : Promise.resolve(null)
+    ]);
+    const day = weatherNow?.[1].daily[0];
+    const text = morningText({
+      address: status.address,
+      topic: status.morning.topic,
+      headlines: stories.map((story) => ({ source: story.source, title: story.title })),
+      weather: home && weatherNow
+        ? { place: home.name, conditions: weatherNow[0].conditions, temperature: weatherNow[0].temperature, high: day?.high, low: day?.low, rainChance: day?.rainChance }
+        : null,
+      now
+    });
+    return { kind: "morning", text, headlines: stories.length, weather: Boolean(weatherNow) };
+  });
+  app.get("/api/v1/startup/sound", async (_request, reply) => {
+    const file = startupSoundFile();
+    if (!file) return reply.code(404).send({ ok: false, error: "No start-up sound" });
+    const type = STARTUP_SOUND_TYPES[path.extname(file).toLowerCase()];
+    if (!type) return reply.code(415).send({ ok: false, error: "Not an audio file" });
+    return reply.type(type).send(createReadStream(file));
+  });
+  app.post<{ Body: { sound?: string | null; enabled?: boolean; speak?: boolean; volume?: number; address?: string; start?: number; fxEnabled?: boolean; fxVolume?: number; welcome?: string; morning?: boolean; morningTopic?: string; morningFrom?: number; morningTo?: number; morningCount?: number; morningReset?: boolean } }>("/api/v1/startup", async (request, reply) => {
+    const body = request.body ?? {};
+    if (body.sound !== undefined) {
+      const sound = body.sound ? String(body.sound).trim().replace(/^"(.*)"$/, "$1") : null;
+      if (sound) {
+        if (!STARTUP_SOUND_TYPES[path.extname(sound).toLowerCase()]) return reply.code(400).send({ ok: false, error: "Use an MP3, WAV, OGG, M4A or FLAC file" });
+        if (!fsSync.existsSync(sound)) return reply.code(400).send({ ok: false, error: `No file at ${sound}` });
+      }
+      settings.set("startup.sound", sound);
+    }
+    if (body.enabled !== undefined) settings.set("startup.enabled", body.enabled !== false);
+    if (body.speak !== undefined) settings.set("startup.speak", body.speak !== false);
+    if (body.volume !== undefined) settings.set("startup.volume", Math.min(1, Math.max(0, Number(body.volume) || 0)));
+    if (body.address !== undefined) settings.set("startup.address", String(body.address).slice(0, 40));
+    if (body.start !== undefined) settings.set("startup.start", Math.min(600, Math.max(0, Number(body.start) || 0)));
+    if (body.welcome !== undefined) settings.set("startup.welcome", String(body.welcome).trim().slice(0, 600) || DEFAULT_WELCOME);
+    if (body.morning !== undefined) settings.set("startup.morning", body.morning !== false);
+    // Lets today's morning briefing play again on the next start.
+    if (body.morningReset) settings.set("startup.lastMorning", null);
+    if (body.morningTopic !== undefined) settings.set("startup.morningTopic", String(body.morningTopic).trim().slice(0, 60) || "technology");
+    const hour = (value: unknown, fallback: number) => {
+      const n = Math.round(Number(value));
+      return Number.isFinite(n) ? Math.min(24, Math.max(0, n)) : fallback;
+    };
+    if (body.morningFrom !== undefined) settings.set("startup.morningFrom", hour(body.morningFrom, 5));
+    if (body.morningTo !== undefined) settings.set("startup.morningTo", hour(body.morningTo, 12));
+    if (body.morningCount !== undefined) settings.set("startup.morningCount", Math.min(5, Math.max(1, Math.round(Number(body.morningCount)) || 3)));
+    if (body.fxEnabled !== undefined) settings.set("fx.enabled", body.fxEnabled !== false);
+    if (body.fxVolume !== undefined) settings.set("fx.volume", Math.min(1, Math.max(0, Number(body.fxVolume) || 0)));
+    return startupStatus();
+  });
+
+  // New versions on GitHub Releases: checked soon after start, then every 6 hours.
+  const updates = new UpdateChecker({
+    repo: "NekoSuneProjects/Jarvis",
+    current: CORE_VERSION,
+    enabled: () => settings.get<boolean>("updates.enabled", true) !== false
+  });
+  let announcedUpdate: string | null = null;
+  const checkForUpdates = async () => {
+    const status = await updates.check();
+    if (status.available && status.latest && status.latest !== announcedUpdate) {
+      announcedUpdate = status.latest;
+      events.publish("update.available", { current: status.current, latest: status.latest, url: status.url, asset: status.asset });
+    }
+  };
+  const firstUpdateCheck = setTimeout(() => void checkForUpdates().catch(() => {}), 30_000);
+  const updateTimer = setInterval(() => void checkForUpdates().catch(() => {}), 6 * 60 * 60 * 1000);
+  firstUpdateCheck.unref?.();
+  updateTimer.unref?.();
+  app.addHook("onClose", async () => {
+    clearTimeout(firstUpdateCheck);
+    clearInterval(updateTimer);
+  });
+  app.get<{ Querystring: { refresh?: string } }>("/api/v1/updates", async (request) => updates.check(request.query.refresh === "1" || request.query.refresh === "true"));
+  app.post<{ Body: { enabled?: boolean } }>("/api/v1/updates/settings", async (request) => {
+    settings.set("updates.enabled", request.body?.enabled !== false);
+    return updates.check();
+  });
+
   app.get("/api/v1/news/regions", async () => ({ regions: NEWS_REGIONS.map(({ id, name, locale }) => ({ id, name, locale })), region: news.region().id, topics: [...BUILT_IN_TOPICS, ...news.topics().map((t) => t.name)] }));
+  // First-run setup: what Jarvis calls the owner, their region (news, units) and an optional home town (weather).
+  const setupStatus = () => ({
+    done: settings.get<boolean>("setup.done", false) === true,
+    name: settings.get<string>("startup.address", "sir"),
+    region: news.region().id,
+    regions: NEWS_REGIONS.map(({ id, name }) => ({ id, name })),
+    town: weatherPlaces.home()?.name ?? null
+  });
+  app.get("/api/v1/setup", async () => setupStatus());
+  app.post<{ Body: { name?: string; region?: string; town?: string | null; skip?: boolean } }>("/api/v1/setup", async (request, reply) => {
+    const body = request.body ?? {};
+    if (!body.skip) {
+      if (body.region !== undefined) {
+        const region = findRegion(body.region);
+        if (!region) return reply.code(400).send({ ok: false, error: "No such region" });
+        settings.set("news.region", region.id);
+        weatherPlaces.setUnits({ temperature: region.id === "us" ? "fahrenheit" : "celsius" });
+      }
+      if (body.name !== undefined) settings.set("startup.address", String(body.name).trim().slice(0, 40));
+      const town = body.town?.trim();
+      if (town) {
+        try {
+          await weatherPlaces.save({ name: town, home: true });
+        } catch (error) {
+          return reply.code(400).send({ ok: false, error: error instanceof Error ? error.message : String(error) });
+        }
+      }
+    }
+    settings.set("setup.done", true);
+    return setupStatus();
+  });
   app.post<{ Body: { region?: string } }>("/api/v1/news/region", async (request, reply) => {
     const region = findRegion(request.body?.region);
     if (!region) return reply.code(400).send({ ok: false, error: "No such region" });

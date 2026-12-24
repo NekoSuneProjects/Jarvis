@@ -1,4 +1,4 @@
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import {
   mkdtempSync,
   copyFileSync,
@@ -6,24 +6,63 @@ import {
   existsSync,
   mkdirSync,
   appendFileSync,
+  renameSync,
+  cpSync,
 } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 const test = process.argv.includes("--smoke-test");
-const cwd = resolve("../ui");
-const log = resolve("../logs/core.log");
-const example = resolve(".env.example");
-mkdirSync("../logs", { recursive: true });
+// Everything is found from this file, so "start with Windows" works from any folder.
+const coreDir = dirname(fileURLToPath(import.meta.url));
+const appRoot = resolve(coreDir, "..");
+const cwd = join(appRoot, "ui");
+const example = join(coreDir, ".env.example");
+
+// Where settings (.env), memory, models and logs live:
+//  - portable (portable.txt beside the launcher, as in the portable ZIP): in the app folder;
+//  - installed: %APPDATA%\NekoSune Jarvis on Windows, ~/.local/share/nekosune-jarvis on Linux,
+//    so they survive uninstalling and reinstalling. JARVIS_HOME chooses another folder.
+const portable = existsSync(join(appRoot, "portable.txt"));
+const home =
+  process.env.JARVIS_HOME ||
+  (portable
+    ? coreDir
+    : process.platform === "win32"
+      ? join(process.env.APPDATA || join(homedir(), "AppData", "Roaming"), "NekoSune Jarvis")
+      : join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "nekosune-jarvis"));
+const logs = portable || test ? join(appRoot, "logs") : join(home, "logs");
+mkdirSync(logs, { recursive: true });
+const log = join(logs, "core.log");
+
+// An older install kept its settings and data in the app folder: bring them across once.
+// The .env is copied (the original stays); data is moved, or copied if it cannot be moved.
+if (!portable && home !== coreDir && !test) {
+  mkdirSync(home, { recursive: true });
+  try {
+    if (!existsSync(join(home, ".env")) && existsSync(join(coreDir, ".env")))
+      copyFileSync(join(coreDir, ".env"), join(home, ".env"), constants.COPYFILE_EXCL);
+    if (!existsSync(join(home, "data")) && existsSync(join(coreDir, "data"))) {
+      try {
+        renameSync(join(coreDir, "data"), join(home, "data"));
+      } catch {
+        cpSync(join(coreDir, "data"), join(home, "data"), { recursive: true });
+      }
+    }
+  } catch (error) {
+    appendFileSync(log, `${new Date().toISOString()} Could not bring settings across: ${error.stack}\n`);
+  }
+}
 let server;
 let ui;
 let tray;
 let trayAction;
 let exitCode = 1;
 try {
-  if (test) process.chdir(mkdtempSync(resolve(tmpdir(), "jarvis-test-")));
+  process.chdir(test ? mkdtempSync(resolve(tmpdir(), "jarvis-test-")) : home);
   if (!existsSync(".env"))
     copyFileSync(example, ".env", constants.COPYFILE_EXCL);
   const { config } = await import("./dist/config.js");
