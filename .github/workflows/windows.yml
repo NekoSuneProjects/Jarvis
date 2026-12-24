@@ -198,6 +198,8 @@ jobs:
       - name: Install Linux build tools
         run: |
           sudo apt-get update
+          # GStreamer (sound) needs libunwind-dev, which conflicts with the runner's own libunwind-14-dev.
+          sudo apt-get install -y --no-install-recommends libunwind-dev
           sudo apt-get install -y --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev xvfb xauth python3-pil libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-good
 
       - name: Install Core dependencies
