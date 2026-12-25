@@ -135,6 +135,16 @@ class JarvisClient {
   Future<Map<String, dynamic>> setSatelliteSpeechModel(String model) =>
       postJson('/api/v1/voice/satellite/local/speech-model', {'model': model});
 
+  Future<Map<String, dynamic>> streamingStatus() =>
+      getJson('/api/v1/streaming/status');
+
+  Future<Map<String, dynamic>> saveStreamingSettings(
+          Map<String, dynamic> body) =>
+      postJson('/api/v1/streaming/settings', body);
+
+  Future<Map<String, dynamic>> setSatelliteSpeechAccel(String accel) =>
+      postJson('/api/v1/voice/satellite/local/speech-accel', {'accel': accel});
+
   Future<Map<String, dynamic>> securityStatus() =>
       getJson('/api/v1/security/status');
 

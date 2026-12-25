@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { bigSystemItems, drives, emptyRecycleBin, inspectPath, recycleBinSize, scanSizes, type StorageCleaner } from "../computer/storage.js";
 import { defineTool, type JarvisPlugin } from "./plugin-registry.js";
+import { downloadsFolder, findDuplicates, oldDownloads, recycleFiles } from "../computer/disk-helper.js";
 
 const gb = (bytes: number) => `${(bytes / 1e9).toFixed(2)} GB`;
 
@@ -86,6 +87,47 @@ export function createStoragePlugin(cleaner: StorageCleaner, options: { stopped:
           const before = await recycleBinSize().catch(() => null);
           await emptyRecycleBin(drive);
           return { ok: true, freed: before ? gb(before.bytes) : undefined };
+        }
+      }),
+      defineTool({
+        name: "storage.duplicates",
+        description:
+          "Find identical files (same content, checked byte for byte) under folders, such as Downloads, Videos or a game captures folder, and how much space keeping one copy would free. Reads only: suggest which copies could go and use storage.recycle only when the owner asks.",
+        capability: "storage.scan",
+        input: z.object({
+          folders: z.array(z.string()).min(1).max(10).default([downloadsFolder()]),
+          minMB: z.number().min(0).max(100_000).default(1).describe("Ignore files smaller than this"),
+          seconds: z.number().int().min(10).max(600).default(60)
+        }),
+        async execute({ folders, minMB, seconds }) {
+          const result = await findDuplicates(folders, { minBytes: minMB * 1024 * 1024, seconds });
+          return {
+            wasted: gb(result.wasted),
+            complete: result.complete,
+            groups: result.groups.slice(0, 40).map((g) => ({ size: gb(g.bytes), wasted: gb(g.wasted), copies: g.files.map((f) => ({ path: f.path, modified: f.modified })) })),
+            note: "The oldest copy is listed first. Nothing was removed."
+          };
+        }
+      }),
+      defineTool({
+        name: "storage.downloads.old",
+        description: "Big files in Downloads (or another folder) that have not changed for a while: old installers, archives and videos. Reads only; suggest and use storage.recycle only when the owner asks.",
+        capability: "storage.scan",
+        input: z.object({ days: z.number().int().min(1).max(3650).default(90), minMB: z.number().min(1).max(100_000).default(50), folder: z.string().optional() }),
+        async execute({ days, minMB, folder }) {
+          const result = await oldDownloads({ days, minBytes: minMB * 1024 * 1024, folder });
+          return { folder: result.folder, total: gb(result.bytes), complete: result.complete, files: result.files.slice(0, 60).map((f) => ({ ...f, size: gb(f.bytes) })) };
+        }
+      }),
+      defineTool({
+        name: "storage.recycle",
+        description:
+          "Send specific files to the Recycle Bin (they can be restored from there), only when the owner has asked for those files to go. Documents, text files, keys and anything that looks like it holds secrets are kept and reported.",
+        capability: "storage.clean",
+        input: z.object({ files: z.array(z.string().min(3)).min(1).max(500) }),
+        async execute({ files }) {
+          const result = await recycleFiles(files);
+          return { ...result, freed: gb(result.freedBytes) };
         }
       })
     ]

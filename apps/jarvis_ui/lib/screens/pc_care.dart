@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../state/jarvis_store.dart';
 import '../theme/hud.dart';
+import 'consoles.dart';
 
 String _gb(num? bytes) =>
     bytes == null ? '-' : '${(bytes / 1e9).toStringAsFixed(2)} GB';
@@ -719,6 +720,7 @@ class _GamesPageState extends State<GamesPage> {
           ),
         ],
       ],
+      ConsolesPanel(store: store),
     ]);
   }
 }

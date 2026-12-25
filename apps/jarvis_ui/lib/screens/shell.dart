@@ -12,6 +12,8 @@ import 'home.dart';
 import 'pages.dart';
 import 'ai_providers.dart';
 import 'pc_care.dart';
+import 'streaming.dart';
+import 'core_settings.dart';
 import 'world.dart';
 import 'news.dart';
 import '../widgets/update_dialog.dart';
@@ -35,6 +37,7 @@ const navItems = [
   NavItem('Smart Home', Icons.house_outlined),
   NavItem('News', Icons.newspaper),
   NavItem('Media Centre', Icons.play_circle_outline),
+  NavItem('Streaming', Icons.live_tv_outlined),
   NavItem('System Monitor', Icons.monitor_heart_outlined),
   NavItem('PC Care', Icons.health_and_safety_outlined),
   NavItem('Games', Icons.sports_esports_outlined),
@@ -45,6 +48,7 @@ const navItems = [
   NavItem('Memory', Icons.storage_rounded),
   NavItem('Security', Icons.shield_outlined),
   NavItem('Settings', Icons.settings_outlined),
+  NavItem('Core Settings', Icons.tune),
 ];
 
 class JarvisShell extends StatefulWidget {
@@ -276,6 +280,10 @@ class _JarvisShellState extends State<JarvisShell> {
         return MonitorPage(store: store);
       case 'PC Care':
         return PcCarePage(store: store);
+      case 'Core Settings':
+        return CoreSettingsPage(store: store);
+      case 'Streaming':
+        return StreamingPage(store: store);
       case 'Games':
         return GamesPage(store: store);
       case 'Devices':

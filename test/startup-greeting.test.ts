@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { legacyConfig } from "../src/voice/piper.js";
 import { audioExtension, directDownloadUrl, installBundledIntro, isLink } from "../src/assistant/startup-music.js";
-import { DEFAULT_WELCOME, isMorning, morningText, spokenTime, updateLine, withAddress } from "../src/assistant/startup-greeting.js";
+import { DEFAULT_AFTERNOON, DEFAULT_NIGHT, DEFAULT_WELCOME, greetingKind, isMorning, morningText, spokenTime, updateLine, withAddress } from "../src/assistant/startup-greeting.js";
 
 test("welcome line uses the owner's name, or drops it cleanly", () => {
   assert.match(withAddress(DEFAULT_WELCOME, "sir"), /^Welcome home, sir\. Our services/);
@@ -18,6 +18,18 @@ test("times are spoken in words", () => {
   assert.equal(spokenTime(new Date(2026, 11, 24, 7, 25)), "seven twenty-five in the morning");
   assert.equal(spokenTime(new Date(2026, 11, 24, 0, 40)), "twelve forty in the morning");
   assert.equal(spokenTime(new Date(2026, 11, 24, 13, 30)), "one thirty in the afternoon");
+});
+
+test("afternoon and late-night greetings by the hour", () => {
+  assert.equal(greetingKind(new Date(2026, 11, 24, 11, 59)), "welcome");
+  assert.equal(greetingKind(new Date(2026, 11, 24, 12, 0)), "afternoon");
+  assert.equal(greetingKind(new Date(2026, 11, 24, 17, 59)), "afternoon");
+  assert.equal(greetingKind(new Date(2026, 11, 24, 18, 0)), "welcome");
+  assert.equal(greetingKind(new Date(2026, 11, 24, 22, 0)), "night");
+  assert.equal(greetingKind(new Date(2026, 11, 24, 0, 30)), "night");
+  assert.equal(greetingKind(new Date(2026, 11, 24, 5, 0)), "welcome");
+  assert.match(withAddress(DEFAULT_AFTERNOON, "Alex"), /^Good afternoon, Alex\. Welcome back\./);
+  assert.match(withAddress(DEFAULT_NIGHT, ""), /^Burning the midnight oil\? Welcome home\./);
 });
 
 test("morning window", () => {

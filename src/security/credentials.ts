@@ -16,7 +16,8 @@ const ENVIRONMENT = {
   KODI_PASSWORD: config.kodi.password,
   HUE_USERNAME: config.hue.username,
   OMNIROUTE_API_KEY: config.search.omniroute.apiKey,
-  CUSTOM_TTS_API_KEY: config.tts.customApiKey
+  CUSTOM_TTS_API_KEY: config.tts.customApiKey,
+  OBS_WEBSOCKET_PASSWORD: config.obs.password
 };
 
 export type CredentialName = keyof typeof ENVIRONMENT;

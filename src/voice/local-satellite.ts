@@ -52,6 +52,8 @@ export interface LocalSatelliteOptions {
   device?: () => { index: number; name?: string } | null;
   /** The speech recognition model (models.py ASR_MODELS); empty uses the satellite's default. */
   asr?: () => string | undefined;
+  /** Where speech recognition runs: auto (an NVIDIA GPU when it works, else the CPU), cpu or cuda. */
+  accel?: () => string | undefined;
   onEvent?: (type: string, payload: Record<string, unknown>) => void;
 }
 
@@ -218,11 +220,52 @@ export class LocalSatellite {
     return true;
   }
 
+  /** The first NVIDIA GPU and its compute capability, from the driver; null without one. */
+  private async nvidiaGpu(): Promise<{ name: string; compute: number } | null> {
+    let output = "";
+    const code = await run("nvidia-smi", ["--query-gpu=name,compute_cap", "--format=csv,noheader"], { onLine: (l) => (output += `${l}\n`) }).catch(() => 1);
+    const line = output.split("\n").find((l) => l.includes(","));
+    if (code !== 0 || !line) return null;
+    const at = line.lastIndexOf(",");
+    const compute = Number(line.slice(at + 1).trim());
+    return Number.isFinite(compute) ? { name: line.slice(0, at).trim(), compute } : null;
+  }
+
+  /**
+   * With an NVIDIA GPU, installs faster-whisper so the Whisper models run on it, once per GPU stack.
+   * Cards from compute 7.0 get the current CUDA 12 build; older ones (compute 3.5 to 6.x, such as a
+   * GTX 980 Ti) get CTranslate2 3.24 with CUDA 11.8, the last build with kernels for them.
+   * Any failure leaves speech recognition on the CPU.
+   */
+  private async installGpu(): Promise<void> {
+    const accel = (this.options.accel?.() ?? "auto").toLowerCase();
+    if (accel === "cpu" || !["win32", "linux"].includes(process.platform) || process.arch !== "x64") return;
+    const gpu = await this.nvidiaGpu();
+    if (!gpu || gpu.compute < 3.5) return;
+    const stack = gpu.compute >= 7 ? "cuda12" : "cuda11";
+    const marker = path.join(this.home, "gpu-installed.txt");
+    const done = (await fs.readFile(marker, "utf8").catch(() => "")).trim();
+    if (done === stack || done === `failed ${stack}`) return;
+
+    this.set("installing", `Setting up speech recognition on the ${gpu.name} (first run, about 1.5 GB)...`);
+    this.log(`Found ${gpu.name} (compute ${gpu.compute}); installing faster-whisper for the GPU (${stack})`);
+    const pip = (args: string[]) => run(this.venvPython, ["-m", "pip", ...args], { onLine: (l) => this.log(l) });
+    const ok =
+      stack === "cuda12"
+        ? (await pip(["install", "--quiet", "faster-whisper>=1.1", "nvidia-cublas-cu12", "nvidia-cudnn-cu12>=9,<10"])) === 0
+        : // faster-whisper 0.10 pins an av that no longer builds, and audio is passed in directly, so its dependencies go in by hand.
+          (await pip(["install", "--quiet", "--no-deps", "ctranslate2==3.24.0", "faster-whisper==0.10.1"])) === 0 &&
+          (await pip(["install", "--quiet", "huggingface_hub", "tokenizers", "av", "setuptools<81", "nvidia-cublas-cu11", "nvidia-cudnn-cu11>=8,<9"])) === 0;
+    if (!ok) this.log("The GPU speech engine could not be installed; speech recognition stays on the CPU");
+    await fs.writeFile(marker, ok ? stack : `failed ${stack}`);
+  }
+
   async start(): Promise<SatelliteStatus> {
     if (this.child) return this.getStatus();
     this.stopping = false;
     clearTimeout(this.restartTimer);
     if (!(await this.install())) return this.getStatus();
+    await this.installGpu().catch((error: unknown) => this.log(`GPU setup skipped: ${error instanceof Error ? error.message : error}`));
     if (this.stopping) return this.getStatus();
 
     this.set("starting", "Starting (the first start downloads the speech models)...");
@@ -236,6 +279,7 @@ export class LocalSatellite {
     ];
     const asr = this.options.asr?.();
     if (asr && !args.includes("--asr")) args.push("--asr", asr);
+    if (!args.includes("--provider")) args.push("--provider", this.options.accel?.() ?? "auto");
     // A microphone chosen in the app wins over the Windows default (and over --device in the extra arguments).
     const chosen = this.options.device?.();
     let device: number | undefined = chosen?.index;

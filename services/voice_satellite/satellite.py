@@ -77,7 +77,11 @@ def args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--mute", action="store_true", help="Never play audio")
     parser.add_argument("--player", default="auto", help="Music and radio player: auto, mpv, ffplay or a path to one of them")
     parser.add_argument("--num-threads", type=int, default=2)
-    parser.add_argument("--provider", default="cpu", help="onnxruntime provider: cpu (default), cuda or coreml")
+    parser.add_argument(
+        "--provider",
+        default="auto",
+        help="Where speech recognition runs: auto (an NVIDIA GPU when it works, else the CPU), cpu, cuda or coreml",
+    )
 
     models = parser.add_argument_group("models")
     models.add_argument("--models-dir", default=str(HERE / "models"), help="Where models are kept")
@@ -205,7 +209,7 @@ def create_keyword_spotter(cfg: argparse.Namespace):
         keywords_score=cfg.keywords_score,
         keywords_threshold=cfg.keywords_threshold,
         num_trailing_blanks=1,
-        provider=cfg.provider,
+        provider=small_model_provider(cfg),
     )
 
 
@@ -219,11 +223,124 @@ def create_vad(cfg: argparse.Namespace):
     vad_config.silero_vad.min_speech_duration = 0.2
     vad_config.silero_vad.max_speech_duration = 20
     vad_config.sample_rate = SAMPLE_RATE
-    vad_config.provider = cfg.provider
+    vad_config.provider = small_model_provider(cfg)
     return sherpa_onnx.VoiceActivityDetector(vad_config, buffer_size_in_seconds=30)
 
 
+def nvidia_gpu() -> tuple[str, float] | None:
+    """The first NVIDIA GPU's name and compute capability, or None."""
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name,compute_cap", "--format=csv,noheader"],
+            capture_output=True, text=True, timeout=10,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ).stdout.strip().splitlines()
+        name, cap = [part.strip() for part in out[0].rsplit(",", 1)]
+        return name, float(cap)
+    except Exception:  # noqa: BLE001 - no driver, no GPU or an old driver
+        return None
+
+
+def load_cuda_libraries() -> None:
+    """Lets CTranslate2 find the CUDA and cuDNN libraries that pip put in site-packages/nvidia."""
+    import site
+
+    for root in [*site.getsitepackages(), site.getusersitepackages()]:
+        for folder in sorted(Path(root, "nvidia").glob("*/bin")) + sorted(Path(root, "nvidia").glob("*/lib")):
+            if hasattr(os, "add_dll_directory") and folder.name == "bin":
+                os.add_dll_directory(str(folder))
+            os.environ["PATH"] = str(folder) + os.pathsep + os.environ.get("PATH", "")
+
+
+def faster_whisper_installed() -> bool:
+    try:
+        from importlib.util import find_spec
+
+        return find_spec("faster_whisper") is not None and find_spec("ctranslate2") is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def choose_provider(cfg: argparse.Namespace) -> None:
+    """Decides where speech recognition runs. cfg.asr_provider is cuda only for a Whisper model, an NVIDIA GPU and faster-whisper."""
+    asked = cfg.provider.lower()
+    cfg.gpu_note = ""
+    if asked not in ("auto", "cuda"):
+        cfg.asr_provider = asked
+        return
+    cfg.asr_provider = "cpu"
+    if cfg.asr not in model_store.WHISPER_KEYS:
+        cfg.gpu_note = f"{cfg.asr} runs on the CPU; the GPU is used for the Whisper models"
+        return
+    gpu = nvidia_gpu()
+    if not gpu:
+        cfg.gpu_note = "No NVIDIA GPU found; speech recognition runs on the CPU"
+    elif gpu[1] < 3.5:
+        cfg.gpu_note = f"{gpu[0]} is too old for CUDA (compute {gpu[1]}); speech recognition runs on the CPU"
+    elif not faster_whisper_installed():
+        cfg.gpu_note = f"{gpu[0]} found, but the GPU speech engine is not installed yet; speech recognition runs on the CPU"
+    else:
+        load_cuda_libraries()
+        cfg.asr_provider = "cuda"
+        cfg.gpu_note = gpu[0]
+
+
+def asr_provider(cfg: argparse.Namespace) -> str:
+    return getattr(cfg, "asr_provider", None) or ("cpu" if cfg.provider == "auto" else cfg.provider)
+
+
+def small_model_provider(cfg: argparse.Namespace) -> str:
+    # The wake word and voice detector are tiny and stay on the CPU.
+    return "cpu" if cfg.provider in ("auto", "cuda") else cfg.provider
+
+
+# faster-whisper names for the Whisper models; the rest use the name as it is.
+FASTER_WHISPER_NAMES = {"turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo"}
+
+
+class GpuWhisper:
+    """Whisper on an NVIDIA GPU with faster-whisper (CTranslate2), which still supports older cards such as the GTX 900 series."""
+
+    def __init__(self, cfg: argparse.Namespace):
+        import ctranslate2
+        from faster_whisper import WhisperModel
+
+        name = next(n for key, n, *_ in model_store.WHISPER if f"whisper-{key}" == cfg.asr)
+        types = ctranslate2.get_supported_compute_types("cuda")
+        # float16 on cards that have it; older cards (compute below 5.3) only run float32.
+        self.compute_type = next(t for t in ("float16", "int8_float16", "float32") if t in types)
+        folder = Path(cfg.models_dir) / "faster-whisper"
+        print(f"Loading Whisper {name} for the GPU (the first time downloads it to {folder})", flush=True)
+        self.model = WhisperModel(FASTER_WHISPER_NAMES.get(name, name), device="cuda", compute_type=self.compute_type, download_root=str(folder))
+        self.language = "en" if name.endswith(".en") else (None if cfg.language == "auto" else cfg.language)
+
+    def transcribe(self, samples: np.ndarray) -> str:
+        segments, _ = self.model.transcribe(samples, language=self.language, beam_size=5, vad_filter=False, condition_on_previous_text=False)
+        return " ".join(segment.text.strip() for segment in segments).strip()
+
+
 def create_recognizer(cfg: argparse.Namespace):
+    """Whisper on the GPU when it works there, otherwise the usual recogniser on the CPU."""
+    if not hasattr(cfg, "asr_provider"):
+        choose_provider(cfg)
+    if cfg.asr_provider == "cuda":
+        try:
+            recognizer = GpuWhisper(cfg)
+            # CTranslate2 raises when the GPU cannot run the model (no kernels for the card, out of memory).
+            started = time.time()
+            recognizer.transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32))
+            print(f"Speech recognition on the GPU: {cfg.gpu_note}, {recognizer.compute_type}, ready in {time.time() - started:.1f} s", flush=True)
+            return recognizer
+        except Exception as error:  # noqa: BLE001 - any GPU failure means the CPU
+            print(f"The GPU could not run speech recognition ({str(error)[:200]}); using the CPU", flush=True)
+            cfg.asr_provider = "cpu"
+            cfg.gpu_note = f"GPU failed: {str(error)[:120]}"
+    elif cfg.gpu_note:
+        print(cfg.gpu_note, flush=True)
+    return build_recognizer(cfg)
+
+
+def build_recognizer(cfg: argparse.Namespace):
     import sherpa_onnx
 
     files = cfg.asr_files
@@ -237,7 +354,7 @@ def create_recognizer(cfg: argparse.Namespace):
             num_threads=cfg.num_threads,
             model_type="nemo_transducer",
             decoding_method="greedy_search",
-            provider=cfg.provider,
+            provider=asr_provider(cfg),
         )
     if "encoder" in files:
         return sherpa_onnx.OfflineRecognizer.from_whisper(
@@ -248,13 +365,13 @@ def create_recognizer(cfg: argparse.Namespace):
             # English-only (.en) models need "en"; the others take the chosen language ("" detects it).
             language="en" if cfg.asr.endswith("-en") else ("" if cfg.language == "auto" else cfg.language),
             task="transcribe",
-            provider=cfg.provider,
+            provider=asr_provider(cfg),
         )
     return sherpa_onnx.OfflineRecognizer.from_sense_voice(
         model=files["model"],
         tokens=files["tokens"],
         num_threads=cfg.num_threads,
-        provider=cfg.provider,
+        provider=asr_provider(cfg),
         language=cfg.language,
         use_itn=True,
         debug=False,
@@ -262,6 +379,8 @@ def create_recognizer(cfg: argparse.Namespace):
 
 
 def transcribe(recognizer, samples: np.ndarray) -> str:
+    if isinstance(recognizer, GpuWhisper):
+        return recognizer.transcribe(samples)
     stream = recognizer.create_stream()
     stream.accept_waveform(SAMPLE_RATE, samples)
     recognizer.decode_stream(stream)
@@ -828,7 +947,8 @@ def main() -> int:
         name=cfg.name,
         wakeWords=cfg.wake_words,
         asr=cfg.asr,
-        mode=cfg.provider,
+        mode=asr_provider(cfg),
+        gpu=getattr(cfg, "gpu_note", ""),
     )
 
     with sd.InputStream(channels=1, dtype="float32", samplerate=SAMPLE_RATE, device=cfg.device) as microphone:

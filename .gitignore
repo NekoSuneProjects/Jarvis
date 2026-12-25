@@ -19,3 +19,7 @@ __pycache__/
 packaging/local-sounds/*
 !packaging/local-sounds/startup.mp3
 !packaging/local-sounds/README.txt
+
+# start-jarvis.sh test runs
+/logs/
+/.jarvis-test.pid

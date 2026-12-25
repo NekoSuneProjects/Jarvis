@@ -535,6 +535,33 @@ Widget _speechModelPicker(JarvisStore store) {
         child: Text('${current['detail']}',
             style: const TextStyle(color: Hud.dim, fontSize: 11)),
       ),
+      Padding(
+        padding: const EdgeInsets.only(left: 24, top: 6),
+        child: Row(children: [
+          const Text('Runs on ',
+              style: TextStyle(color: Hud.dim, fontSize: 11)),
+          for (final (id, label) in const [
+            ('auto', 'Auto'),
+            ('cuda', 'NVIDIA GPU'),
+            ('cpu', 'CPU')
+          ])
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: ChoiceChip(
+                label: Text(label, style: const TextStyle(fontSize: 11)),
+                visualDensity: VisualDensity.compact,
+                selected: '${store.speechModels?['accel'] ?? 'auto'}' == id,
+                onSelected: (_) => store.setSatelliteSpeechAccel(id),
+              ),
+            ),
+        ]),
+      ),
+      const Padding(
+        padding: EdgeInsets.only(left: 24, top: 2),
+        child: Text(
+            'Auto uses an NVIDIA graphics card for the Whisper models when it can, and the CPU otherwise.',
+            style: TextStyle(color: Hud.faint, fontSize: 10)),
+      ),
     ]),
   );
 }

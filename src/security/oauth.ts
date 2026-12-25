@@ -3,7 +3,7 @@ import type { EventBus } from "../events/event-bus.js";
 import type { CredentialName, Credentials } from "./credentials.js";
 import type { SecretVault } from "./secret-vault.js";
 
-export type OAuthProviderId = "google" | "spotify";
+export type OAuthProviderId = "google" | "spotify" | "twitch" | "kick";
 
 /** What an integration needs to make authenticated requests. */
 export interface TokenSource {
@@ -13,14 +13,16 @@ export interface TokenSource {
 
 interface Provider {
   name: string;
+  /** Sign in through the OAuth relay, which holds the client secret. */
+  relay?: boolean;
   authorizeUrl: string;
   tokenUrl: string;
   revokeUrl?: string;
   scopes: string[];
-  clientId: CredentialName;
+  clientId?: CredentialName;
   clientSecret?: CredentialName;
   /** Manually supplied token, used when nobody has signed in. */
-  accessToken: CredentialName;
+  accessToken?: CredentialName;
   extra?: Record<string, string>;
 }
 
@@ -58,6 +60,22 @@ const PROVIDERS: Record<OAuthProviderId, Provider> = {
     ],
     clientId: "SPOTIFY_CLIENT_ID",
     accessToken: "SPOTIFY_ACCESS_TOKEN"
+  },
+  twitch: {
+    name: "Twitch",
+    relay: true,
+    authorizeUrl: "",
+    tokenUrl: "",
+    // Changing the stream title and game.
+    // Title and game, chat, follower alerts and clips.
+    scopes: ["user:read:email", "channel:manage:broadcast", "chat:read", "user:write:chat", "moderator:read:followers", "clips:edit"]
+  },
+  kick: {
+    name: "Kick",
+    relay: true,
+    authorizeUrl: "",
+    tokenUrl: "",
+    scopes: ["user:read", "channel:read", "channel:write", "chat:write"]
   }
 };
 
@@ -100,7 +118,8 @@ export class OAuthManager {
     private readonly vault: SecretVault,
     private readonly credentials: Credentials,
     private readonly events: EventBus,
-    private readonly port: number
+    private readonly port: number,
+    private readonly relayUrl = ""
   ) {}
 
   /** Providers match this exactly, and Spotify rejects "localhost". */
@@ -115,7 +134,8 @@ export class OAuthManager {
       ready: this.missing(id).length === 0,
       missing: this.missing(id),
       connected: this.load(id) !== undefined,
-      redirectUri: this.redirectUri(id)
+      redirectUri: this.redirectUri(id),
+      relay: PROVIDERS[id].relay === true
     }));
   }
 
@@ -135,9 +155,16 @@ export class OAuthManager {
     const verifier = randomBytes(48).toString("base64url");
     this.logins.set(state, { id, verifier, expiresAt: now + LOGIN_TTL_MS });
 
+    if (provider.relay) {
+      // The relay sends the browser to the provider, swaps the code itself and comes back with a one-time pickup.
+      const url = new URL(`${this.relayUrl}/oauth/${id}/start`);
+      url.search = new URLSearchParams({ redirect_uri: this.redirectUri(id), state, scope: provider.scopes.join(" ") }).toString();
+      return url.toString();
+    }
+
     const url = new URL(provider.authorizeUrl);
     url.search = new URLSearchParams({
-      client_id: this.credentials.get(provider.clientId),
+      client_id: provider.clientId ? this.credentials.get(provider.clientId) : "",
       response_type: "code",
       redirect_uri: this.redirectUri(id),
       scope: provider.scopes.join(" "),
@@ -149,11 +176,17 @@ export class OAuthManager {
     return url.toString();
   }
 
-  async finish(id: OAuthProviderId, query: { state?: string; code?: string; error?: string }) {
+  async finish(id: OAuthProviderId, query: { state?: string; code?: string; error?: string; error_description?: string; pickup?: string }) {
     const login = this.logins.get(query.state ?? "");
     this.logins.delete(query.state ?? "");
     if (!login || login.id !== id || login.expiresAt <= Date.now()) {
       throw new Error("This sign-in link has expired or was already used");
+    }
+    if (PROVIDERS[id].relay) {
+      if (!query.pickup) throw new Error(`Sign-in was not completed (${query.error_description || query.error || "no pickup"})`);
+      this.save(id, await this.relayTokens(id, "exchange", { pickup: query.pickup }));
+      this.events.publish("oauth.connected", { id });
+      return;
     }
     if (!query.code) throw new Error(`Sign-in was not completed (${query.error ?? "no code"})`);
 
@@ -189,7 +222,8 @@ export class OAuthManager {
     const manager = this;
     return {
       get configured() {
-        return manager.load(id) !== undefined || manager.credentials.get(PROVIDERS[id].accessToken) !== "";
+        const manual = PROVIDERS[id].accessToken;
+        return manager.load(id) !== undefined || (manual !== undefined && manager.credentials.get(manual) !== "");
       },
       token: () => this.token(id)
     };
@@ -198,7 +232,8 @@ export class OAuthManager {
   private async token(id: OAuthProviderId): Promise<string> {
     const tokens = this.load(id);
     if (!tokens) {
-      const manual = this.credentials.get(PROVIDERS[id].accessToken);
+      const name = PROVIDERS[id].accessToken;
+      const manual = name ? this.credentials.get(name) : "";
       if (!manual) throw new Error(`${PROVIDERS[id].name} is not connected`);
       return manual;
     }
@@ -222,10 +257,12 @@ export class OAuthManager {
     }
 
     try {
-      const fresh = await this.requestTokens(id, {
-        grant_type: "refresh_token",
-        refresh_token: tokens.refreshToken
-      });
+      const fresh = PROVIDERS[id].relay
+        ? await this.relayTokens(id, "refresh", { refresh_token: tokens.refreshToken })
+        : await this.requestTokens(id, {
+            grant_type: "refresh_token",
+            refresh_token: tokens.refreshToken
+          });
       // Skip saving if the account was disconnected while this was in flight.
       if (this.load(id)) {
         this.save(id, { ...fresh, refreshToken: fresh.refreshToken ?? tokens.refreshToken });
@@ -241,6 +278,27 @@ export class OAuthManager {
     }
   }
 
+  /** Redeems a pickup, or refreshes, through the relay (it adds the client secret). */
+  private async relayTokens(id: OAuthProviderId, action: "exchange" | "refresh", body: Record<string, string>): Promise<StoredTokens> {
+    const response = await fetch(`${this.relayUrl}/oauth/${id}/${action}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15000)
+    });
+    const data = (await response.json().catch(() => ({}))) as { ok?: boolean; tokens?: TokenResponse; error?: string; error_description?: string };
+    if (!response.ok || !data.tokens?.access_token) {
+      const reason = data.error_description || data.error || "unknown error";
+      // A refresh the provider refuses means signing in again.
+      throw new OAuthError(`${PROVIDERS[id].name} sign-in failed (HTTP ${response.status}): ${reason}`, action === "refresh" && /invalid|refresh_failed/i.test(`${data.error} ${reason}`) ? "invalid_grant" : data.error);
+    }
+    return {
+      accessToken: data.tokens.access_token,
+      refreshToken: data.tokens.refresh_token,
+      expiresAt: Date.now() + (data.tokens.expires_in ?? 3600) * 1000
+    };
+  }
+
   private async requestTokens(
     id: OAuthProviderId,
     parameters: Record<string, string>
@@ -248,7 +306,7 @@ export class OAuthManager {
     const provider = PROVIDERS[id];
     const body = new URLSearchParams({
       ...parameters,
-      client_id: this.credentials.get(provider.clientId)
+      client_id: provider.clientId ? this.credentials.get(provider.clientId) : ""
     });
     if (provider.clientSecret) {
       body.set("client_secret", this.credentials.get(provider.clientSecret));
@@ -275,7 +333,7 @@ export class OAuthManager {
 
   private missing(id: OAuthProviderId): CredentialName[] {
     const { clientId, clientSecret } = PROVIDERS[id];
-    return [clientId, ...(clientSecret ? [clientSecret] : [])].filter(
+    return [...(clientId ? [clientId] : []), ...(clientSecret ? [clientSecret] : [])].filter(
       (name) => !this.credentials.get(name)
     );
   }

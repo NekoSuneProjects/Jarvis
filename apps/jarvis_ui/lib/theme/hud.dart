@@ -193,38 +193,44 @@ class HudPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return CustomPaint(
-      painter: HudFramePainter(color: color, highlight: highlight),
-      child: Padding(
-        padding: padding,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (title != null) ...[
-              Row(
-                children: [
-                  if (icon != null) ...[
-                    Icon(icon,
-                        size: 18, color: color, shadows: Hud.glow(color, 6)),
-                    const SizedBox(width: 10),
-                  ],
-                  Expanded(
-                    child: Text(
-                      title!,
-                      style: Hud.title.copyWith(shadows: Hud.glow(color, 8)),
-                      overflow: TextOverflow.ellipsis,
+    // In a fixed-height slot the content fills the panel; in a scrolling list
+    // (unbounded height) it takes only the room it needs.
+    return LayoutBuilder(builder: (context, constraints) {
+      final fill = constraints.maxHeight.isFinite;
+      return CustomPaint(
+        painter: HudFramePainter(color: color, highlight: highlight),
+        child: Padding(
+          padding: padding,
+          child: Column(
+            mainAxisSize: fill ? MainAxisSize.max : MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (title != null) ...[
+                Row(
+                  children: [
+                    if (icon != null) ...[
+                      Icon(icon,
+                          size: 18, color: color, shadows: Hud.glow(color, 6)),
+                      const SizedBox(width: 10),
+                    ],
+                    Expanded(
+                      child: Text(
+                        title!,
+                        style: Hud.title.copyWith(shadows: Hud.glow(color, 8)),
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
-                  ),
-                  if (trailing != null) trailing!,
-                ],
-              ),
-              const SizedBox(height: 10),
+                    if (trailing != null) trailing!,
+                  ],
+                ),
+                const SizedBox(height: 10),
+              ],
+              if (fill) Expanded(child: child) else child,
             ],
-            Expanded(child: child),
-          ],
+          ),
         ),
-      ),
-    );
+      );
+    });
   }
 }
 

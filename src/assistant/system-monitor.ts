@@ -11,7 +11,7 @@ export type Metric = (typeof METRICS)[number];
 
 export const METRIC_UNITS: Record<Metric, string> = { cpu: "%", memory: "%", disk: "%", temperature: "°C", battery: "%" };
 
-export type Sample = { at: string } & Partial<Record<Metric, number | null>>;
+export type Sample = { at: string; /** The fullest drive, such as "D:", and its free space. */ diskName?: string | null; diskFreeBytes?: number | null } & Partial<Record<Metric, number | null>>;
 
 export const alertRuleSchema = z
   .object({
@@ -76,29 +76,57 @@ export async function readLive(maxAgeMs = 2000): Promise<LiveSample> {
   return livePending!;
 }
 
+// Network totals and the GPU are slow to read on Windows (up to 20 seconds the first time),
+// so they are read in the background and a sample uses the latest values.
+let networkPending = false;
+let networkRate: { rx: number | null; tx: number | null } = { rx: null, tx: null };
+let gpuPending = false;
+
+function refreshNetwork() {
+  if (networkPending) return;
+  networkPending = true;
+  si.networkStats("*")
+    .catch(() => [])
+    .then((network) => {
+      const now = Date.now();
+      const rx = network.reduce((sum, item) => sum + (item.rx_bytes ?? 0), 0);
+      const tx = network.reduce((sum, item) => sum + (item.tx_bytes ?? 0), 0);
+      if (lastNetwork && now > lastNetwork.at) {
+        const seconds = (now - lastNetwork.at) / 1000;
+        networkRate = { rx: Math.max(0, Math.round((rx - lastNetwork.rx) / seconds)), tx: Math.max(0, Math.round((tx - lastNetwork.tx) / seconds)) };
+      }
+      lastNetwork = { at: now, rx, tx };
+    })
+    .finally(() => {
+      networkPending = false;
+    });
+}
+
+function refreshGpu() {
+  // Refreshed every 15 seconds at most.
+  if (gpuPending || (gpuCache && Date.now() - gpuCache.at < 15_000)) return;
+  gpuPending = true;
+  si.graphics()
+    .catch(() => undefined)
+    .then((graphics) => {
+      const gpu = graphics?.controllers.find((item) => typeof item.utilizationGpu === "number") ?? graphics?.controllers[0];
+      gpuCache = { at: Date.now(), value: typeof gpu?.utilizationGpu === "number" ? round(gpu.utilizationGpu) : null, name: gpu?.model ?? null };
+    })
+    .finally(() => {
+      gpuPending = false;
+    });
+}
+
 async function measureLive() {
-  const [sample, network] = await Promise.all([readSample(), si.networkStats("*").catch(() => [])]);
-  const now = Date.now();
-  const rx = network.reduce((sum, item) => sum + (item.rx_bytes ?? 0), 0);
-  const tx = network.reduce((sum, item) => sum + (item.tx_bytes ?? 0), 0);
-  let rxPerSecond: number | null = null;
-  let txPerSecond: number | null = null;
-  if (lastNetwork && now > lastNetwork.at) {
-    const seconds = (now - lastNetwork.at) / 1000;
-    rxPerSecond = Math.max(0, Math.round((rx - lastNetwork.rx) / seconds));
-    txPerSecond = Math.max(0, Math.round((tx - lastNetwork.tx) / seconds));
-  }
-  lastNetwork = { at: now, rx, tx };
-  // Reading the GPU is slow on some systems, so it is refreshed every 15 seconds at most.
-  if (!gpuCache || now - gpuCache.at > 15_000) {
-    const graphics = await si.graphics().catch(() => undefined);
-    const gpu = graphics?.controllers.find((item) => typeof item.utilizationGpu === "number") ?? graphics?.controllers[0];
-    gpuCache = { at: now, value: typeof gpu?.utilizationGpu === "number" ? round(gpu.utilizationGpu) : null, name: gpu?.model ?? null };
-  }
+  refreshNetwork();
+  refreshGpu();
+  const sample = await readSample();
+  const rxPerSecond = networkRate.rx;
+  const txPerSecond = networkRate.tx;
   return {
     ...sample,
-    gpu: gpuCache.value,
-    gpuName: gpuCache.name,
+    gpu: gpuCache?.value ?? null,
+    gpuName: gpuCache?.name ?? null,
     networkIn: rxPerSecond,
     networkOut: txPerSecond,
     uptime: Math.round(os.uptime()),
@@ -120,6 +148,10 @@ export async function readSample(): Promise<Sample> {
     cpu: round(load?.currentLoad),
     memory: memory ? round(((memory.total - memory.available) / memory.total) * 100) : null,
     disk: disks.length ? round(Math.max(...disks.filter((disk) => disk.size > 0).map((disk) => disk.use))) : null,
+    ...(() => {
+      const fullest = disks.filter((disk) => disk.size > 0).sort((a, b) => b.use - a.use)[0];
+      return fullest ? { diskName: fullest.mount || fullest.fs, diskFreeBytes: fullest.available } : {};
+    })(),
     temperature: temperature?.main && temperature.main > 0 ? round(temperature.main) : null,
     battery: battery?.hasBattery ? round(battery.percent) : null
   };
@@ -223,10 +255,13 @@ export class SystemMonitor {
       this.active.add(key);
       const unit = METRIC_UNITS[rule.metric];
       const name = { cpu: "CPU use", memory: "Memory use", disk: "Disk use", temperature: "CPU temperature", battery: "Battery" }[rule.metric];
-      const text = `${name} is ${value}${unit}${rule.minutes ? ` for over ${rule.minutes} min` : ""} (limit ${rule.above ?? rule.below}${unit}).`;
+      const text =
+        rule.metric === "disk" && sample.diskName
+          ? `Drive ${sample.diskName} is ${value}% full${sample.diskFreeBytes != null ? `, ${(sample.diskFreeBytes / 1e9).toFixed(0)} GB free` : ""} (limit ${rule.above}%). PC Care shows what is using the space.`
+          : `${name} is ${value}${unit}${rule.minutes ? ` for over ${rule.minutes} min` : ""} (limit ${rule.above ?? rule.below}${unit}).`;
       const notification = this.store.createNotification("System alert", text, rule.priority, "monitor");
       this.events.publish("notification.created", notification);
-      this.events.publish("monitor.alert", { metric: rule.metric, value, rule, text });
+      this.events.publish("monitor.alert", { metric: rule.metric, value, rule, text, drive: rule.metric === "disk" ? sample.diskName : undefined });
       raised.push(text);
     }
     return raised;

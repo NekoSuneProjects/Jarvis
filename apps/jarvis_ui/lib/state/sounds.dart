@@ -151,7 +151,7 @@ class JarvisSounds {
             '${query.isEmpty ? '' : '?${query.join('&')}'}')
         .then((r) {
           // The welcome line repeats, so its spoken audio can be kept.
-          repeats = r['kind'] == 'welcome';
+          repeats = r['kind'] != 'morning';
           return '${r['text'] ?? ''}'.trim();
         })
         .then((t) => t.isEmpty ? fallback : t)

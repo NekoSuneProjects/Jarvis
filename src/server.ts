@@ -4,7 +4,9 @@ import { randomUUID } from "node:crypto";
 import websocket from "@fastify/websocket";
 import Fastify from "fastify";
 import { z } from "zod";
-import { config } from "./config.js";
+import { spawn as spawnProcess } from "node:child_process";
+import { config, configSchema } from "./config.js";
+import { CoreSettings } from "./utils/core-settings.js";
 import { BrowserAutomation } from "./browser/automation.js";
 import type { AiProvider, ChatMessage } from "./ai/types.js";
 import { testAiConnection } from "./ai/connection-test.js";
@@ -64,6 +66,16 @@ import { createLanSmartHomePlugin } from "./plugins/lan-smart-home-plugin.js";
 import { createSearchPlugin } from "./plugins/search-plugin.js";
 import { powerPlugin } from "./plugins/power-plugin.js";
 import { createSpotifyPlugin } from "./plugins/spotify-plugin.js";
+import { createStreamingPlugin } from "./plugins/streaming-plugin.js";
+import { KickChannel, TwitchChannel } from "./integrations/streaming.js";
+import { ObsIntegration, localObsPassword } from "./integrations/obs.js";
+import { StreamChat } from "./integrations/stream-chat.js";
+import { createObsPlugin } from "./plugins/obs-plugin.js";
+import { createGameLibraryPlugin } from "./plugins/game-library-plugin.js";
+import { createGameHelperPlugin, type ConsoleSettings, type GameProgress } from "./plugins/game-helper-plugin.js";
+import { PsnClient } from "./games/consoles.js";
+import { useCustomGames, type CustomGame } from "./games/library.js";
+import { announce as announceAloud } from "./assistant/alerts.js";
 import { createSpicetifyPlugin } from "./plugins/spicetify-plugin.js";
 import { SpicetifyBridge } from "./integrations/spicetify.js";
 import { shellPlugin } from "./plugins/shell-plugin.js";
@@ -79,7 +91,7 @@ import { createMusicPlugin } from "./plugins/music-plugin.js";
 import { createNewsPlugin } from "./plugins/news-plugin.js";
 import { WeatherIntegration } from "./integrations/weather.js";
 import { downloadStartupMusic, installBundledIntro, isLink } from "./assistant/startup-music.js";
-import { DEFAULT_WELCOME, isMorning, localDay, morningText, updateLine, withAddress } from "./assistant/startup-greeting.js";
+import { DEFAULT_WELCOME, isMorning, localDay, morningText, updateLine, withAddress, DEFAULT_AFTERNOON, DEFAULT_NIGHT, greetingKind, type GreetingKind } from "./assistant/startup-greeting.js";
 import { NewsService } from "./integrations/news.js";
 import { RadioFavourites, RadioIntegration } from "./integrations/radio.js";
 import { SearxngIntegration } from "./integrations/searxng.js";
@@ -189,6 +201,12 @@ function adminOnly(method: string, url: string): boolean {
   if (path === "/api/v1/hardware/sensors/install") return true;
   if (/^\/api\/v1\/spicetify\/(install|pairing|diagnose)/.test(path)) return true;
   if (path === "/api/v1/updates/settings") return true;
+  // Holds the OBS password.
+  if (path === "/api/v1/streaming/settings") return true;
+  // The core's own settings hold every key and token; restarting stops everything.
+  if (/^\/api\/v1\/core\/(settings|restart)$/.test(path)) return true;
+  // Holds the PlayStation sign-in and the PS5 Remote Play credential.
+  if (/^\/api\/v1\/consoles\//.test(path) && method !== "GET") return true;
   if (path === "/api/v1/startup" && method === "POST") return true;
   if (path === "/api/v1/setup" && method === "POST") return true;
   if (/^\/api\/v1\/devices\/[^/]+\/permissions/.test(path) && method !== "GET") return true;
@@ -234,7 +252,7 @@ export async function createServer(initialAi: AiProvider) {
   const secrets = new SecretVault(database, config.dataDir, config.secretKey, config.keyStore === "os" ? osKeyProtector() : undefined);
   const events = new EventBus();
   const credentials = new Credentials(secrets);
-  const oauth = new OAuthManager(secrets, credentials, events, config.port);
+  const oauth = new OAuthManager(secrets, credentials, events, config.port, config.oauthRelayUrl);
   const devices = new DeviceRegistry(database);
   const discovery = new DiscoveryService();
   const scheduler = new Scheduler(store, events);
@@ -434,6 +452,7 @@ export async function createServer(initialAi: AiProvider) {
       return index === null ? null : { index, name: settings.get<string | undefined>("voice.satellite.deviceName", undefined) };
     },
     asr: () => settings.get<string | undefined>("voice.satellite.asr", undefined),
+    accel: () => settings.get<string | undefined>("voice.satellite.accel", undefined),
     onEvent: (type, payload) => events.publish(type, payload)
   });
   const runLocalSatellite = config.localSatellite.mode === "true" || (config.localSatellite.mode === "auto" && !config.headless);
@@ -458,6 +477,29 @@ export async function createServer(initialAi: AiProvider) {
   const newsPlugin = createNewsPlugin(news, settings, events, weatherPlaces);
   const youtubePlugin = createYoutubePlugin(webSearch);
   const spotifyPlugin = createSpotifyPlugin(oauth.source("spotify"));
+  // Twitch and Kick (title, game, chat, alerts) and OBS Studio.
+  const twitchChannel = new TwitchChannel(oauth.source("twitch"));
+  const kickChannel = new KickChannel(oauth.source("kick"));
+  const obs = new ObsIntegration(
+    () => {
+      const url = settings.get<string | undefined>("obs.url", undefined) ?? config.obs.url;
+      // A local OBS lends its own password when none is saved here.
+      return { url, password: credentials.get("OBS_WEBSOCKET_PASSWORD") || localObsPassword(url) };
+    },
+    events
+  );
+  const streamChat = new StreamChat(events, () => [settings.get<string>("startup.address", "")]);
+  const customGames = { get: () => settings.get<CustomGame[]>("games.custom", []) ?? [], set: (games: CustomGame[]) => settings.set("games.custom", games) };
+  useCustomGames(customGames.get);
+  const psn = new PsnClient({ get: () => secrets.get("psn.tokens"), set: (value) => secrets.set("psn.tokens", value), delete: () => secrets.delete("psn.tokens") });
+  const consoleSettings = {
+    get: (): ConsoleSettings => ({ ...(settings.get<ConsoleSettings>("games.consoles", {}) ?? {}), ps5Credential: secrets.get("consoles.ps5.credential") || undefined }),
+    set: ({ ps5Credential, ...rest }: ConsoleSettings) => {
+      settings.set("games.consoles", rest);
+      if (ps5Credential) secrets.set("consoles.ps5.credential", ps5Credential);
+    }
+  };
+  const gameProgress = { get: () => settings.get<Record<string, GameProgress>>("games.progress", {}) ?? {}, set: (value: Record<string, GameProgress>) => settings.set("games.progress", value) };
   const sshPlugin = createSshPlugin(credentials, { database, events });
   const systemMonitor = new SystemMonitor(database, events, store, settings, {
     keepDays: config.monitor.historyDays,
@@ -501,6 +543,10 @@ export async function createServer(initialAi: AiProvider) {
     utilitiesPlugin,
     createVoicePlugin(events),
     spotifyPlugin,
+    createStreamingPlugin([twitchChannel, kickChannel], { chat: streamChat, obs }),
+    createObsPlugin(obs),
+    createGameLibraryPlugin(customGames),
+    createGameHelperPlugin({ ai, desk, dataDir: config.dataDir, search: webSearch, obs, psn, progress: gameProgress, consoles: consoleSettings }),
     sshPlugin,
     createMapsPlugin({
       places: weatherPlaces,
@@ -703,6 +749,56 @@ export async function createServer(initialAi: AiProvider) {
 
   integrations.register(homeAssistant);
   integrations.register(mqtt);
+  integrations.register(obs);
+  // A full drive: work out, without removing anything, how much could safely be freed (once a day).
+  let lastDiskAdvice = 0;
+  events.subscribe((event) => {
+    if (event.type !== "monitor.alert" || (event.payload as { metric?: string }).metric !== "disk") return;
+    if (Date.now() - lastDiskAdvice < 86_400_000 || process.env.NODE_TEST_CONTEXT) return;
+    lastDiskAdvice = Date.now();
+    const drive = (event.payload as { drive?: string }).drive;
+    void cleaner
+      .plan({ roots: drive ? [drive.endsWith("\\") ? drive : `${drive}\\`] : undefined, seconds: 120 })
+      .then((plan) => {
+        if (plan.totalBytes < 500e6) return;
+        const gbFree = (plan.totalBytes / 1e9).toFixed(1);
+        const notification = store.createNotification(
+          "Space you could free",
+          `About ${gbFree} GB of junk (temp files, caches, crash dumps, old logs) could be cleaned safely. Open PC Care to see the list; nothing is removed until you choose.`,
+          "normal",
+          "monitor"
+        );
+        events.publish("notification.created", notification);
+      })
+      .catch(() => undefined);
+  });
+  // Chat and alerts follow the Twitch and Kick sign-ins.
+  const startStreamChat = () => {
+    streamChat.stop();
+    if (settings.get<boolean>("stream.chat.enabled", true) === false) return;
+    if (twitchChannel.configured) {
+      streamChat.startTwitch(() => twitchChannel.chatSession());
+      streamChat.startTwitchFollows((id) => twitchChannel.subscribeFollows(id));
+    }
+    if (kickChannel.configured) streamChat.startKick(async () => ({ slug: (await kickChannel.info()).channel }));
+  };
+  if (!process.env.NODE_TEST_CONTEXT) {
+    void obs.connect();
+    setTimeout(startStreamChat, 3000).unref();
+  }
+  events.subscribe((event) => {
+    const id = (event.payload as { id?: string } | null)?.id;
+    if ((event.type === "oauth.connected" || event.type === "oauth.disconnected") && (id === "twitch" || id === "kick")) startStreamChat();
+    // Alerts are spoken; chat can be read out too (off, highlights or all).
+    if (event.type === "stream.alert" && settings.get<boolean>("stream.alerts.speak", true) !== false) {
+      announceAloud(events, { text: (event.payload as { spoken: string }).spoken, device: null });
+    }
+    if (event.type === "stream.chat") {
+      const mode = settings.get<string>("stream.chat.speak", "off");
+      const m = event.payload as { user: string; text: string; highlight: boolean };
+      if (mode === "all" || (mode === "highlights" && m.highlight)) announceAloud(events, { text: `${m.user} says: ${m.text.slice(0, 200)}`, device: null, chime: false });
+    }
+  });
   // Jarvis's status and chosen events go out on MQTT, and it appears in Home Assistant.
   const mqttBridge = new MqttBridge(mqtt, events, {
     baseTopic: config.mqtt.baseTopic,
@@ -1045,6 +1141,11 @@ export async function createServer(initialAi: AiProvider) {
   });
 
   app.get("/api/v1/monitor/live", async () => readLive());
+  // Take the first readings now, so the dashboard has them when its window opens.
+  if (!process.env.NODE_TEST_CONTEXT) {
+    void readLive().catch(() => undefined);
+    setTimeout(() => void edgeTts.available().catch(() => false), 1000).unref();
+  }
 
   // The desktop app offers its built-in browser (WebView2) over CDP on 127.0.0.1.
   // Only from this computer: the Core connects to that address itself.
@@ -1090,7 +1191,8 @@ export async function createServer(initialAi: AiProvider) {
   // the owner's own file: the chosen path, or data/sounds/startup.(mp3|wav|ogg|m4a|flac).
   const STARTUP_SOUND_TYPES: Record<string, string> = { ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".m4a": "audio/mp4", ".flac": "audio/flac" };
   const startupFolder = path.resolve(config.dataDir, "sounds");
-  const bundledSounds = fileURLToPath(new URL("../default-sounds", import.meta.url));
+  // Packaged builds carry the intro in core/default-sounds; a source checkout keeps it in packaging/local-sounds.
+  const bundledSounds = [fileURLToPath(new URL("../default-sounds", import.meta.url)), fileURLToPath(new URL("../packaging/local-sounds", import.meta.url))].find((dir) => fsSync.existsSync(dir)) ?? fileURLToPath(new URL("../default-sounds", import.meta.url));
   if (process.platform === "win32" && !settings.get<string | null>("startup.sound", null)) {
     await installBundledIntro(bundledSounds, startupFolder).catch(error =>
       app.log.warn(error, "Could not save the intro locally. Using the bundled sound."));
@@ -1133,6 +1235,8 @@ export async function createServer(initialAi: AiProvider) {
       start: settings.get<number>("startup.start", 0),
       address: settings.get<string>("startup.address", "sir"),
       welcome: settings.get<string>("startup.welcome", DEFAULT_WELCOME),
+      afternoon: settings.get<string>("startup.afternoon", DEFAULT_AFTERNOON),
+      night: settings.get<string>("startup.night", DEFAULT_NIGHT),
       // Once a day, the first start in the morning reads the time, headlines and weather instead.
       morning: {
         enabled: settings.get<boolean>("startup.morning", true) !== false,
@@ -1182,8 +1286,11 @@ export async function createServer(initialAi: AiProvider) {
       .then((u) => updateLine(u))
       .catch(() => "");
     if (!morning) {
-      const text = withAddress(status.welcome || DEFAULT_WELCOME, status.address);
-      return { kind: "welcome", text: [text, await updateNews].filter(Boolean).join(" ") };
+      // Afternoon and late night have their own lines; otherwise it is "welcome home".
+      const forced = ["welcome", "afternoon", "night"].includes(String(request.query.kind)) ? (request.query.kind as GreetingKind) : null;
+      const kind = forced ?? greetingKind(now);
+      const template = kind === "afternoon" ? status.afternoon || DEFAULT_AFTERNOON : kind === "night" ? status.night || DEFAULT_NIGHT : status.welcome || DEFAULT_WELCOME;
+      return { kind, text: [withAddress(template, status.address), await updateNews].filter(Boolean).join(" ") };
     }
     if (!request.query.preview) settings.set("startup.lastMorning", today);
 
@@ -1220,7 +1327,7 @@ export async function createServer(initialAi: AiProvider) {
     if (!type) return reply.code(415).send({ ok: false, error: "Not an audio file" });
     return reply.type(type).send(createReadStream(file));
   });
-  app.post<{ Body: { sound?: string | null; enabled?: boolean; speak?: boolean; volume?: number; address?: string; start?: number; fxEnabled?: boolean; fxVolume?: number; welcome?: string; morning?: boolean; morningTopic?: string; morningFrom?: number; morningTo?: number; morningCount?: number; morningReset?: boolean } }>("/api/v1/startup", async (request, reply) => {
+  app.post<{ Body: { sound?: string | null; enabled?: boolean; speak?: boolean; volume?: number; address?: string; start?: number; fxEnabled?: boolean; fxVolume?: number; welcome?: string; afternoon?: string; night?: string; morning?: boolean; morningTopic?: string; morningFrom?: number; morningTo?: number; morningCount?: number; morningReset?: boolean } }>("/api/v1/startup", async (request, reply) => {
     const body = request.body ?? {};
     if (body.sound !== undefined) {
       const sound = body.sound ? String(body.sound).trim().replace(/^"(.*)"$/, "$1") : null;
@@ -1243,6 +1350,8 @@ export async function createServer(initialAi: AiProvider) {
     if (body.address !== undefined) settings.set("startup.address", String(body.address).slice(0, 40));
     if (body.start !== undefined) settings.set("startup.start", Math.min(600, Math.max(0, Number(body.start) || 0)));
     if (body.welcome !== undefined) settings.set("startup.welcome", String(body.welcome).trim().slice(0, 600) || DEFAULT_WELCOME);
+    if (body.afternoon !== undefined) settings.set("startup.afternoon", String(body.afternoon).trim().slice(0, 600) || DEFAULT_AFTERNOON);
+    if (body.night !== undefined) settings.set("startup.night", String(body.night).trim().slice(0, 600) || DEFAULT_NIGHT);
     if (body.morning !== undefined) settings.set("startup.morning", body.morning !== false);
     // Lets today's morning briefing play again on the next start.
     if (body.morningReset) settings.set("startup.lastMorning", null);
@@ -1438,8 +1547,16 @@ export async function createServer(initialAi: AiProvider) {
   ];
   app.get("/api/v1/voice/satellite/local/speech-models", async () => ({
     models: SPEECH_MODELS,
-    chosen: settings.get<string | undefined>("voice.satellite.asr", undefined) ?? "parakeet-en"
+    chosen: settings.get<string | undefined>("voice.satellite.asr", undefined) ?? "parakeet-en",
+    accel: settings.get<string | undefined>("voice.satellite.accel", undefined) ?? "auto"
   }));
+  // Where speech recognition runs: auto (an NVIDIA GPU for the Whisper models when it works), cpu or cuda.
+  app.post<{ Body: { accel?: string } }>("/api/v1/voice/satellite/local/speech-accel", async (request, reply) => {
+    const accel = String(request.body?.accel ?? "");
+    if (!["auto", "cpu", "cuda"].includes(accel)) return reply.code(400).send({ ok: false, error: "Use auto, cpu or cuda" });
+    settings.set("voice.satellite.accel", accel);
+    return localSatellite.restart();
+  });
   app.post<{ Body: { model?: string } }>("/api/v1/voice/satellite/local/speech-model", async (request, reply) => {
     const model = String(request.body?.model ?? "");
     if (!SPEECH_MODELS.some((m) => m.id === model)) return reply.code(400).send({ ok: false, error: "Unknown speech model" });
@@ -1526,8 +1643,24 @@ export async function createServer(initialAi: AiProvider) {
     return { ok: await agentFiles.remove(request.params.fileId) };
   });
 
+  // Checking the AI can take seconds when it is down, so /health answers from the last check and refreshes it in the background.
+  let aiCheck: { at: number; result?: { ok: boolean; detail?: string }; running?: Promise<{ ok: boolean; detail?: string }> } = { at: 0 };
+  const aiHealthNow = async () => {
+    if (!aiCheck.running && Date.now() - aiCheck.at > 10_000) {
+      aiCheck.running = ai
+        .health()
+        .catch((error: unknown) => ({ ok: false, detail: error instanceof Error ? error.message : "Unknown error" }))
+        .then((result) => {
+          aiCheck = { at: Date.now(), result };
+          return result;
+        });
+    }
+    if (aiCheck.result) return aiCheck.result;
+    return within(aiCheck.running!, 1500).catch(() => ({ ok: false, detail: "Checking the AI…" }));
+  };
+
   app.get("/health", async () => {
-    const aiHealth = await ai.health();
+    const aiHealth = await aiHealthNow();
 
     return {
       ok: true,
@@ -1687,6 +1820,132 @@ export async function createServer(initialAi: AiProvider) {
 
   app.get("/api/v1/oauth", async () => ({ providers: oauth.status() }));
 
+  // ---------------------------------------------------------------- Stream panel: Twitch, Kick, OBS, chat and alerts
+  let streamInfoCache: { at: number; value: unknown[] } | undefined;
+  const coreSettings = new CoreSettings(configSchema);
+  if (!process.env.NODE_TEST_CONTEXT) {
+    const stopWatch = coreSettings.watch((change) => events.publish("core.settings.changed", change));
+    app.addHook("onClose", async () => stopWatch());
+  }
+
+  app.get("/api/v1/core/settings", async () => coreSettings.list());
+
+  app.post<{ Body: { values?: Record<string, unknown> } }>("/api/v1/core/settings", async (request, reply) => {
+    try {
+      return { ...coreSettings.save(request.body?.values ?? {}), restartNeeded: true };
+    } catch (error) {
+      return reply.code(400).send({ error: (error as Error).message });
+    }
+  });
+
+  app.post("/api/v1/core/restart", async () => {
+    // Under start-jarvis.bat the batch file starts the core again when it exits with 75;
+    // otherwise the core starts a copy of itself, as the tray's Restart does.
+    setTimeout(() => {
+      void app.close().finally(() => {
+        if (process.env.JARVIS_SUPERVISED === "1") process.exit(75);
+        spawnProcess(process.execPath, [...process.execArgv, ...process.argv.slice(1)], { cwd: process.cwd(), detached: true, stdio: "ignore", windowsHide: true }).unref();
+        process.exit(0);
+      });
+    }, 300);
+    return { restarting: true };
+  });
+
+  app.get("/api/v1/consoles/status", async () => {
+    const saved = consoleSettings.get();
+    return {
+      psn: { connected: psn.connected, presence: psn.connected ? await psn.presence().catch((e) => ({ error: (e as Error).message })) : undefined },
+      ps5Host: saved.ps5Host ?? null,
+      ps5Credential: Boolean(saved.ps5Credential),
+      xboxLiveId: saved.xboxLiveId ?? null,
+      captureSource: saved.captureSource ?? null,
+      progress: Object.values(gameProgress.get())
+    };
+  });
+
+  app.post<{ Body: { npsso?: string } }>("/api/v1/consoles/psn", async (request, reply) => {
+    try {
+      return { connected: true, ...(await psn.connect(String(request.body?.npsso ?? ""))) };
+    } catch (error) {
+      return reply.code(400).send({ error: (error as Error).message });
+    }
+  });
+
+  app.delete("/api/v1/consoles/psn", async () => {
+    psn.disconnect();
+    return { connected: false };
+  });
+
+  app.post<{ Body: Partial<ConsoleSettings> & { clearCredential?: boolean } }>("/api/v1/consoles/settings", async (request) => {
+    const body = request.body ?? {};
+    const saved = consoleSettings.get();
+    const text = (v: unknown) => (typeof v === "string" ? v.trim() || undefined : undefined);
+    if (body.clearCredential) secrets.delete("consoles.ps5.credential");
+    consoleSettings.set({
+      ps5Host: "ps5Host" in body ? text(body.ps5Host) : saved.ps5Host,
+      xboxLiveId: "xboxLiveId" in body ? text(body.xboxLiveId) : saved.xboxLiveId,
+      xboxHost: saved.xboxHost,
+      captureSource: "captureSource" in body ? text(body.captureSource) : saved.captureSource,
+      ps5Credential: text(body.ps5Credential)
+    });
+    return { saved: true };
+  });
+
+  app.get("/api/v1/streaming/status", async () => {
+    if (!streamInfoCache || Date.now() - streamInfoCache.at > 15_000) {
+      const value = await Promise.all(
+        [twitchChannel, kickChannel].map(async (p) => {
+          if (!p.configured) return { platform: p.id, connected: false };
+          try {
+            const info = await p.info();
+            const missing = p instanceof TwitchChannel ? await p.missingScopes().catch(() => []) : [];
+            return { connected: true, ...info, missingScopes: missing };
+          } catch (error) {
+            return { platform: p.id, connected: true, error: error instanceof Error ? error.message : String(error) };
+          }
+        })
+      );
+      streamInfoCache = { at: Date.now(), value };
+    }
+    const obsStatus = obs.configured ? await obs.status().catch((error: Error) => ({ error: obs.lastError || error.message })) : null;
+    return {
+      platforms: streamInfoCache.value,
+      obs: obsStatus,
+      chat: { status: streamChat.status, messages: streamChat.messages.slice(-40) },
+      alerts: streamChat.alerts.slice(-15).reverse(),
+      settings: {
+        alertsSpeak: settings.get<boolean>("stream.alerts.speak", true) !== false,
+        chatSpeak: settings.get<string>("stream.chat.speak", "off"),
+        chatEnabled: settings.get<boolean>("stream.chat.enabled", true) !== false,
+        obsUrl: settings.get<string | undefined>("obs.url", undefined) ?? config.obs.url,
+        obsPassword: Boolean(credentials.get("OBS_WEBSOCKET_PASSWORD")) || Boolean(localObsPassword(settings.get<string | undefined>("obs.url", undefined) ?? config.obs.url))
+      }
+    };
+  });
+  app.post<{ Body: { alertsSpeak?: boolean; chatSpeak?: string; chatEnabled?: boolean; obsUrl?: string; obsPassword?: string } }>(
+    "/api/v1/streaming/settings",
+    async (request) => {
+      const body = request.body ?? {};
+      if (body.alertsSpeak !== undefined) settings.set("stream.alerts.speak", body.alertsSpeak !== false);
+      if (body.chatSpeak !== undefined && ["off", "highlights", "all"].includes(body.chatSpeak)) settings.set("stream.chat.speak", body.chatSpeak);
+      if (body.chatEnabled !== undefined) {
+        settings.set("stream.chat.enabled", body.chatEnabled !== false);
+        startStreamChat();
+      }
+      if (body.obsUrl !== undefined || body.obsPassword !== undefined) {
+        if (body.obsUrl !== undefined) settings.set("obs.url", String(body.obsUrl).trim());
+        if (body.obsPassword !== undefined) {
+          if (body.obsPassword) secrets.set("OBS_WEBSOCKET_PASSWORD", String(body.obsPassword));
+          else secrets.delete("OBS_WEBSOCKET_PASSWORD");
+        }
+        await obs.disconnect();
+        await obs.connect();
+      }
+      streamInfoCache = undefined;
+      return { ok: true };
+    }
+  );
+
   app.post<{ Params: { provider: string }; Body: { open?: boolean } | null }>(
     "/api/v1/oauth/:provider/start",
     async (request, reply) => {
@@ -1725,7 +1984,7 @@ export async function createServer(initialAi: AiProvider) {
 
   app.get<{
     Params: { provider: string };
-    Querystring: { state?: string; code?: string; error?: string };
+    Querystring: { state?: string; code?: string; error?: string; error_description?: string; pickup?: string };
   }>("/oauth/callback/:provider", async (request, reply) => {
     // Plain text, because the error can contain text from the provider.
     reply.type("text/plain; charset=utf-8");
@@ -2066,6 +2325,7 @@ export async function createServer(initialAi: AiProvider) {
   app.post<{ Params: { id: string } }>("/api/v1/ai/profiles/:id/activate", async (request, reply) => {
     try {
       const profile = aiProfiles.activate(request.params.id);
+      aiCheck = { at: 0 };
       store.audit(requestUser(request)?.username ?? "api", "ai.profile.activate", { id: profile.id });
       return { ok: true, profile, model: ai.info?.model ?? null };
     } catch (error) {

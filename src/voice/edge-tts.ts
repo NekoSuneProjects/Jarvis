@@ -16,6 +16,7 @@ export interface EdgeVoice {
 export class EdgeTtsProvider implements TtsProvider {
   readonly id="edge";
   private resolved?:string;
+  private checked?:{at:number;ok:Promise<boolean>};
 
   /** @param fallbacks Other edge-tts programs to try, such as the one in the voice satellite's Python environment. */
   constructor(private readonly fallbacks:string[]=[]){}
@@ -31,7 +32,14 @@ export class EdgeTtsProvider implements TtsProvider {
     return config.edgeTts.bin;
   }
 
+  /** Whether edge-tts runs. Starting Python takes seconds, so the answer is kept for five minutes. */
   async available():Promise<boolean>{
+    if(this.checked && Date.now()-this.checked.at<300_000) return this.checked.ok;
+    this.checked={at:Date.now(),ok:this.check()};
+    return this.checked.ok;
+  }
+
+  private async check():Promise<boolean>{
     try{
       const result=await runProcess(await this.bin(),["--version"],{timeoutMs:8000});
       return result.code===0;

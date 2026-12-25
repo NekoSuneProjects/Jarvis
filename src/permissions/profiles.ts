@@ -18,7 +18,8 @@ const RELAXED_ALLOW = new Set([
   "network.wol",
   "docker.control",
   "memory.write",
-  "calendar.write"
+  "calendar.write",
+  "streaming.control"
 ]);
 
 /** What a guest (a visitor, a child) may still do. */

@@ -10,7 +10,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "build:spicetify": "tsc -p extensions/spicetify-jarvis/tsconfig.json && node extensions/spicetify-jarvis/build.mjs",
-    "test": "tsx --test test/core.test.ts test/integrations.test.ts test/media.test.ts test/features.test.ts test/browser.test.ts test/more.test.ts test/world-ai.test.ts test/pc-games.test.ts test/startup-greeting.test.ts",
+    "test": "tsx --test test/core.test.ts test/integrations.test.ts test/media.test.ts test/features.test.ts test/browser.test.ts test/more.test.ts test/world-ai.test.ts test/pc-games.test.ts test/startup-greeting.test.ts test/streaming.test.ts test/stream-extras.test.ts test/game-library.test.ts test/game-helper.test.ts test/core-settings.test.ts",
     "test:integrations": "tsx --test test/integrations.test.ts"
   },
   "engines": {
@@ -48,6 +48,7 @@
     "ssh2": "^1.16.0",
     "systeminformation": "^5.27.11",
     "vrchat": "^2.27.0",
+    "ws": "^8.23.4",
     "zod": "^3.24.2",
     "zod-to-json-schema": "^3.24.5"
   },

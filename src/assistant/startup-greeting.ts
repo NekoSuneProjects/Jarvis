@@ -4,6 +4,22 @@
 export const DEFAULT_WELCOME =
   "Welcome home, {address}. Our services are going to be running optimally soon. Please go and get yourself a cuppa tea while we begin setting up.";
 
+export const DEFAULT_AFTERNOON =
+  "Good afternoon, {address}. Welcome back. I'm bringing everything online now, so put the kettle on and I'll be ready before it boils.";
+
+export const DEFAULT_NIGHT =
+  "Burning the midnight oil, {address}? Welcome home. Systems are coming online now. Just don't stay up too late on my account.";
+
+export type GreetingKind = "welcome" | "afternoon" | "night";
+
+/** Which everyday greeting fits the hour: afternoon from 12 to 6, late night from 10 until 5, welcome home otherwise. */
+export function greetingKind(date: Date): GreetingKind {
+  const hour = date.getHours();
+  if (hour >= 12 && hour < 18) return "afternoon";
+  if (hour >= 22 || hour < 5) return "night";
+  return "welcome";
+}
+
 export interface MorningWeather {
   place: string;
   conditions: string | null;

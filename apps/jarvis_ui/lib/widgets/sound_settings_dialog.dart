@@ -27,6 +27,9 @@ class _SoundSettingsState extends State<_SoundSettings> {
   late final address = TextEditingController(text: '${c['address'] ?? 'sir'}');
   late final start = TextEditingController(text: '${c['start'] ?? 0}');
   late final welcome = TextEditingController(text: '${c['welcome'] ?? ''}');
+  late final afternoon =
+      TextEditingController(text: '${c['afternoon'] ?? ''}');
+  late final night = TextEditingController(text: '${c['night'] ?? ''}');
   late final topic =
       TextEditingController(text: '${morning['topic'] ?? 'technology'}');
   String? error;
@@ -58,9 +61,36 @@ class _SoundSettingsState extends State<_SoundSettings> {
     address.dispose();
     start.dispose();
     welcome.dispose();
+    afternoon.dispose();
+    night.dispose();
     topic.dispose();
     super.dispose();
   }
+
+  /// One editable greeting, saved under [key].
+  Widget _line(String label, TextEditingController controller, String key) =>
+      Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(label, style: Hud.label),
+          Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            Expanded(
+              child: TextField(
+                controller: controller,
+                minLines: 2,
+                maxLines: 4,
+                style: const TextStyle(color: Hud.text, fontSize: 12),
+                decoration: const InputDecoration(isDense: true),
+              ),
+            ),
+            const SizedBox(width: 6),
+            HudButton(
+                label: 'Save',
+                dense: true,
+                onPressed: () => _save({key: controller.text})),
+          ]),
+        ]),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -182,23 +212,10 @@ class _SoundSettingsState extends State<_SoundSettings> {
                           style: Hud.label.copyWith(fontSize: 11))),
                 ]),
                 const SizedBox(height: 10),
-                Text('Welcome line ({address} is your name)', style: Hud.label),
-                Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                  Expanded(
-                    child: TextField(
-                      controller: welcome,
-                      minLines: 2,
-                      maxLines: 4,
-                      style: const TextStyle(color: Hud.text, fontSize: 12),
-                      decoration: const InputDecoration(isDense: true),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  HudButton(
-                      label: 'Save',
-                      dense: true,
-                      onPressed: () => _save({'welcome': welcome.text})),
-                ]),
+                _line('Welcome line, 6pm to 10pm and mornings ({address} is your name)',
+                    welcome, 'welcome'),
+                _line('Afternoon line, 12pm to 6pm', afternoon, 'afternoon'),
+                _line('Late-night line, 10pm to 5am', night, 'night'),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   value: morning['enabled'] != false,
@@ -275,6 +292,14 @@ class _SoundSettingsState extends State<_SoundSettings> {
             onPressed: () =>
                 widget.store.sounds.startup(force: true, kind: 'welcome'),
             child: const Text('Test welcome')),
+        TextButton(
+            onPressed: () =>
+                widget.store.sounds.startup(force: true, kind: 'afternoon'),
+            child: const Text('Test afternoon')),
+        TextButton(
+            onPressed: () =>
+                widget.store.sounds.startup(force: true, kind: 'night'),
+            child: const Text('Test late night')),
         TextButton(
             onPressed: () =>
                 widget.store.sounds.startup(force: true, kind: 'morning'),

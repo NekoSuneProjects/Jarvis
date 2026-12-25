@@ -6,6 +6,7 @@ import '../state/jarvis_store.dart';
 import '../theme/hud.dart';
 import '../widgets/arc_reactor.dart';
 import '../widgets/gauges.dart';
+import 'streaming.dart';
 
 class HomePage extends StatelessWidget {
   const HomePage({
@@ -48,10 +49,14 @@ class HomePage extends StatelessWidget {
       final bottom = Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // Without Home Assistant, the Stream panel takes the Smart Home slot.
           Expanded(
               flex: 20,
-              child: SmartHomePanel(
-                  store: store, onOpen: () => onNavigate('Smart Home'))),
+              child: store.haStates.isEmpty
+                  ? StreamPanel(
+                      store: store, onOpen: () => onNavigate('Streaming'))
+                  : SmartHomePanel(
+                      store: store, onOpen: () => onNavigate('Smart Home'))),
           const SizedBox(width: 12),
           Expanded(flex: 24, child: ActivityPanel(store: store)),
           const SizedBox(width: 12),
@@ -84,6 +89,11 @@ class HomePage extends StatelessWidget {
           SizedBox(height: 260, child: MediaPanel(store: store)),
           const SizedBox(height: 12),
           SizedBox(height: 240, child: UpcomingPanel(store: store)),
+          const SizedBox(height: 12),
+          SizedBox(
+              height: 240,
+              child: StreamPanel(
+                  store: store, onOpen: () => onNavigate('Streaming'))),
           const SizedBox(height: 12),
           SizedBox(
               height: 200,

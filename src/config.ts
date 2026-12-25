@@ -53,6 +53,11 @@ const schema = z.object({
   OMNIROUTE_SEARCH_PROVIDER: z.string().default("searxng-search"),
   SPOTIFY_ACCESS_TOKEN: z.string().default(""),
   SPOTIFY_CLIENT_ID: z.string().default(""),
+  // Signs in to Twitch and Kick for you; the client secrets stay on the relay.
+  OAUTH_RELAY_URL: z.string().default("https://nekostreamappoauth2.nekosunevr.co.uk"),
+  // OBS Studio's WebSocket server (Tools > WebSocket Server Settings); empty URL turns it off.
+  OBS_WEBSOCKET_URL: z.string().default("ws://127.0.0.1:4455"),
+  OBS_WEBSOCKET_PASSWORD: z.string().default(""),
   JARVIS_FILES_ROOT: z.string().default("./workspace"),
 
   PIPER_BIN: z.string().default("piper"),
@@ -181,6 +186,9 @@ const schema = z.object({
   JARVIS_KEY_STORE: z.enum(["file", "os"]).default("file"),
   AGENT_FILE_MAX_MB: z.coerce.number().int().min(1).max(2048).default(50)
 });
+
+/** Every core setting, for the settings editor. */
+export const configSchema = schema;
 
 const parsed = schema.safeParse(process.env);
 
@@ -364,6 +372,8 @@ export const config = {
   },
   spotifyAccessToken: parsed.data.SPOTIFY_ACCESS_TOKEN,
   spotifyClientId: parsed.data.SPOTIFY_CLIENT_ID,
+  oauthRelayUrl: parsed.data.OAUTH_RELAY_URL.replace(/\/+$/, ""),
+  obs: { url: parsed.data.OBS_WEBSOCKET_URL, password: parsed.data.OBS_WEBSOCKET_PASSWORD },
   filesRoot: parsed.data.JARVIS_FILES_ROOT,
   piper: {
     bin: parsed.data.PIPER_BIN,

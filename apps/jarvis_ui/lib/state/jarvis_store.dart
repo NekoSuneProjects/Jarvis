@@ -93,6 +93,12 @@ class JarvisStore extends ChangeNotifier {
 
   /// Speech recognition models for the local satellite: {models: [...], chosen: id}.
   Map<String, dynamic>? speechModels;
+
+  /// Twitch and Kick channels, OBS, live chat and alerts, for the Stream panel.
+  Map<String, dynamic>? streaming;
+
+  /// Goes up each time the core's .env changes, so the Core Settings page reloads.
+  int coreSettingsVersion = 0;
   List<dynamic> providers = [];
   List<dynamic> integrations = [];
   List<dynamic> accounts = [];
@@ -273,6 +279,42 @@ class JarvisStore extends ChangeNotifier {
     _changed();
   }
 
+  Future<void> refreshStreaming() async {
+    streaming = await _try(client.streamingStatus) ?? streaming;
+    _changed();
+  }
+
+  Future<void> saveStreamingSettings(Map<String, dynamic> body) async {
+    try {
+      await client.saveStreamingSettings(body);
+    } catch (e) {
+      showPopup(HudPopup(
+          title: 'Stream settings',
+          body: e.toString(),
+          color: Hud.red,
+          icon: Icons.error_outline));
+    }
+    await refreshStreaming();
+  }
+
+  Timer? _streamRefresh;
+
+  /// auto, cuda or cpu: where the Whisper models run.
+  Future<void> setSatelliteSpeechAccel(String accel) async {
+    try {
+      localSatellite = await client.setSatelliteSpeechAccel(accel);
+      speechModels = {...?speechModels, 'accel': accel};
+      log('Speech recognition now runs on: $accel');
+      _changed();
+    } catch (e) {
+      showPopup(HudPopup(
+          title: 'Speech recognition',
+          body: e.toString(),
+          color: Hud.red,
+          icon: Icons.error_outline));
+    }
+  }
+
   Future<void> setSatelliteSpeechModel(String model) async {
     try {
       localSatellite = await client.setSatelliteSpeechModel(model);
@@ -349,46 +391,43 @@ class JarvisStore extends ChangeNotifier {
       _changed();
       return;
     }
-    final results = await Future.wait([
-      _try(client.integrations),
-      _try(client.accounts),
-      _try(client.timers),
-      _try(client.alarms),
-      _try(client.reminders),
-      _try(client.notifications),
-      _try(client.devices),
-      _try(client.approvals),
-      _try(client.routines),
-      _try(client.aiProviders),
-      _try(client.securityStatus),
-      _try(client.mediaStatus),
-      _try(client.homeAssistantStates),
-      _try(client.voice),
-      _try(client.aiProfiles),
-      _try(client.localSatellite),
-    ]);
-    integrations = results[0] as List<dynamic>? ?? integrations;
-    accounts = results[1] as List<dynamic>? ?? accounts;
-    timers = results[2] as List<dynamic>? ?? timers;
-    alarms = results[3] as List<dynamic>? ?? alarms;
-    reminders = results[4] as List<dynamic>? ?? reminders;
-    notifications = results[5] as List<dynamic>? ?? notifications;
-    devices = results[6] as List<dynamic>? ?? devices;
-    approvals = results[7] as List<dynamic>? ?? approvals;
-    routines = results[8] as List<dynamic>? ?? routines;
-    providers =
-        (results[9] as Map<String, dynamic>?)?['providers'] as List<dynamic>? ??
-            providers;
-    security = results[10] as Map<String, dynamic>? ?? security;
-    media = results[11] as Map<String, dynamic>? ?? media;
-    haStates = results[12] as List<dynamic>? ?? haStates;
-    voiceInfo = results[13] as Map<String, dynamic>? ?? voiceInfo;
-    aiProfiles = results[14] as Map<String, dynamic>? ?? aiProfiles;
-    localSatellite = results[15] as Map<String, dynamic>? ?? localSatellite;
-    if (satelliteMics == null && localSatellite != null) {
-      unawaited(loadSatelliteMics());
+    // Each panel fills in as soon as its own answer arrives, so one slow
+    // request (such as the voice check) does not hold up the others.
+    Future<void> load<T>(
+        Future<T> Function() call, void Function(T value) apply) async {
+      final value = await _try(call);
+      if (value == null) return;
+      apply(value);
+      _changed();
     }
 
+    await Future.wait([
+      load(client.integrations, (v) => integrations = v),
+      load(client.accounts, (v) => accounts = v),
+      load(client.timers, (v) => timers = v),
+      load(client.alarms, (v) => alarms = v),
+      load(client.reminders, (v) => reminders = v),
+      load(client.notifications, (v) => notifications = v),
+      load(client.devices, (v) => devices = v),
+      load(client.approvals, (v) => approvals = v),
+      load(client.routines, (v) => routines = v),
+      load(client.aiProviders,
+          (v) => providers = v['providers'] as List<dynamic>? ?? providers),
+      load(client.securityStatus, (v) => security = v),
+      load(client.mediaStatus, (v) => media = v),
+      load(client.homeAssistantStates, (v) => haStates = v),
+      load(client.voice, (v) => voiceInfo = v),
+      load(client.aiProfiles, (v) => aiProfiles = v),
+      load(client.streamingStatus, (v) => streaming = v),
+      load(client.localSatellite, (v) {
+        localSatellite = v;
+        if (satelliteMics == null) unawaited(loadSatelliteMics());
+      }),
+      _loadActivity(),
+    ]);
+  }
+
+  Future<void> _loadActivity() async {
     if (activity.isEmpty) {
       final audit = await _try(() => client.audit(limit: 15));
       for (final entry in (audit ?? []).reversed) {
@@ -701,6 +740,22 @@ class JarvisStore extends ChangeNotifier {
         refresh();
       case 'media.state':
         media = {...?media, ...data};
+      case 'stream.chat':
+        final chat = {...?(streaming?['chat'] as Map<String, dynamic>?)};
+        final list = [...?(chat['messages'] as List<dynamic>?), data];
+        chat['messages'] =
+            list.length > 60 ? list.sublist(list.length - 60) : list;
+        streaming = {...?streaming, 'chat': chat};
+      case 'core.settings.changed':
+        coreSettingsVersion++;
+        if (data['outside'] == true) {
+          log('Core settings file changed. Restart the core to apply it.',
+              color: Hud.amber);
+        }
+      case 'stream.alert':
+        final alerts = [data, ...?(streaming?['alerts'] as List<dynamic>?)];
+        streaming = {...?streaming, 'alerts': alerts.take(15).toList()};
+        log('${data['spoken']}', color: Hud.amber);
       case 'entity.changed':
         final id = data['entityId'] ?? data['entity_id'];
         haStates = [
@@ -722,6 +777,12 @@ class JarvisStore extends ChangeNotifier {
             type.startsWith('integration.state') ||
             type.startsWith('plugin.')) {
           refresh();
+        }
+        // OBS changes (scene, stream, recording) refresh the Stream panel, once per burst.
+        if (type.startsWith('obs.')) {
+          _streamRefresh?.cancel();
+          _streamRefresh =
+              Timer(const Duration(milliseconds: 400), refreshStreaming);
         }
         return _changed();
     }
